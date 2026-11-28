@@ -141,7 +141,17 @@ GitHub 에서 받습니다. GitLab 에서 받으려면 `sudo DEVMARU_SOURCE=gitl
 
 ### 2. 웹 화면으로 설치 (선택)
 
-터미널 질문 대신 브라우저 화면으로 설치할 수 있습니다.
+터미널 질문 대신 브라우저 화면으로 설치할 수 있습니다. **GitHub 계정이나 로그인은 필요 없습니다** — 공개 릴리스를 그냥 내려받습니다(서버가 github.com 에 나갈 수 있으면 됩니다).
+
+처음 설치라면 **한 줄로 내려받기부터 웹 화면 열기까지** 한 번에 합니다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.sh | sudo bash -s -- --web
+```
+
+(`--web` 은 내려받은 설치기에 그대로 전달됩니다. 이 한 줄에는 터미널 질문 단계가 없습니다.)
+
+이미 `/opt/devmaru-kit` 이 있다면(앞의 터미널 설치 명령을 한 번 실행했다면) 설치기만 다시 엽니다.
 
 ```bash
 sudo python3 /opt/devmaru-kit/bin/devmaru-install --web

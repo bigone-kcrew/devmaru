@@ -148,9 +148,13 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 ### 웹 화면으로 설치하려면
 
+GitHub 계정은 필요 없습니다. 처음 설치라면 내려받기부터 웹 화면 열기까지 한 줄입니다.
+
 ```bash
-sudo python3 /opt/devmaru-kit/bin/devmaru-install --web
+curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.sh | sudo bash -s -- --web
 ```
+
+이미 `/opt/devmaru-kit` 이 있으면 `sudo python3 /opt/devmaru-kit/bin/devmaru-install --web` 으로 설치기만 엽니다.
 
 기본은 서버 안에서만 열립니다.
 내 PC에서는 `ssh -L 8765:127.0.0.1:8765 <사용자>@<서버>` 터널을 연 뒤, 터미널에 표시된 주소를 여세요.
