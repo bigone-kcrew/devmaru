@@ -33,11 +33,34 @@ CODE_RE = re.compile(r"[0-9]{6}|[A-Za-z0-9-]{12,16}")   # TOTP 6자리 또는 �
 TOTP_RE = re.compile(r"[0-9]{6}")
 ARCH_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}-[0-9]{8}-[0-9]{6}")      # member-archive 의 아카이브 이름(설계서 §E)
 FILE_RE = re.compile(r"(?:data|home)\.tar\.zst|db-[A-Za-z0-9_]{1,63}\.dump|meta/(?!\.{1,2}$)(?!.*\.\.)[A-Za-z0-9._-]{1,100}")    # member-archive 의 구성요소 이름(+ '..' 거부)
+MEM_RE, CPU_RE = re.compile(r"[1-9][0-9]{0,4}[mg]"), re.compile(r"[0-9]{1,3}(\.[0-9]{1,2})?")      # member-limits 의 MEM·CPU 규칙(설계서 §E)
+PORT_RE = re.compile(r"[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]")      # 1~65535
+TMO_RE = re.compile(r"[3-9][0-9]|[1-8][0-9]{2}|900")                  # ssh-port apply --timeout 30..900
+LIM_FIELDS = ("memory", "swap", "cpus")
+FW_STATES = ("active", "inactive", "pending", "missing", "unknown")
 DL_TTL, DL_MAX = 3600, 64             # 내려받기 허가 유효 시간(초) · 세션당 허가 수 상한
 LC_STATES, LC_SUSPEND = ("active", "suspended", "pending_delete", "deleted", "unknown"), ("active", "suspended", "partial")
 LC_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.+Z-]{0,32})?")
 REASON_MAX = 200
 LC_TTL = 60                           # member.lifecycle 캐시(초). 상태를 바꾸는 작업이 끝나면 즉시 버린다. 파괴적 op 의 사전 검사는 캐시를 쓰지 않는다
+SITE_RE = APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")           # site-caddy·app-sync 의 이름 규칙(밑줄 불가·최대 31자)
+MODE_RE = re.compile(r"on|off")
+SC_TTL, MAINT_TTL, UPD_TTL, SITE_TTL, DBPOL_TTL = 45, 10, 600, 20, 30      # 읽기 op 캐시(초): 서비스 상태 45 · 정비 락 10 · 회원 갱신 준비 10분 · 웹 공개 20 · DB 정책 30
+DOCTOR_MIN, DOCTOR_TIMEOUT = 300, 420        # 점검 새로고침 최소 간격(초) · doctor 실행 제한
+AUDIT_TAIL_N, AUDIT_TAIL_BYTES = 200, 1 << 20
+NAME_RE, STATE_RE, IMGN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"), re.compile(r"[a-z]{1,16}"), re.compile(r"[A-Za-z0-9._:/@-]{1,200}")
+STARTED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+HEALTH_VALS = ("none", "starting", "healthy", "unhealthy")
+BK_VAL = {"result": re.compile(r"[A-Z_]{1,16}"), "failed_step": re.compile(r"[A-Za-z0-9 ._-]{0,40}"), "started": re.compile(r"[0-9TZ:+. -]{1,32}"),
+          "finished": re.compile(r"[0-9TZ:+. -]{1,32}"), "images": re.compile(r"[0-9]{1,2}"), "drive": re.compile(r"[0-9]{1,2}")}
+DBN_RE = re.compile(r"[A-Za-z0-9_]{1,63}")
+AUDIT_FIELDS = {"ts": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"), "event": re.compile(r"[a-z_]{1,32}"), "op": re.compile(r"[a-z][a-z0-9_.]{0,47}"),
+                "user": re.compile(r"[a-z_-][a-z0-9_-]{0,31}"), "result": re.compile(r"[a-z_]{1,16}"), "reason": re.compile(r"[A-Za-z0-9_.:-]{1,40}"), "via": re.compile(r"public|lan|local")}   # args·src_ip·sid8·job 는 뺀다
+DB_OUT_OK = re.compile(r"=+ .{0,60} =+|(?:PASS|OK|SKIP|FAIL|ERROR|RESULT)\b.{0,160}|보관 중인 role.{0,80}|멤버는 컨테이너에서.{0,160}")      # member-db-setup 출력 중 상태 줄만(암호는 원래 출력되지 않는다 — 방어층)
+LONG_TOKEN_RE = re.compile(r"[A-Za-z0-9]{20,}")
+SITE_ROW = re.compile(r"(\S+)  블록 포트 ([0-9]{1,5}|없음)  (일치|state 에 포트 없음|불일치\(state 포트 ([0-9]{1,5})\))")
+SITE_SHARED = re.compile(r"공용: (on|off)  \(ai 블록 import: (있음|없음)\)")
+APP_ROW = re.compile(r"(\S+) +(\S+) +(\S+) +port ([0-9]{1,5}) +(\S+) +만료 (운영\(없음\)|[0-9]{4}-[0-9]{2}-[0-9]{2})")      # app-sync --list: 이름·회원·상태·port·접근·만료
 VIAS = ("public", "lan", "local")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 JOB_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")      # job 로그에서 지울 제어문자(개행·탭 제외)
@@ -56,6 +79,10 @@ MSGS = {
     "wrong_state": "현재 상태에서는 할 수 없는 작업입니다", "confirm_mismatch": "확인용 회원 ID 가 대상과 같지 않습니다", "arch_mismatch": "아카이브가 이 회원의 것이 아닙니다",
     "no_archive": "그런 아카이브 또는 구성요소가 없습니다", "no_grant": "내려받기 허가가 없거나 만료되었습니다", "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다",
     "range_invalid": "요청한 범위를 처리할 수 없습니다",
+    "below_usage": "새 메모리 한도가 현재 사용량보다 낮습니다(추가 인증이 필요합니다)", "rejected": "도구가 요청을 거부했습니다(아무것도 바꾸지 않았습니다)",
+    "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다",
+    "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID)", "no_site": "웹 공개 블록이 없는 ID 입니다", "no_app": "그런 앱이 없습니다",
+    "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다", "too_soon": "점검을 방금 실행했습니다. 잠시 뒤에 다시 하세요",
 }
 
 def clock():
@@ -163,6 +190,34 @@ class Limiter:
         if len(e["f"]) >= self.limit: e["until"], e["f"] = now + self.lock, []; return True
         return False
 
+# ── 도구 출력 파서(순수 함수 — 시험이 고정 사본으로 직접 부른다). 알 수 없는 줄은 버리지 않고 unparsed 에 담는다 ──
+def parse_site_status(text, clean):
+    """site-caddy status 출력 → {members:[{id,port,state(match|mismatch|nostate),state_port}], shared:on|off|None, ai_import:bool|None, unparsed:[줄]}."""
+    members, shared, imp, bad = [], None, None, []
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not line.strip(): continue
+        m, sh = SITE_ROW.fullmatch(line), SITE_SHARED.fullmatch(line)
+        if m and SITE_RE.fullmatch(m[1]):
+            members.append({"id": m[1], "port": int(m[2]) if m[2].isdigit() else None, "state": "match" if m[3] == "일치" else "nostate" if m[3].startswith("state") else "mismatch",
+                            "state_port": int(m[4]) if m[4] else None})
+        elif sh: shared, imp = sh[1], sh[2] == "있음"
+        else: bad.append(clean(line, 120))
+    return {"members": members, "shared": shared, "ai_import": imp, "unparsed": bad[:10]}
+
+def parse_app_list(text, clean):
+    """app-sync --list 출력 → {apps:[{name,member,state,port,access,expires(YYYY-MM-DD|None),keep}], unparsed:[줄]}. 앱이 없으면 출력이 비어 있다."""
+    apps, bad = [], []
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not line.strip(): continue
+        m = APP_ROW.fullmatch(line)
+        if m and APP_RE.fullmatch(m[1]) and USER_ID_OK.fullmatch(m[2]) and STATE_RE.fullmatch(m[3]) and STATE_RE.fullmatch(m[5]) and int(m[4]) <= 65535:
+            apps.append({"name": m[1], "member": m[2], "state": m[3], "port": int(m[4]), "access": m[5], "expires": None if m[6].startswith("운영") else m[6], "keep": m[6].startswith("운영")})
+        else: bad.append(clean(line, 120))
+    return {"apps": apps, "unparsed": bad[:10]}
+USER_ID_OK = re.compile(r"[a-z][a-z0-9_-]{1,31}")
+
 # ── op 표 ──
 @dataclass
 class OpSpec:
@@ -187,6 +242,8 @@ class Core:
         self.budget = [0, 0]                   # [분 번호, 이번 분 기록 수]
         self.ops = dict(OPS)
         self.mlock, self.mcache, self.lccache, self.lclock = threading.Lock(), None, None, threading.Lock()       # member.list 캐시: (도구 파일 지문, 만료 mono 시각, 정리된 데이터)
+        self.rlock, self.rcache = threading.Lock(), {}           # 읽기 op 캐시: 키 → (만료 mono 시각, 값). 실패는 캐시하지 않는다
+        self.doctor = {"state": "none", "req": 0.0, "at": None, "data": None}      # 점검(doctor) 결과(메모리만 — 도우미를 다시 시작하면 «아직 없음»)
         self.jobs, self.running, self.queue = {}, None, []      # job(메모리만): id → dict · 실행 중 id · 대기 id(최대 1)
 
     # 감사 ───────────────────────────────────────────
@@ -691,6 +748,124 @@ class Core:
         self._tool_ok(self.cfg.member_archive); arch = a["archive"]
         return self._enqueue(ctx, "archive.verify", "verify", arch.rsplit("-", 2)[0], [self.cfg.member_archive, "verify", arch], {"archive": arch})
 
+    # 자원 한도(member-limits)·SSH 포트(ssh-port): 도구가 검증·롤백을 맡고 도우미는 고정 argv 로 부른 뒤 출력을 정리해 돌려준다 ─────────────────
+    def _limits_clean(self, d, id_):
+        """member-limits get --json → {id,file,default,effective,container,usage_bytes,host}. 값은 형식·범위 검증, 어긋나면 ValueError."""
+        if not isinstance(d, dict) or d.get("id") != id_: raise ValueError("limits")
+        kv = lambda v: {k: v[k] for k in LIM_FIELDS if isinstance(v, dict) and type(v.get(k)) is str and (CPU_RE if k == "cpus" else MEM_RE).fullmatch(v[k])}
+        c = d.get("container")
+        if c is not None:
+            st, mb, sb, cp = (c.get(x) for x in ("state", "memory_bytes", "swap_bytes", "cpus")) if isinstance(c, dict) else (None,) * 4
+            if not (type(st) is str and re.fullmatch(r"[a-z]{1,16}", st) and type(mb) is int and mb >= 0 and type(sb) is int and sb >= -1 and type(cp) in (int, float) and 0 <= cp < 10**4): raise ValueError("container")
+            c = {"state": st, "memory_bytes": mb, "swap_bytes": sb, "cpus": cp}
+        u = d.get("usage"); ub = u.get("memory_bytes") if isinstance(u, dict) else None
+        h = d.get("host"); hm, hc = (h.get(x) for x in ("memory_bytes", "cpus")) if isinstance(h, dict) else (None, None)
+        if (ub is not None and not (type(ub) is int and ub >= 0)) or not (type(hm) is int and hm > 0 and type(hc) is int and hc > 0): raise ValueError("usage")
+        return {"id": id_, "file": kv(d.get("file")), "default": kv(d.get("default")), "effective": kv(d.get("effective_file_or_default")), "container": c, "usage_bytes": ub,
+                "host": {"memory_bytes": hm, "cpus": hc}}
+
+    def _limits_get(self, id_):
+        rc, out, _ = self._tool(self.cfg.member_limits, ["get", id_, "--json"], 30)
+        if rc != 0: raise OpError("tool_failed")
+        try: return self._limits_clean(json.loads(out), id_)
+        except (ValueError, TypeError): raise OpError("tool_failed")
+
+    def op_limits_get(self, ctx, a):
+        self._member(a["id"]); return {"limits": self._limits_get(a["id"])}
+
+    def gate_limits(self, a, need_value):
+        """step-up 소비 전 사전 검사: 실제 회원·도구 파일·(set 은) 값이 하나 이상."""
+        self._member(a["id"]); self._tool_ok(self.cfg.member_limits)
+        if need_value and not any(k in a for k in LIM_FIELDS): raise OpError("bad_request")
+
+    def op_limits_run(self, ctx, a, force=False):
+        """set(force=True 면 --allow-below-usage — step-up 이 확인된 op 에서만) / reset(a 에 값 없음, force=None). 종료 코드 3 은 below_usage(코드 미소비 단계에서 돌려줌)."""
+        id_ = a["id"]; self._member(id_)
+        if force is None: tail = ["reset", id_]
+        else: tail = ["set", id_] + [x for k in LIM_FIELDS if k in a for x in ("--" + k, a[k])] + (["--allow-below-usage"] if force else [])
+        def eff():
+            try: return self._limits_get(id_)["effective"]
+            except (OpError, KeyError): return {}
+        before = eff()
+        rc, out, err = self._tool(self.cfg.member_limits, tail, 90)
+        text = self._text(out + "\n" + err)
+        if rc == 3: raise OpError("below_usage", detail=text)
+        if rc == 2: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        after = eff()
+        self.audit({"event": "limits_change", "op": ctx["op"], "user": ctx["sess"]["user"], "sid8": ctx["sid8"], "src_ip": ctx["src_ip"], "via": ctx["via"], "result": "ok",
+                    "args": dict({"id": id_}, **{p + "_" + k: d.get(k) for p, d in (("before", before), ("after", after)) for k in LIM_FIELDS})})
+        return {"text": text}
+
+    @staticmethod
+    def _ports(v):
+        if not (isinstance(v, list) and len(v) <= 32 and all(type(p) is int and 1 <= p <= 65535 for p in v)): raise ValueError("ports")
+        return v
+
+    def _ssh_run(self, tail, timeout=30):
+        return self._tool(self.cfg.ssh_port, tail, timeout)
+
+    def ssh_status(self):
+        """ssh-port status --json → 정리된 dict(형식·범위 검증, 문자열은 마스킹)."""
+        rc, out, _ = self._ssh_run(["status", "--json"])
+        if rc != 0: raise OpError("tool_failed")
+        try:
+            d = json.loads(out); pd = d["pending"]; pend = None
+            if pd is not None:
+                ph, o, n, rs = (pd[x] for x in ("phase", "old_port", "new_port", "remaining_seconds"))
+                if not (type(ph) is str and re.fullmatch(r"[a-z_]{1,16}", ph) and self._ports([o, n]) and type(rs) is int and 0 <= rs <= 10**5): raise ValueError("pending")
+                pend = {"phase": ph, "old_port": o, "new_port": n, "remaining_seconds": rs}
+            site = d["site_env_ssh_port"]
+            if site is not None: self._ports([site])
+            fw = d["firewall"]
+            return {"listening_ports": self._ports(d["listening_ports"]), "sshd_ports": self._ports(d["sshd_ports"]), "socket_activation": d["socket_activation"] is True,
+                    "listen_streams": [self._text(x, 80) for x in d["listen_streams"][:8] if type(x) is str], "site_env_ssh_port": site,
+                    "firewall": fw if type(fw) is str and fw in FW_STATES else "unknown", "pending": pend, "consistent": d["consistent"] is True,
+                    "notes": [self._text(x, 200) for x in d["notes"][:10] if type(x) is str]}
+        except (ValueError, TypeError, KeyError, AttributeError): raise OpError("tool_failed")
+
+    def ssh_plan(self, port):
+        """ssh-port plan PORT --json(0=가능, 2=거부 — 둘 다 JSON). 그 밖의 종료 코드는 tool_failed."""
+        rc, out, _ = self._ssh_run(["plan", port, "--json"])
+        if rc not in (0, 2): raise OpError("tool_failed")
+        try:
+            d = json.loads(out); fw = d["firewall"]; lst = lambda v: [self._text(x, 300) for x in v[:10] if type(x) is str]
+            if d["port"] != int(port): raise ValueError("port")
+            return {"ok": d["ok"] is True and rc == 0, "port": d["port"], "old_port": self._ports([d["old_port"]])[0], "socket_activation": d["socket_activation"] is True,
+                    "firewall": fw if type(fw) is str and fw in FW_STATES else "unknown", "actions": lst(d["actions"]), "errors": lst(d["errors"])}
+        except (ValueError, TypeError, KeyError, AttributeError): raise OpError("tool_failed")
+
+    def op_ssh_plan(self, ctx, a):
+        return {"plan": self.ssh_plan(a["port"])}
+
+    def gate_ssh_apply(self, a):
+        """step-up 소비 전: 진행 중인 변경이 없고 plan 이 통과해야 한다(거부면 plan_rejected+errors, 코드 미소비)."""
+        self._tool_ok(self.cfg.ssh_port)
+        if self.ssh_status()["pending"] is not None: raise OpError("wrong_state")
+        p = self.ssh_plan(a["port"])
+        if not p["ok"]: raise OpError("plan_rejected", errors=p["errors"])
+
+    def gate_ssh_confirm(self, a):
+        self._tool_ok(self.cfg.ssh_port)
+        p = self.ssh_status()["pending"]
+        if p is None or p["phase"] not in ("applied", "confirmed"): raise OpError("wrong_state")
+
+    def op_ssh_do(self, ctx, a, tail):
+        """apply/confirm/rollback 을 동기로 실행(도우미 응답 대기 상한 안: 도구 시간 제한 100초). 종료 코드 2=거부(rejected), 1=실패(tool_failed+detail)."""
+        try:
+            pend = self.ssh_status()["pending"]
+            old = pend["old_port"] if pend else self.ssh_plan(a["port"])["old_port"] if "port" in a else None      # 감사용(적용 전에 읽는다)
+        except OpError: pend = old = None
+        argv = list(tail) + (["--timeout", a["timeout"]] if "timeout" in a else [])
+        rc, out, err = self._ssh_run(argv, 100)
+        text = self._text(out + "\n" + err, 800)
+        if rc == 2: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        new = int(a["port"]) if "port" in a else pend["new_port"] if pend else None
+        self.audit({"event": "ssh_port_change", "op": ctx["op"], "user": ctx["sess"]["user"], "sid8": ctx["sid8"], "src_ip": ctx["src_ip"], "via": ctx["via"], "result": "ok",
+                    "args": {"old_port": old, "new_port": new}})
+        return {"text": text}
+
     # 내려받기(§D.3): 허가(step-up) → 열기(허가 필요, fd 하나를 SCM_RIGHTS 로 넘김). 허가는 세션 dict 안에만 있어 로그아웃·세션 폐기 때 함께 사라진다
     def _arch_open(self, arch, rel, flags=0):
         """archive-root/<arch>/<rel> 을 디렉터리 fd 체인 + O_NOFOLLOW 로 연다(어느 단계든 심볼릭 링크면 실패). 실패는 no_archive."""
@@ -764,6 +939,267 @@ class Core:
             os.close(fd); raise
         return {"size": size, "start": start, "end": end, "partial": rng is not None, "_fd": fd}      # _fd 는 serve_conn 이 떼어 SCM_RIGHTS 로 보낸다
 
+    # 상태·웹 공개·DB(번들 4): 외부 도구는 고정 argv 로만 부르고, 출력은 형식 검증·마스킹한 뒤에만 돌려준다. 모르는 줄·값은 버리지 않고 unparsed/None 으로 드러낸다 ─────────────────
+    def _rc(self, key, ttl, fn):
+        """읽기 캐시. 실패(예외)는 캐시하지 않는다. fn 은 락 밖에서 부른다(느린 도구가 다른 op 를 막지 않게)."""
+        with self.rlock:
+            c = self.rcache.get(key)
+            if c is not None and mono() < c[0]: return c[1]
+        v = fn()
+        with self.rlock: self.rcache[key] = (mono() + ttl, v)
+        return v
+
+    def _rdrop(self, *keys):
+        with self.rlock:
+            for k in keys: self.rcache.pop(k, None)
+
+    def _json_tool(self, path, args, timeout, ok=(0,)):
+        rc, out, _ = self._tool(path, args, timeout)
+        if rc not in ok: raise OpError("tool_failed")
+        try: return json.loads(out)
+        except ValueError: raise OpError("tool_failed")
+
+    @staticmethod
+    def _read_json(path, limit=1 << 20):
+        """일반 파일(심볼릭 링크 아님)을 1MB 까지 읽어 JSON 으로. 없으면 FileNotFoundError, 그 밖의 문제는 ValueError/OSError."""
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode): raise ValueError("not regular")
+            data = os.read(fd, limit + 1)
+        finally: os.close(fd)
+        if len(data) > limit: raise ValueError("too big")
+        return json.loads(data.decode("utf-8"))
+
+    @staticmethod
+    def _iso(t): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None
+
+    @staticmethod
+    def _int(v, hi=10**12): return v if type(v) is int and 0 <= v <= hi else None
+
+    # 서비스 상태 ────────────────────────────────────
+    def _collect_clean(self, d):
+        """status-collect --json → 정리된 dict. 행 단위로 형식을 검증해 틀린 행은 버리고 unparsed 에 더한다."""
+        if not isinstance(d, dict) or d.get("version") != 1: raise ValueError("collect")
+        T, bad = self._text, self._int(d.get("unparsed"), 10**6) or 0
+        svc = None
+        if isinstance(d.get("services"), list):
+            svc = []
+            for r in d["services"][:100]:
+                if not (isinstance(r, dict) and type(r.get("name")) is str and NAME_RE.fullmatch(r["name"]) and type(r.get("state")) is str and STATE_RE.fullmatch(r["state"])): bad += 1; continue
+                svc.append({"name": r["name"], "state": r["state"], "status": T(r["status"], 80) if type(r.get("status")) is str else "",
+                            "image": r["image"] if type(r.get("image")) is str and IMGN_RE.fullmatch(r["image"]) else None,
+                            "health": r["health"] if r.get("health") in HEALTH_VALS else None, "restarts": self._int(r.get("restarts"), 10**9), "oom": r["oom"] if type(r.get("oom")) is bool else None})
+        mem = []
+        for r in d["members"][:300] if isinstance(d.get("members"), list) else []:
+            if not (isinstance(r, dict) and type(r.get("id")) is str and USER_ID_OK.fullmatch(r["id"]) and type(r.get("state")) is str and STATE_RE.fullmatch(r["state"])): bad += 1; continue
+            mem.append({"id": r["id"], "state": r["state"], "started": r["started"] if type(r.get("started")) is str and STARTED_RE.fullmatch(r["started"]) else None})
+        dk = {}
+        for k in ("srv", "root"):
+            v = d["disk"].get(k) if isinstance(d.get("disk"), dict) else None
+            dk[k] = {"free": self._int(v.get("free")), "total": self._int(v.get("total"))} if isinstance(v, dict) and self._int(v.get("free")) is not None and self._int(v.get("total")) else None
+        bk = d.get("backup"); b = None
+        if isinstance(bk, dict): b = dict({k: bk[k] if type(bk.get(k)) is str and rx.fullmatch(bk[k]) else None for k, rx in BK_VAL.items()}, unparsed=self._int(bk.get("unparsed"), 10**6) or 0)
+        al = [{"level": r["level"], "code": r["code"], "subject": r["subject"], "text": T(r["text"], 200)} for r in (d["alerts"][:50] if isinstance(d.get("alerts"), list) else [])
+              if isinstance(r, dict) and r.get("level") in ("warn", "crit") and type(r.get("code")) is str and re.fullmatch(r"[a-z_]{1,24}", r["code"])
+              and type(r.get("subject")) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", r["subject"]) and type(r.get("text")) is str]
+        er = [x for x in (d["errors"][:8] if isinstance(d.get("errors"), list) else []) if type(x) is str and re.fullmatch(r"[a-z]{1,16}", x)]
+        return {"at": d["at"] if type(d.get("at")) is str and STARTED_RE.fullmatch(d["at"]) else None, "services": svc, "members": mem, "unparsed": bad, "disk": dk, "backup": b, "alerts": al, "errors": er}
+
+    def _collect(self):
+        return self._collect_clean(self._json_tool(self.cfg.status_collect, ["--json"], 40))
+
+    def _maint_status(self):
+        d = self._json_tool(self.cfg.maintenance, ["status", "--json"], 10, ok=(0, 2))
+        if not (isinstance(d, dict) and d.get("state") in ("idle", "busy")): raise OpError("tool_failed")
+        return {"state": d["state"], "holder": self._text(d["holder"], 60) if type(d.get("holder")) is str else ""}
+
+    def _update_all(self):
+        """member-update-all --json --members → 요약·회원 행(ID·상태·이미지·결과·tmux 개수). 종료 코드 0·2·3 은 정상(READY·BLOCKED·REVIEW), 1 은 JSON 의 ERROR."""
+        d = self._json_tool(self.cfg.member_update_all, ["--json", "--members"], 90, ok=(0, 1, 2, 3))
+        if not (isinstance(d, dict) and type(d.get("result")) is str and re.fullmatch(r"[A-Z]{1,16}", d["result"])): raise OpError("tool_failed")
+        sm = d.get("summary") if isinstance(d.get("summary"), dict) else {}
+        rows = []
+        for r in d["members"][:300] if isinstance(d.get("members"), list) else []:
+            if not (isinstance(r, dict) and type(r.get("user")) is str and USER_ID_OK.fullmatch(r["user"])): continue
+            rows.append({"user": r["user"], "state": r["state"] if type(r.get("state")) is str and STATE_RE.fullmatch(r["state"]) else None,
+                         "image": r["image"] if type(r.get("image")) is str and re.fullmatch(r"[A-Z]{1,16}", r["image"]) else None,
+                         "result": r["result"] if type(r.get("result")) is str and re.fullmatch(r"[A-Z]{1,16}", r["result"]) else None, "tmux": self._int(r.get("tmux"), 10**6)})
+        return {"result": d["result"], "at": d["at"] if type(d.get("at")) is str and STARTED_RE.fullmatch(d["at"]) else None,
+                "image": d["image"] if type(d.get("image")) is str and IMGN_RE.fullmatch(d["image"]) else None,
+                "error": self._text(d["error"], 200) if type(d.get("error")) is str else None,
+                "summary": {k: self._int(sm.get(k), 10**6) for k in ("members", "ready", "busy", "missing", "current", "outdated", "suspended")}, "members": rows}
+
+    def _doctor_summary(self):
+        d = self.doctor; r = d["data"]
+        return {"state": d["state"], "at": self._iso(d["at"]), "status": r["status"] if r else None, "warnings": r["warnings"] if r else None}
+
+    def op_status_overview(self, ctx, a):
+        """서비스·정비 락·백업·회원 갱신 준비·점검 요약을 한 응답으로. 소스별 캐시(서비스 45초·정비 10초·갱신 준비 10분), 실패한 소스는 null."""
+        def src(key, ttl, fn):
+            try: return self._rc(key, ttl, fn)
+            except OpError: return None
+        col, mt, up = src("collect", SC_TTL, self._collect), src("maint", MAINT_TTL, self._maint_status), src("update", UPD_TTL, self._update_all)
+        return {"collect": col, "maintenance": mt, "update_all": up, "doctor": self._doctor_summary(),
+                "errors": [k for k, v in (("collect", col), ("maintenance", mt), ("update_all", up)) if v is None]}
+
+    def _doctor_clean(self, d):
+        if not (isinstance(d, dict) and d.get("status") in ("pass", "fail") and type(d.get("warnings")) is int and isinstance(d.get("checks"), list)): raise ValueError("doctor")
+        return {"status": d["status"], "warnings": max(0, min(d["warnings"], 10**6)),
+                "checks": [{"status": r["status"], "message": self._text(r["message"], 200)} for r in d["checks"][:200]
+                           if isinstance(r, dict) and r.get("status") in ("ok", "warn", "fail") and type(r.get("message")) is str]}      # SMTP 오류 원문 등은 마스킹 후 200자
+
+    def op_doctor_get(self, ctx, a):
+        d, now = self.doctor, clock()
+        return {"state": d["state"], "at": self._iso(d["at"]), "wait": max(0, int(DOCTOR_MIN - (now - d["req"]))) if d["req"] else 0, "result": d["data"]}
+
+    def op_doctor_refresh(self, ctx, a):
+        """doctor --json 을 백그라운드로 실행(최소 5분 간격·동시 1). 결과는 status.doctor 로 읽는다."""
+        now = clock(); self._tool_ok(self.cfg.doctor)
+        with self.lock:
+            d = self.doctor
+            if d["state"] == "running": raise OpError("busy", why="doctor")
+            if d["req"] and now - d["req"] < DOCTOR_MIN: raise OpError("too_soon", retry_after=int(DOCTOR_MIN - (now - d["req"])) + 1)
+            who = {"user": ctx["sess"]["user"], "sid8": ctx["sid8"], "src_ip": ctx["src_ip"], "via": ctx["via"], "op": "status.doctor.refresh"}
+            self.audit(dict(who, event="job_start"), critical=True)
+            d["state"], d["req"] = "running", now
+        threading.Thread(target=self._run_doctor, args=(who,), daemon=True).start()
+        return {"started": True}
+
+    def _run_doctor(self, who):
+        t0, data, rc = mono(), None, None
+        try:
+            r = subprocess.run([self.cfg.doctor, "--json"], shell=False, env=TOOL_ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", timeout=DOCTOR_TIMEOUT)
+            rc = r.returncode
+            if rc in (0, 1) and len(r.stdout) <= MAX_RESULT: data = self._doctor_clean(json.loads(r.stdout.decode("utf-8")))
+        except Exception: data = None
+        with self.lock:
+            self.doctor.update(state="done" if data else "failed", at=clock(), data=data if data else self.doctor["data"])
+        self.audit(dict(who, event="job_end", rc=rc, dur=mono() - t0, result="ok" if data else "fail"))
+
+    def op_audit_tail(self, ctx, a):
+        """admin-audit.log 최근 200줄에서 허용 필드(ts·event·op·user·result·reason·via)만. args 값·src_ip·sid8·job 은 돌려주지 않는다. 새 줄이 위."""
+        try:
+            fd = os.open(self.cfg.audit_log, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                size = os.fstat(fd).st_size; off = max(0, size - AUDIT_TAIL_BYTES); data = os.pread(fd, AUDIT_TAIL_BYTES, off)
+            finally: os.close(fd)
+        except OSError: raise OpError("tool_failed")
+        lines = data.decode("utf-8", "replace").splitlines()
+        if off > 0 and lines: lines = lines[1:]      # 잘린 첫 줄
+        rows, skipped = [], 0
+        for ln in reversed(lines[-AUDIT_TAIL_N:]):
+            try: d = json.loads(ln)
+            except ValueError: skipped += 1; continue
+            row = {k: d[k] for k, rx in AUDIT_FIELDS.items() if isinstance(d, dict) and type(d.get(k)) is str and rx.fullmatch(d[k])}
+            if row.get("event"): rows.append(row)
+            else: skipped += 1
+        return {"events": rows, "skipped": skipped}
+
+    # 웹 공개 ────────────────────────────────────────
+    def _site_status(self):
+        rc, out, _ = self._tool(self.cfg.site_caddy, ["status"], 30)
+        if rc != 0: raise OpError("tool_failed")
+        return parse_site_status(out, self._text)
+
+    def _published(self):
+        """published.json 의 필요한 부분(정적 프로젝트·공용 정적·정책). 파일이 없거나 형식이 다르면 None(웹 공개 화면은 그 부분만 «읽지 못함»). 앱 상태는 app-sync --list 가 정본이라 여기서 안 읽는다.
+        dir(회원 작업 폴더 경로)·url·http 는 돌려주지 않는다."""
+        try: d = self._read_json(self.cfg.published)
+        except (OSError, ValueError): return None
+        if not isinstance(d, dict): return None
+        P = re.compile(r"[A-Za-z0-9._-]{1,64}")
+        ok = lambda v, rx: type(v) is str and rx.fullmatch(v)
+        st = [{"member": r["member"], "project": r["project"], "files": self._int(r.get("files"), 10**9), "bytes": self._int(r.get("bytes")), "state": r["state"] if ok(r.get("state"), STATE_RE) else None}
+              for r in (d["static"][:500] if isinstance(d.get("static"), list) else []) if isinstance(r, dict) and ok(r.get("member"), USER_ID_OK) and ok(r.get("project"), P)]
+        sh = [{"owner": r["owner"], "project": r["project"]} for r in (d["shared_static"][:100] if isinstance(d.get("shared_static"), list) else [])
+              if isinstance(r, dict) and ok(r.get("owner"), USER_ID_OK) and ok(r.get("project"), P)]
+        pol = d["policy"] if isinstance(d.get("policy"), dict) else {}
+        return {"generated": self._iso(self._int(d.get("generated"), 4 * 10**9)), "static": st, "shared_static": sh, "policy": {k: self._int(pol.get(k), 10**5) for k in ("max_apps", "default_days", "max_days", "warn_days")}}
+
+    def op_site_status(self, ctx, a):
+        return dict(self._rc("site", SITE_TTL, self._site_status), published=self._rc("pub", SITE_TTL, self._published))
+
+    def gate_site(self, a, add):
+        """step-up 과 무관한 사전 검사(도구 호출 전): 형식 → (추가는) 실제 회원 → (끄기는) 지금 블록이 있는 ID(삭제된 회원의 남은 블록도 끌 수 있게 회원 목록과 무관)."""
+        id_ = a["id"]
+        if not self.common.valid_user_id(id_): raise OpError("bad_id")
+        self._tool_ok(self.cfg.site_caddy)
+        if not SITE_RE.fullmatch(id_): raise OpError("not_publishable")
+        if add: self._member(id_)
+        elif id_ not in {m["id"] for m in self._site_status()["members"]}: raise OpError("no_site")
+
+    def op_tool_text(self, ctx, a, path, argv, timeout, drop, rej=(2,), keep=None):
+        """도구 한 번(고정 argv) → {text}. rc 가 rej 에 있으면 rejected(아무것도 안 바뀜), 그 밖의 실패는 tool_failed(+detail). keep 이 있으면 그 규칙에 맞는 줄만 남긴다."""
+        rc, out, err = self._tool(path, argv, timeout)
+        self._rdrop(*drop)
+        text = self._text(out + "\n" + err) if keep is None else self._text(LONG_TOKEN_RE.sub("[MASKED]", "\n".join(x.strip() for x in (out + "\n" + err).splitlines() if keep.fullmatch(x.strip()))))
+        if rc in rej: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        return {"text": text}
+
+    def _app_list(self):
+        rc, out, _ = self._tool(self.cfg.app_sync, ["--list"], 30)
+        if rc != 0: raise OpError("tool_failed")
+        return parse_app_list(out, self._text)
+
+    def op_app_list(self, ctx, a):
+        return self._rc("apps", SITE_TTL, self._app_list)
+
+    def gate_app(self, a):
+        self._tool_ok(self.cfg.app_sync)
+        if a["app"] not in {x["name"] for x in self._app_list()["apps"]}: raise OpError("no_app")
+
+    # 회원 DB ────────────────────────────────────────
+    def _dbinfo(self, id_):
+        rc, out, _ = self._tool(self.cfg.member_db_info, [id_, "--json"], 40)
+        if rc == 3: raise OpError("no_member")
+        if rc != 0: raise OpError("tool_failed")
+        try:
+            d = json.loads(out)
+            if not (isinstance(d, dict) and d.get("id") == id_ and d.get("reason") in (None, "hyphen_id", "no_db") and isinstance(d.get("databases"), list) and len(d["databases"]) <= 20): raise ValueError("db")
+            rows = [{"name": r["name"], "bytes": r["bytes"], "connections": r["connections"]} for r in d["databases"]]
+            if not all(type(r["name"]) is str and DBN_RE.fullmatch(r["name"]) and self._int(r["bytes"]) is not None and self._int(r["connections"], 10**6) is not None for r in rows): raise ValueError("db")
+        except (ValueError, KeyError, TypeError): raise OpError("tool_failed")
+        return {"id": id_, "reason": d["reason"], "databases": rows}
+
+    def op_db_info(self, ctx, a):
+        self._member(a["id"]); return {"info": self._dbinfo(a["id"])}
+
+    def _dbpolicy(self):
+        try: d = self._read_json(self.cfg.db_policy)
+        except FileNotFoundError: raise OpError("tool_missing")
+        except (OSError, ValueError): raise OpError("tool_failed")
+        if not isinstance(d, dict): raise OpError("tool_failed")
+        bad, ok = 0, lambda v: type(v) is str and DBN_RE.fullmatch(v)
+        roles, dbs, ret = [], [], []
+        for r in d["roles"][:500] if isinstance(d.get("roles"), list) else []:
+            if isinstance(r, dict) and ok(r.get("name")): roles.append({"name": r["name"], "connlimit": r["connlimit"] if type(r.get("connlimit")) is int and -1 <= r["connlimit"] < 10**6 else None, "createdb": r.get("createdb") is True})
+            else: bad += 1
+        for r in d["databases"][:500] if isinstance(d.get("databases"), list) else []:
+            if isinstance(r, dict) and ok(r.get("name")) and ok(r.get("owner")): dbs.append({"name": r["name"], "owner": r["owner"], "bytes": self._int(r.get("bytes")), "open": r.get("open") is True})
+            else: bad += 1
+        for r in d["retired"][:500] if isinstance(d.get("retired"), list) else []:
+            if isinstance(r, dict) and ok(r.get("role")) and type(r.get("since")) is str and LC_DATE_RE.fullmatch(r["since"]):
+                ret.append({"role": r["role"], "since": r["since"][:10], "dbs": [{"name": x["name"], "bytes": self._int(x.get("bytes"))} for x in (r["dbs"][:20] if isinstance(r.get("dbs"), list) else []) if isinstance(x, dict) and ok(x.get("name"))]})
+            else: bad += 1
+        return {"generated": self._iso(self._int(d.get("generated"), 4 * 10**9)), "limit": self._int(d.get("limit"), 10**6), "roles": roles, "databases": dbs, "retired": ret,
+                "retain_days": self._int(d.get("retain_days"), 10**5), "dump_days": self._int(d.get("dump_days"), 10**5), "dumps": len(d["dumps"]) if isinstance(d.get("dumps"), list) else None, "unparsed": bad}
+
+    def op_db_policy(self, ctx, a):
+        return {"policy": self._rc("dbpol", DBPOL_TTL, self._dbpolicy)}
+
+    def gate_db(self, a, need_db):
+        """사전 검사(step-up 소비 앞): 실제 회원·하이픈 ID 거부·도구·DB 상태(만들기는 아직 없을 때만, 암호 교체는 이미 있을 때만)."""
+        id_ = a["id"]; self._member(id_)
+        if "-" in id_: raise OpError("no_db")
+        self._tool_ok(self.cfg.member_db_setup)
+        if bool(self._dbinfo(id_)["databases"]) != need_db: raise OpError("wrong_state")
+
+    def op_db_setup(self, ctx, a, rotate):
+        """member-db-setup <ID> [--rotate]. 이 도구는 암호를 출력하지 않고 회원 컨테이너의 ~/.pgpass 에 직접 넣는다. 그래도 출력은 상태 줄만 남기고 긴 영숫자 토큰은 가린다."""
+        r = self.op_tool_text(ctx, a, self.cfg.member_db_setup, [a["id"]] + (["--rotate"] if rotate else []), 120, ("dbpol",), keep=DB_OUT_OK)
+        return r
+
     def op_job_status(self, ctx, a):
         self.jobs_gc()
         with self.lock:
@@ -814,6 +1250,37 @@ def register_builtin(ops):
     # 내려받기: 허가만 step-up(사전 검사가 소비 앞). 열기는 허가가 곧 자격 — 핸들러가 직접 감사한다(event=None)
     ops["archive.download.grant"] = OpSpec(lambda c, x, a: c.op_dl_grant(x, a), {"arch": Arg(str, ARCH_RE), "file": Arg(str, FILE_RE)}, stepup=True, check=lambda c, a: c.gate_dl(a))
     ops["archive.download.open"] = OpSpec(lambda c, x, a: c.op_dl_open(x, a), {"arch": Arg(str, ARCH_RE), "file": Arg(str, FILE_RE), "range": Arg(str, re.compile(r"[ -~]{1,64}"), required=False)}, event=None)
+    ops["limits.get"] = OpSpec(lambda c, x, a: c.op_limits_get(x, a), {"id": Arg(str)}, event="view")
+    LIM = {k: Arg(str, CPU_RE if k == "cpus" else MEM_RE, required=False) for k in LIM_FIELDS}
+    # 설계서 §E: «사용량 아래로 줄일 때만» step-up — 정적 표에서는 두 op 로 나눈다. limits.set 은 step-up 없이 부르고(도구가 사용량보다 낮으면 종료 코드 3 → below_usage, 코드 미소비),
+    # 웹이 인증 코드를 받아 stepup 한 뒤 limits.set.below 를 부르면 --allow-below-usage 를 붙여 실행한다.
+    ops["limits.set"] = OpSpec(lambda c, x, a: c.op_limits_run(x, a, False), dict({"id": Arg(str)}, **LIM), check=lambda c, a: c.gate_limits(a, True))
+    ops["limits.set.below"] = OpSpec(lambda c, x, a: c.op_limits_run(x, a, True), dict({"id": Arg(str)}, **LIM), stepup=True, check=lambda c, a: c.gate_limits(a, True))
+    ops["limits.reset"] = OpSpec(lambda c, x, a: c.op_limits_run(x, a, None), {"id": Arg(str)}, check=lambda c, a: c.gate_limits(a, False))
+    # SSH 포트: 상태·계획은 읽기, 적용·확정은 step-up(사전 검사가 소비 앞), 롤백은 안전 방향이라 step-up 없음. 셋 다 heavy(동시 1)·동기 실행
+    PORT = {"port": Arg(str, PORT_RE)}
+    ops["sshport.status"] = OpSpec(lambda c, x, a: {"status": c.ssh_status()}, event="view")
+    ops["sshport.plan"] = OpSpec(lambda c, x, a: c.op_ssh_plan(x, a), PORT, event="view")
+    ops["sshport.apply"] = OpSpec(lambda c, x, a: c.op_ssh_do(x, a, ["apply", a["port"]]), dict(PORT, timeout=Arg(str, TMO_RE, required=False)), stepup=True, heavy=True, check=lambda c, a: c.gate_ssh_apply(a))
+    ops["sshport.confirm"] = OpSpec(lambda c, x, a: c.op_ssh_do(x, a, ["confirm"]), stepup=True, heavy=True, check=lambda c, a: c.gate_ssh_confirm(a))
+    ops["sshport.rollback"] = OpSpec(lambda c, x, a: c.op_ssh_do(x, a, ["rollback"]), heavy=True)
+    # 상태·웹 공개·DB(번들 4): 읽기는 캐시·감사 view, 쓰기는 모두 heavy(한 번에 하나)·고정 argv. step-up 은 db.rotate 만(설계서 §E). 사전 검사(check)가 step-up 소비보다 먼저 돈다
+    ops["status.overview"] = OpSpec(lambda c, x, a: c.op_status_overview(x, a), event="view")
+    ops["status.doctor"] = OpSpec(lambda c, x, a: c.op_doctor_get(x, a), event="view")
+    ops["status.doctor.refresh"] = OpSpec(lambda c, x, a: c.op_doctor_refresh(x, a), event=None)
+    ops["audit.tail"] = OpSpec(lambda c, x, a: c.op_audit_tail(x, a), event="view")
+    SITE, APPA, DBID = {"id": Arg(str)}, {"app": Arg(str, APP_RE)}, {"id": Arg(str)}
+    ops["site.status"] = OpSpec(lambda c, x, a: c.op_site_status(x, a), event="view")
+    for op, add in (("site.add", True), ("site.remove", False)):
+        ops[op] = OpSpec((lambda add: lambda c, x, a: c.op_tool_text(x, a, c.cfg.site_caddy, ["add" if add else "remove", a["id"]], 100, ("site", "pub", "apps"), rej=(2, 3)))(add), SITE, heavy=True, check=(lambda add: lambda c, a: c.gate_site(a, add))(add))
+    ops["site.shared"] = OpSpec(lambda c, x, a: c.op_tool_text(x, a, c.cfg.site_caddy, ["shared", a["mode"]], 100, ("site", "pub"), rej=(2, 3)), {"mode": Arg(str, MODE_RE)}, heavy=True, check=lambda c, a: c._tool_ok(c.cfg.site_caddy))
+    ops["app.list"] = OpSpec(lambda c, x, a: c.op_app_list(x, a), event="view")
+    for op, flag in (("app.kill", "--kill"), ("app.unkill", "--unkill"), ("app.keep", "--keep"), ("app.unkeep", "--unkeep")):
+        ops[op] = OpSpec((lambda flag: lambda c, x, a: c.op_tool_text(x, a, c.cfg.app_sync, [flag, a["app"]], 120, ("apps", "site", "pub"), rej=()))(flag), APPA, heavy=True, check=lambda c, a: c.gate_app(a))
+    ops["db.info"] = OpSpec(lambda c, x, a: c.op_db_info(x, a), DBID, event="view")
+    ops["db.policy"] = OpSpec(lambda c, x, a: c.op_db_policy(x, a), event="view")
+    ops["db.create"] = OpSpec(lambda c, x, a: c.op_db_setup(x, a, False), DBID, heavy=True, check=lambda c, a: c.gate_db(a, False))
+    ops["db.rotate"] = OpSpec(lambda c, x, a: c.op_db_setup(x, a, True), DBID, stepup=True, heavy=True, check=lambda c, a: c.gate_db(a, True))
     ops["job.status"] = OpSpec(lambda c, x, a: c.op_job_status(x, a), {"job": Arg(str, JOB_RE)}, event="view")
     ops["job.secret"] = OpSpec(lambda c, x, a: c.op_job_secret(x, a), {"job": Arg(str, JOB_RE)}, event=None)
 
@@ -916,6 +1383,14 @@ def parse_args(argv):
     ap.add_argument("--member-suspend", default="/usr/local/sbin/@@PFX@@-member-suspend")
     ap.add_argument("--member-archive", default="/usr/local/sbin/@@PFX@@-member-archive")
     ap.add_argument("--member-lifecycle", default="/usr/local/sbin/@@PFX@@-member-lifecycle")
+    ap.add_argument("--member-limits", default="/usr/local/sbin/@@PFX@@-member-limits")
+    ap.add_argument("--ssh-port", default="/usr/local/sbin/@@PFX@@-ssh-port")
+    ap.add_argument("--status-collect", default="/usr/local/sbin/@@PFX@@-status-collect"); ap.add_argument("--member-db-info", default="/usr/local/sbin/@@PFX@@-member-db-info")
+    ap.add_argument("--site-caddy", default="/usr/local/sbin/@@PFX@@-site-caddy"); ap.add_argument("--app-sync", default="/usr/local/sbin/@@PFX@@-app-sync")
+    ap.add_argument("--member-db-setup", default="/usr/local/sbin/@@PFX@@-member-db-setup", help="소스 usr/local/sbin 의 실제 파일(렌더·20 단계가 /usr/local/sbin 에 복사) — 심볼릭 링크는 신뢰 검사에서 거부됨")
+    ap.add_argument("--maintenance", default="/usr/local/sbin/@@PFX@@-maintenance"); ap.add_argument("--doctor", default="/usr/local/sbin/@@PFX@@-doctor")
+    ap.add_argument("--member-update-all", default="/opt/@@PFX@@/scripts/@@PFX@@-member-update-all", help="실제 파일(/usr/local/bin 쪽은 심볼릭 링크)")
+    ap.add_argument("--published", default="/var/lib/@@PFX@@/published.json"); ap.add_argument("--db-policy", default="/var/lib/@@PFX@@/db-policy.json")
     ap.add_argument("--onboarding-seal", default="/opt/@@PFX@@/scripts/@@PFX@@-onboarding-seal")
     ap.add_argument("--pair-create", default="/opt/@@PFX@@/scripts/@@PFX@@-paseo-pair-create")
     ap.add_argument("--reserved-ids", help="예약 ID 목록 파일(없으면 member.add 는 닫힘)")

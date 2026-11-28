@@ -123,6 +123,7 @@ dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:0;margin:0 0 1rem;b
 dl.kv dt,dl.kv dd{margin:0;padding:.65rem 1rem;border-bottom:1px solid hsl(var(--border))}dl.kv dt{color:hsl(var(--muted-foreground));font-size:.85rem;background:hsl(var(--muted)/.4)}dl.kv dd{word-break:break-all}
 dl.kv dt:nth-last-of-type(1),dl.kv dd:nth-last-of-type(1){border-bottom:0}
 .actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-start}
+.scroll+details.act,.scroll+.actions,dl.kv+details.act,dl.kv+.actions{margin-top:.8rem}
 details.act{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));min-width:12rem}
 details.act summary{display:flex;align-items:center;height:2.5rem;padding:0 1.1rem;cursor:pointer;font-weight:550;font-size:.9rem;list-style:none}
 details.act summary::-webkit-details-marker{display:none}details.act[open] summary{border-bottom:1px solid hsl(var(--border))}
@@ -150,6 +151,7 @@ function paint(el,text){while(el.firstChild)el.removeChild(el.firstChild);text.s
 document.querySelectorAll('pre.log').forEach(function(p){paint(p,p.textContent)});
 document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){var t=document.getElementById(b.dataset.copy).textContent;if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨'},function(){b.textContent='복사 실패 - 직접 선택하세요'})}else{b.textContent='이 브라우저는 복사를 지원하지 않습니다 - 직접 선택하세요'}})});
 document.querySelectorAll('[data-job]').forEach(function(box){var log=document.getElementById('joblog');var stop=setInterval(function(){fetch(box.dataset.job,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():{state:'x'}}).then(function(j){if(j.state==='queued'||j.state==='running'){if(log&&typeof j.log==='string')paint(log,j.log)}else{clearInterval(stop);location.reload()}}).catch(function(){})},2000)});
+document.querySelectorAll('[data-countdown]').forEach(function(e){var n=parseInt(e.dataset.countdown,10);if(isNaN(n))return;var t=setInterval(function(){n--;if(n<=0){clearInterval(t);e.textContent='0초 (자동 롤백 중일 수 있습니다)';setTimeout(function(){location.assign('/system')},4000)}else e.textContent=n+'초'},1000)});
 document.querySelectorAll('input[data-focus]').forEach(function(e){e.focus()});
 document.querySelectorAll('input[inputmode=numeric]').forEach(function(e){e.addEventListener('input',function(){e.value=e.value.replace(/[^0-9a-zA-Z-]/g,'')})});
 """
@@ -191,7 +193,7 @@ def login_body(token, note=""):
             '<button type="submit">로그인</button></form></div>')
 
 def nav_html(token):
-    return ('<a href="/members">회원</a><a href="/members/new">회원 등록</a><a href="/stepup">재확인</a>'
+    return ('<a href="/members">회원</a><a href="/members/new">회원 등록</a><a href="/status">상태</a><a href="/publish">웹 공개</a><a href="/system">시스템 설정</a><a href="/stepup">재확인</a>'
             f'<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{E(token)}"><button class="ghost" type="submit">로그아웃</button></form>')
 
 # member.list 의 JSON 은 member-list 도구가 정한다. 목록에는 이메일을 보이지 않는다(상세에서만) — 열을 이름으로 골라 쓰므로 email 은 애초에 읽지 않는다.
@@ -205,7 +207,13 @@ ARCH_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}-[0-9]{8}-[0-9]{6}")
 DL_FILE = re.compile(r"(?:data|home)\.tar\.zst|db-[A-Za-z0-9_]{1,63}\.dump|meta/(?!\.{1,2}$)(?!.*\.\.)[A-Za-z0-9._-]{1,100}")      # 도우미·member-archive 의 구성요소 이름 규칙
 ARCH_PATH = re.compile(r"/archive/(" + ARCH_RE.pattern + r")/(" + DL_FILE.pattern + ")")
 TOTP_RE = re.compile(r"[0-9]{6}")
-MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl)")
+MEM_RE, CPU_RE = re.compile(r"[1-9][0-9]{0,4}[mg]"), re.compile(r"[0-9]{1,3}(\.[0-9]{1,2})?")      # member-limits 와 같은 규칙(서버가 최종 검사)
+PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
+LIMIT_ACTS = ("limits-set", "limits-reset")
+SITE_ACTS, DB_ACTS = {"site-add": "site.add", "site-remove": "site.remove"}, {"db-create": "db.create", "db-rotate": "db.rotate"}
+APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
+PUB_APP_ACTS = {"kill": "app.kill", "unkill": "app.unkill", "keep": "app.keep", "unkeep": "app.unkeep"}
+MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
 def badge(text, cls=""): return f'<span class="badge {cls}">{E(text)}</span>'
 def state_badge(m):
     st = m.get("state")
@@ -266,11 +274,11 @@ def onboarding_badges(m):
 
 def size_text(b): return f"{b / 1048576:.1f} MB" if type(b) is int else "-"
 
-def life_form(token, mid, act, label, hint, fields="", step=True, cls="", btn="destructive", uid=""):
+def life_form(token, mid, act, label, hint, fields="", step=True, cls="", btn="destructive", uid="", path="", opn=""):
     """눌러서 여는 확인 상자(JavaScript 없이 details). 안에서 설명·입력·인증 코드를 받고 한 번의 POST 로 보낸다."""
     code = (f'<label for="{act}{uid}-code">인증 코드</label><input id="{act}{uid}-code" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code">'
             '<p class="hint">인증 앱의 새 6자리 코드(방금 로그인에 쓴 코드는 다음 코드가 나올 때까지 쓸 수 없습니다)</p>') if step else ""
-    return (f'<details class="act{cls}"><summary>{E(label)}</summary><form method="post" action="/member/{E(mid)}/{act}" autocomplete="off">'
+    return (f'<details class="act{cls}"{opn}><summary>{E(label)}</summary><form method="post" action="{E(path) if path else "/member/" + E(mid) + "/" + act}" autocomplete="off">'
             f'<input type="hidden" name="csrf" value="{E(token)}"><p class="hint">{E(hint)}</p>{fields}{code}<button type="submit" class="{btn} mt">{E(label)}</button></form></details>')
 
 def archive_rows(archives):
@@ -326,7 +334,42 @@ def life_section(token, mid, m, rec, archives):
         if state in ("active", "suspended"): f.append(life_form(token, mid, "delete-request", "삭제 요청", "정지 → 아카이브 → 7일 보관 후 관리자가 최종 삭제, 그 전에는 취소 가능", cls=" danger"))
     return f'<h2>정지·삭제</h2><div class="actions">{"".join(f)}</div>' + extra
 
-def detail_body(token, m, note="", life=None, archives=None):
+def human(b):
+    return "-" if type(b) is not int or b < 0 else f"{b / 2**30:.1f} GiB" if b >= 2**30 else f"{b / 2**20:.0f} MiB"
+def lim_txt(v, none="-"):
+    t = " · ".join(f"{n} {v[k]}" for k, n in (("memory", "메모리"), ("swap", "메모리+스왑 합계"), ("cpus", "CPU")) if isinstance(v, dict) and isinstance(v.get(k), str))
+    return t or none
+
+def limits_section(token, mid, m, lim):
+    """자원 한도 절: 현재 값·사용량·호스트 총량 + 변경 폼(비우면 그대로)·초기화. 읽지 못하면 안내만."""
+    if not isinstance(lim, dict) or not isinstance(lim.get("host"), dict): return "<h2>자원 한도</h2>" + msg("자원 한도를 읽지 못했습니다(도구가 없거나 응답 오류).")
+    c, host = lim.get("container"), lim["host"]
+    c = c if isinstance(c, dict) else None
+    running = c is not None and c.get("state") == "running"
+    cont = "컨테이너 없음" if c is None else (f'{c.get("state")} · 메모리 ' + ("제한 없음" if not c.get("memory_bytes") else human(c.get("memory_bytes"))) + " · 메모리+스왑 합계 "
+            + ("제한 없음" if type(c.get("swap_bytes")) is not int or c["swap_bytes"] <= 0 else human(c["swap_bytes"])) + " · CPU " + ("제한 없음" if not c.get("cpus") else str(c["cpus"])))
+    kv = [("회원별 값(파일)", E(lim_txt(lim.get("file"), "없음(전역 기본값 사용)"))), ("전역 기본값", E(lim_txt(lim.get("default")))), ("적용 예정 값", E(lim_txt(lim.get("effective")))),
+          ("컨테이너 실제 값", E(cont)), ("현재 메모리 사용량", E(human(lim.get("usage_bytes")) if running else "실행 중이 아님")),
+          ("호스트 총량", E(f'메모리 {human(host.get("memory_bytes"))} · CPU {host.get("cpus")}개'))]
+    dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
+    eff = lim.get("effective") if isinstance(lim.get("effective"), dict) else {}
+    def inp(i, name, label, ph): return (f'<label for="{i}">{label}</label><input id="{i}" name="{name}" maxlength="8" autocomplete="off" placeholder="{E(ph)}">')
+    fields = (inp("lm", "memory", "메모리(예: 512m, 8g)", eff.get("memory", "")) + inp("ls", "swap", "메모리+스왑 합계(메모리 이상, 예: 8g)", eff.get("swap", "")) + inp("lc", "cpus", "CPU 수(예: 0.5, 4)", eff.get("cpus", "")))
+    notes = ('<p class="hint">비워 둔 칸은 지금 값을 그대로 둡니다. 형식 검사는 서버가 최종 합니다. 실행 중이면 컨테이너를 다시 만들지 않고 바로 적용됩니다. '
+             '메모리를 <b>현재 사용량보다 낮게</b> 줄이면 작업이 강제로 끝날 수 있어 인증 코드를 한 번 더 확인합니다.</p>')
+    if not running or m.get("suspended") is True:
+        notes += msg("이 회원의 컨테이너는 멈춰 있거나(정지 포함) 없습니다. 값은 파일에만 저장되고 컨테이너를 다시 만들 때 적용됩니다.")
+    forms = (life_form(token, mid, "limits-set", "한도 변경", "메모리·스왑·CPU 중 바꿀 칸만 입력하세요.", fields, step=False, btn="secondary")
+             + life_form(token, mid, "limits-reset", "초기화", "회원별 한도 파일을 지우고 전역 기본값으로 되돌립니다.", step=False, btn="secondary", uid="r"))
+    return f'<h2>자원 한도</h2><dl class="kv">{dl}</dl><div class="actions">{forms}</div>{notes}'
+
+def below_form(token, mid, vals):
+    """사용량보다 낮은 메모리 한도: 같은 값을 숨은 칸에 담고 인증 코드를 받는 확인 폼(열린 상태)."""
+    hid = "".join(f'<input type="hidden" name="{k}" value="{E(v)}">' for k, v in vals.items())
+    return '<div class="actions">' + life_form(token, mid, "limits-set", "인증 코드로 그래도 적용", "새 메모리 한도가 현재 사용량보다 낮습니다. 실행 중인 작업이 메모리 부족으로 끝날 수 있습니다. 같은 값으로 다시 요청합니다.",
+                                          hid, uid="b", opn=" open", cls=" danger") + "</div>"
+
+def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None, db=None, pol=None):
     mid = m.get("id", ""); rec = life_of(life, mid)
     kv = [("ID", E(mid)), ("이메일", E(m.get("email") or "-")), ("생성일", E(str(m.get("created") or "-").replace("T", " "))), ("상태", state_badge(m)), ("컨테이너", E(m.get("container") or "-")),
           ("이미지", image_badge(m)), ("tmux 세션 수", E(num(m.get("tmux")))), ("한도", E(limits_text(m.get("limits")))), ("정지 표시", susp_badge(m)), ("수명주기", life_badge(m, rec))]
@@ -339,7 +382,7 @@ def detail_body(token, m, note="", life=None, archives=None):
     acts = "".join((act_form(token, mid, "link-issue", "안내 링크 발급"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
                     act_form(token, mid, "seal", "봉인", True), act_form(token, mid, "pair-refresh", "페어링 갱신", True)))
     lifebox = life_section(token, mid, m, rec, archives) if life is not None else msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류).")
-    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
+    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
             '<p class="hint">안내 링크: 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기, 링크는 한 번만 표시). 봉인: 온보딩 폴더의 페어링 파일과 링크를 지웁니다. '
             '페어링 갱신: 같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않으며 이 화면에는 표시하지 않습니다).</p>'
             '<p><a href="/members">회원 목록</a></p>')
@@ -353,6 +396,188 @@ def stepup_body(token, note=""):
             f'<form method="post" action="/stepup" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="{E(token)}">'
             '<label for="c">인증 코드</label><input id="c" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" data-focus>'
             '<button type="submit" class="mt">확인</button></form>')
+
+def valid_port(v): return bool(PORT_RE.fullmatch(v)) and 1 <= int(v) <= 65535
+FW_TEXT = {"active": ("켜짐", "ok"), "inactive": ("꺼짐", ""), "pending": ("롤백 대기 중", "warn"), "missing": ("방화벽 도구 없음", ""), "unknown": ("알 수 없음", "warn")}
+def ports_text(v): return ", ".join(str(p) for p in v if type(p) is int) or "-" if isinstance(v, list) else "-"
+
+def system_body(token, st, via, plan=None, note=""):
+    """SSH 포트 화면. st=ssh-port status(정리됨) 또는 None. 진행 중이면 카운트다운·확정·롤백, 아니면 새 포트 입력 → 계획 → 적용 폼."""
+    out = f"<h1>시스템 설정</h1>{note}<h2>SSH 포트</h2>"
+    if st is None: return out
+    fw = FW_TEXT.get(st.get("firewall"), FW_TEXT["unknown"]); pend = st.get("pending") if isinstance(st.get("pending"), dict) else None
+    kv = [("실제 듣는 포트", E(ports_text(st.get("listening_ports")))), ("sshd 설정 포트", E(ports_text(st.get("sshd_ports")))),
+          ("소켓 활성화(ssh.socket)", badge("사용", "ok") + " " + E(" ".join(x for x in st.get("listen_streams") or [] if isinstance(x, str))) if st.get("socket_activation") is True else badge("사용 안 함")),
+          ("안내용 SSH_PORT(site.env)", E(st.get("site_env_ssh_port") if type(st.get("site_env_ssh_port")) is int else "-")), ("방화벽(ufw)", badge(fw[0], fw[1])),
+          ("일치 여부", badge("일치", "ok") if st.get("consistent") is True else badge("불일치", "warn"))]
+    out += "<dl class=\"kv\">" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv) + "</dl>"
+    for n in st.get("notes") or []:
+        if isinstance(n, str): out += msg(n)
+    out += msg("SSH 접속이 끊길 수 있습니다. 서버 콘솔(VM 콘솔·원격 관리 콘솔 등) 접근 수단을 먼저 확보한 뒤 진행하세요. 새 포트는 방화벽·공유기·클라우드 보안 그룹에서 직접 열려 있어야 합니다.")
+    if pend:
+        o, n, ph, left = pend.get("old_port"), pend.get("new_port"), pend.get("phase"), pend.get("remaining_seconds")
+        out += f'<h2>진행 중인 변경</h2><p>{badge("진행 중", "warn")} 포트 {E(o)} → {E(n)} (단계: {E(ph)})</p>'
+        if ph == "applied" and type(left) is int:
+            out += f'<p class="msg warn" role="alert">자동 롤백까지 남은 시간 <b data-countdown="{E(left)}">{E(left)}초</b> — 그 전에 새 포트({E(n)})로 접속해 되는지 확인하고 «확정» 하세요. 확정하지 않으면 원래 구성으로 돌아갑니다.</p>'
+        out += msg(f"확정은 새 포트({n})로 접속한 세션에서 실행해야 합니다. 옛 포트로 접속한 세션에서 확정하면 방화벽에서 옛 포트를 닫는 단계가 경고로 끝나고, 열려 있던 옛 포트 접속이 끊길 수 있습니다.", via == "local")
+        if via == "local": out += msg("지금 이 화면은 «로컬(SSH 터널)» 경로로 열려 있습니다. 터널이 옛 포트를 쓰고 있다면 새 포트로 터널을 다시 연결한 뒤 확정하세요(이 화면도 새 터널에서 다시 여세요).", True)
+        fs = ""
+        if ph in ("applied", "confirmed"):
+            fs += life_form(token, "", "confirm", "확정", "새 포트로 접속해 확인했습니다. 옛 포트를 닫고 안내용 SSH_PORT 를 새 포트로 바꿉니다.", path="/system/confirm", cls=" danger", btn="destructive")
+        fs += life_form(token, "", "rollback", "롤백", "진행 중인 변경을 모두 원래대로 되돌립니다(인증 코드 불필요).", step=False, path="/system/rollback", btn="secondary", uid="r")
+        return out + f'<div class="actions">{fs}</div>'
+    out += ('<h2>새 포트 계획 보기</h2><form method="post" action="/system/plan" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="' + E(token) + '">'
+            '<label for="np">새 SSH 포트</label><input id="np" name="port" required inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" autocomplete="off" data-focus>'
+            '<p class="hint">먼저 «계획 보기» 로 할 일과 거부 사유를 확인합니다. 이 단계에서는 아무것도 바꾸지 않습니다.</p><button type="submit" class="mt">계획 보기</button></form>')
+    if isinstance(plan, dict):
+        out += f'<h2>계획: 포트 {E(plan.get("old_port"))} → {E(plan.get("port"))}</h2>'
+        if plan.get("ok") is not True:
+            out += msg("이 변경은 거부되었습니다. 아무것도 바꾸지 않았습니다.", True) + "<ul>" + "".join(f"<li>{E(x)}</li>" for x in plan.get("errors") or [] if isinstance(x, str)) + "</ul>"
+        else:
+            out += "<ul>" + "".join(f"<li>{E(x)}</li>" for x in plan.get("actions") or [] if isinstance(x, str)) + "</ul>"
+            if plan.get("firewall") == "active": out += msg("방화벽(ufw)이 켜져 있습니다. 적용 때 방화벽 규칙 전체가 킷 규칙으로 교체될 수 있습니다(직접 추가한 규칙은 사라질 수 있습니다).")
+            fields = (f'<input type="hidden" name="port" value="{E(plan.get("port"))}"><label for="tm">롤백 타이머(초, 30~900)</label>'
+                      '<input id="tm" name="timeout" required inputmode="numeric" maxlength="3" pattern="[0-9]{2,3}" value="120" autocomplete="off">'
+                      '<p class="hint">옛·새 포트를 둘 다 열어 두고 이 시간 안에 «확정» 하지 않으면 자동으로 원래대로 돌아갑니다.</p>')
+            out += '<div class="actions">' + life_form(token, "", "apply", "적용(타이머 시작)", "옛 포트와 새 포트를 둘 다 연 채로 시작합니다. 적용 직후 새 포트로 접속해 확인하세요.", fields, path="/system/apply", cls=" danger") + "</div>"
+    return out
+
+# ── 상태·웹 공개·DB 화면(번들 4). 도우미가 이미 형식을 검증해 돌려주지만, 사용자가 정한 값(프로젝트·앱 이름)은 여기서도 전부 이스케이프한다 ──
+HEALTH_B = {"healthy": ("정상", "ok"), "unhealthy": ("비정상", "bad"), "starting": ("시작 중", "warn"), "none": ("헬스 점검 없음", "")}
+SITE_B = {"match": ("공개 중(일치)", "ok"), "mismatch": ("불일치", "warn"), "nostate": ("state 에 포트 없음", "warn")}
+def pct(d): return f"{d['free'] * 100 / d['total']:.0f}%" if isinstance(d, dict) and type(d.get("free")) is int and d.get("total") else "-"
+def disk_text(d): return f"여유 {human(d['free'])} / 전체 {human(d['total'])} ({pct(d)})" if isinstance(d, dict) and type(d.get("free")) is int and type(d.get("total")) is int else "읽지 못함"
+def tm(v): return str(v).replace("T", " ").replace("Z", " UTC") if isinstance(v, str) else "-"
+def table(head, rows, empty="없음"):
+    if not rows: return f'<p class="hint">{E(empty)}</p>'
+    return f'<div class="scroll"><table><thead><tr>{"".join(f"<th>{h}</th>" for h in head)}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+
+def status_body(token, ov, doc, ev, note=""):
+    out = f"<h1>상태</h1>{note}"
+    if not isinstance(ov, dict): return out + msg("상태를 읽지 못했습니다(도우미 응답 오류).", True)
+    col, mt, up, ds = (ov.get(k) if isinstance(ov.get(k), dict) else None for k in ("collect", "maintenance", "update_all", "doctor"))
+    for al in (col or {}).get("alerts") or []: out += msg(al.get("text", ""), al.get("level") == "crit")
+    if col is None: out += msg("서비스 상태를 읽지 못했습니다(status-collect 도구가 없거나 응답 오류).", True)
+    else:
+        if "docker" in (col.get("errors") or []): out += msg("docker 에서 컨테이너 목록을 읽지 못했습니다.", True)
+        rows = []
+        for r in col.get("services") or []:
+            h = HEALTH_B.get(r.get("health"), ("알 수 없음", ""))
+            rows.append(f'<tr><td class="mono">{E(r.get("name"))}</td><td>{badge("실행 중", "ok") if r.get("state") == "running" else badge(r.get("state"), "bad")}</td><td>{E(r.get("status"))}</td>'
+                        f'<td class="mono">{E(r.get("image") or "-")}</td><td>{badge(*h)}</td><td>{E(num(r.get("restarts")))}</td><td>{badge("발생", "bad") if r.get("oom") is True else "-"}</td></tr>')
+        out += "<h2>서비스 컨테이너</h2>" + table(("이름", "상태", "상태 설명", "이미지", "헬스", "재시작", "메모리 부족 종료"), rows, "컨테이너가 없습니다.")
+        if col.get("unparsed"): out += msg(f"해석하지 못한 항목 {col['unparsed']}개가 있습니다(도구 형식이 바뀌었을 수 있습니다).")
+        d = col.get("disk") if isinstance(col.get("disk"), dict) else {}
+        out += '<h2>디스크</h2><dl class="kv">' + f'<dt>데이터 디스크</dt><dd>{E(disk_text(d.get("srv")))}</dd><dt>루트 디스크</dt><dd>{E(disk_text(d.get("root")))}</dd></dl>'
+        bk = col.get("backup")
+        out += "<h2>백업</h2>" + ('<dl class="kv">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in (
+            ("마지막 결과", badge("통과", "ok") if bk.get("result") == "PASS" else badge(bk.get("result") or "알 수 없음", "bad")), ("실패 단계", E(bk.get("failed_step") or "-")),
+            ("시작", E(tm(bk.get("started")))), ("끝", E(tm(bk.get("finished")))), ("이미지 보관 포함", E(bk.get("images") if bk.get("images") is not None else "-")), ("Drive 동기화 포함", E(bk.get("drive") if bk.get("drive") is not None else "-")))) + "</dl>"
+            if isinstance(bk, dict) else "<p class=\"hint\">백업 결과 파일이 없습니다(백업을 아직 실행하지 않았거나 backup 모듈이 꺼져 있습니다).</p>")
+    out += "<h2>점검(doctor)</h2>"
+    if isinstance(doc, dict):
+        res, stt = doc.get("result") if isinstance(doc.get("result"), dict) else None, doc.get("state")
+        if res:
+            bad = [c for c in res.get("checks") or [] if c.get("status") in ("warn", "fail")]
+            nw = res.get("warnings")
+            out += (f'<p>{badge("통과", "ok") if res.get("status") == "pass" else badge("실패", "bad")} {badge("경고 " + str(nw) + "개", "warn" if nw else "ok")} '
+                    f'<span class="hint">마지막 점검 {E(tm(doc.get("at")))}</span></p>')
+            out += table(("결과", "내용"), [f'<tr><td>{badge("경고" if c["status"] == "warn" else "실패", "warn" if c["status"] == "warn" else "bad")}</td><td>{E(c.get("message"))}</td></tr>' for c in bad], "경고·실패 항목이 없습니다.")
+        else: out += '<p class="hint">아직 점검 결과가 없습니다. «점검 새로고침» 을 눌러 실행하세요(도우미를 다시 시작하면 결과가 지워집니다).</p>'
+        if stt == "running": out += msg("점검 중입니다(몇 분 걸립니다). 잠시 뒤 이 화면을 새로고침하세요.")
+        elif stt == "failed": out += msg("마지막 점검 실행이 실패했습니다.", True)
+        wait = doc.get("wait") if type(doc.get("wait")) is int else 0
+        out += (f'<form class="inline" method="post" action="/status/doctor-refresh"><input type="hidden" name="csrf" value="{E(token)}">'
+                f'<button type="submit" class="secondary"{" disabled" if stt == "running" or wait > 0 else ""}>점검 새로고침</button></form>'
+                + (f' <span class="hint">{wait}초 뒤에 다시 실행할 수 있습니다(최소 5분 간격).</span>' if wait > 0 and stt != "running" else ""))
+    else: out += msg("점검 결과를 읽지 못했습니다.", True)
+    out += "<h2>정비 락</h2>" + (f'<p>{badge("없음(idle)", "ok") if mt.get("state") == "idle" else badge("실행 중(busy)", "warn")} <span class="hint">{E(mt.get("holder") or "")}</span></p>' if mt else msg("정비 락 상태를 읽지 못했습니다."))
+    out += "<h2>회원 갱신 준비</h2>"
+    if up:
+        sm = up.get("summary") or {}
+        out += f'<p>{badge(up.get("result") or "?", "ok" if up.get("result") == "READY" else "warn")} <span class="hint">{E(up.get("image") or "")} · {E(tm(up.get("at")))} 기준(최대 10분 전 값)</span></p>'
+        if up.get("error"): out += msg(up["error"], True)
+        out += "<p>" + " · ".join(f"{n} {E(num(sm.get(k)))}" for k, n in (("members", "회원"), ("ready", "준비됨"), ("busy", "작업 중"), ("missing", "컨테이너 없음"), ("current", "최신 이미지"), ("outdated", "갱신 필요"), ("suspended", "정지")) ) + "</p>"
+        start = {m.get("id"): m for m in (col or {}).get("members") or []}
+        rows = []
+        for r in up.get("members") or []:
+            u = r.get("user"); st = start.get(u) or {}
+            rows.append(f'<tr><td><a href="/member/{E(u)}">{E(u)}</a></td><td>{E(r.get("state") or "-")}</td><td>{E(r.get("image") or "-")}</td><td>{E(r.get("result") or "-")}</td><td>{E(num(r.get("tmux")))}</td><td>{E(tm(st.get("started")))}</td></tr>')
+        out += table(("회원", "상태", "이미지", "결과", "tmux 세션 수", "컨테이너 시작 시각"), rows, "회원 행이 없습니다.")
+        out += '<p class="hint">«마지막 접속» 은 로그인 기록(wtmp)이 이 서버의 ForceCommand 로그인에서도 남는지 확인하지 못해, 컨테이너 시작 시각으로 대신 보여 줍니다. 접속 IP 는 수집하지 않습니다.</p>'
+    else: out += msg("회원 갱신 준비 상태를 읽지 못했습니다.")
+    out += "<h2>최근 관리자 활동</h2>"
+    evs = ev.get("events") if isinstance(ev, dict) and isinstance(ev.get("events"), list) else None
+    if evs is None: out += msg("관리자 활동 기록을 읽지 못했습니다.")
+    else: out += table(("시각(UTC)", "종류", "작업", "사용자", "결과", "사유", "경로"), [f'<tr><td>{E(tm(e.get("ts")))}</td><td>{E(e.get("event"))}</td><td class="mono">{E(e.get("op") or "-")}</td><td>{E(e.get("user") or "-")}</td><td>{E(e.get("result") or "-")}</td><td>{E(e.get("reason") or "-")}</td><td>{E(e.get("via") or "-")}</td></tr>' for e in evs[:50]], "기록이 없습니다.") + '<p class="hint">최근 50건(인자 값·접속 IP 는 보여 주지 않습니다).</p>'
+    return out
+
+def pub_btn(token, act, app, label):
+    return (f'<form class="inline" method="post" action="/publish/app"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="act" value="{E(act)}"><input type="hidden" name="app" value="{E(app)}">'
+            f'<button type="submit" class="ghost">{E(label)}</button></form>')
+
+def site_state(b):
+    if not isinstance(b, dict): return badge("공개 안 됨")
+    t = SITE_B.get(b.get("state"), ("알 수 없음", "warn"))
+    return badge(t[0] + (f"(state 포트 {b['state_port']})" if b.get("state") == "mismatch" and type(b.get("state_port")) is int else ""), t[1])
+
+def publish_body(token, site, apps, members, note=""):
+    out = f"<h1>웹 공개</h1>{note}"
+    if not isinstance(site, dict): return out + msg("웹 공개 상태를 읽지 못했습니다(site-caddy 도구가 없거나 응답 오류).", True)
+    sh = site.get("shared"); pub = site.get("published") if isinstance(site.get("published"), dict) else None
+    out += "<h2>공용 정적 공개</h2><p>" + (badge("켜짐", "ok") if sh == "on" else badge("꺼짐") if sh == "off" else badge("알 수 없음", "warn")) + "</p>"
+    if sh == "on" and site.get("ai_import") is False: out += msg("공용이 켜져 있는데 포털 블록에 import 가 없습니다. 공용 주소가 동작하지 않을 수 있습니다.", True)
+    if sh == "off": out += '<div class="actions">' + life_form(token, "", "shared-on", "공용 켜기", "공용 정적 주소(포털 주소/<프로젝트>)를 켭니다.", '<input type="hidden" name="mode" value="on">', step=False, path="/publish/shared", btn="secondary") + "</div>"
+    elif sh == "on": out += '<div class="actions">' + life_form(token, "", "shared-off", "공용 끄기", "공용 정적 공개를 모두 중단합니다(회원 사이트는 그대로). 다시 켜면 복구됩니다.", '<input type="hidden" name="mode" value="off">', step=False, path="/publish/shared", cls=" danger") + "</div>"
+    for u in site.get("unparsed") or []: out += msg("해석하지 못한 출력: " + u)
+    static = {}
+    for r in (pub or {}).get("static") or []: static.setdefault(r.get("member"), []).append(r)
+    blocks = {b.get("id"): b for b in site.get("members") or []}
+    ids = sorted(set(blocks) | {m.get("id") for m in members or [] if isinstance(m, dict) and isinstance(m.get("id"), str)})
+    rows = []
+    for i in ids:
+        b = blocks.get(i); pr = ", ".join(f'{E(r.get("project"))}' for r in static.get(i, []))
+        act = (life_form(token, i, "site-remove", "공개 끄기", "이 회원의 웹 사이트 주소(<ID>.도메인)가 중단됩니다.", step=False, cls=" danger", uid="p" + i) if b else act_form(token, i, "site-add", "공개 만들기", True))
+        rows.append(f'<tr><td><a href="/member/{E(i)}">{E(i)}</a></td><td>{E(num(b.get("port")) if b else "-")}</td><td>{site_state(b)}</td><td>{pr or "-"}</td><td>{act}</td></tr>')
+    out += "<h2>회원별 공개 상태</h2>" + table(("회원", "포트", "상태", "정적 프로젝트", ""), rows, "회원이 없습니다.")
+    if pub is None: out += msg("published.json 을 읽지 못해 정적 프로젝트는 표시하지 않습니다.")
+    sst = (pub or {}).get("shared_static") or []
+    if sst: out += "<h2>공용 정적 프로젝트</h2>" + table(("소유 회원", "프로젝트"), [f'<tr><td>{E(r.get("owner"))}</td><td>{E(r.get("project"))}</td></tr>' for r in sst])
+    out += "<h2>앱</h2>"
+    if not isinstance(apps, dict): return out + msg("앱 목록을 읽지 못했습니다(app-sync 도구가 없거나 응답 오류).", True)
+    for u in apps.get("unparsed") or []: out += msg("해석하지 못한 출력: " + u)
+    rows = []
+    for a in apps.get("apps") or []:
+        n, killed = a.get("name"), a.get("state") == "killed"
+        acts = ((pub_btn(token, "unkill", n, "중단 해제") if killed else life_form(token, "", "kill", "중단", "이 앱의 공개를 중단합니다(해제하면 다시 열립니다).", f'<input type="hidden" name="act" value="kill"><input type="hidden" name="app" value="{E(n)}">', step=False, path="/publish/app", cls=" danger", uid="a" + str(n)))
+                + (pub_btn(token, "unkeep", n, "운영 해제") if a.get("keep") else pub_btn(token, "keep", n, "운영 지정")))
+        rows.append(f'<tr><td class="mono">{E(n)}</td><td><a href="/member/{E(a.get("member"))}">{E(a.get("member"))}</a></td><td>{badge("중단됨", "bad") if killed else badge(a.get("state"), "ok" if a.get("state") == "active" else "warn")}</td>'
+                    f'<td>{E(num(a.get("port")))}</td><td>{E(a.get("access"))}</td><td>{badge("운영(만료 없음)", "ok") if a.get("keep") else E(a.get("expires") or "-")}</td><td><div class="actions">{acts}</div></td></tr>')
+    out += table(("앱", "회원", "상태", "포트", "접근", "만료", ""), rows, "공개 중인 앱이 없습니다.")
+    pol = (pub or {}).get("policy") or {}
+    return out + ('<p class="hint">«운영 지정» 은 만료 없이 유지합니다. 목록은 최대 20초 전 값일 수 있습니다.' + (f' 정책: 회원당 최대 {num(pol.get("max_apps"))}개 · 기본 {num(pol.get("default_days"))}일.' if pol.get("max_apps") is not None else "") + "</p>")
+
+def site_section(token, mid, site):
+    out = "<h2>웹 공개</h2>"
+    if not isinstance(site, dict): return out + msg("웹 공개 상태를 읽지 못했습니다(도구가 없거나 응답 오류).")
+    b = next((x for x in site.get("members") or [] if x.get("id") == mid), None)
+    projs = [r for r in (site.get("published") or {}).get("static") or [] if r.get("member") == mid]
+    kv = [("사이트 블록", site_state(b)), ("포트", E(num(b.get("port")) if b else "-")), ("정적 프로젝트", ", ".join(E(r.get("project")) for r in projs) or "-")]
+    out += '<dl class="kv">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv) + "</dl>"
+    f = (life_form(token, mid, "site-remove", "공개 끄기", "이 회원의 웹 사이트 주소가 중단됩니다(회원 서비스 중단). 다시 만들 수 있습니다.", step=False, cls=" danger") if b else act_form(token, mid, "site-add", "공개 만들기"))
+    if b is None and "_" in mid: return out + '<p class="hint">밑줄(_)이 든 ID 는 웹 공개 주소를 만들 수 없습니다.</p>'
+    return out + f'<div class="actions">{f}</div>'
+
+def db_section(token, mid, db, pol):
+    out = "<h2>데이터베이스</h2>"
+    if not isinstance(db, dict): return out + msg("DB 정보를 읽지 못했습니다(도구가 없거나 응답 오류).")
+    if db.get("reason") == "hyphen_id": return out + '<p class="hint">하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다(DB 없음).</p>'
+    lim = next((r.get("connlimit") for r in (pol or {}).get("roles") or [] if r.get("name") == mid), None)
+    rows = [f'<tr><td class="mono">{E(d.get("name"))}</td><td>{E(human(d.get("bytes")))}</td><td>{E(num(d.get("connections")))}{" / " + E(lim) if type(lim) is int and lim >= 0 else ""}</td></tr>' for d in db.get("databases") or []]
+    if not rows:
+        return out + '<p class="hint">이 회원 소유의 DB 가 없습니다.</p><div class="actions">' + life_form(token, mid, "db-create", "DB 만들기", "DB 와 역할을 만들고 암호를 회원 컨테이너의 ~/.pgpass 에 직접 넣습니다. 암호는 이 화면에 표시되지 않습니다.", step=False, btn="secondary") + "</div>"
+    return (out + table(("DB", "크기", "연결 수" + (" / 제한" if lim is not None else "")), rows) + '<div class="actions">'
+            + life_form(token, mid, "db-rotate", "암호 교체", "이 DB 를 쓰는 앱·작업의 연결이 끊깁니다(새 암호가 회원 컨테이너의 ~/.pgpass 에 들어가며 이 화면에는 표시되지 않습니다). 실행 중인 앱은 다시 시작해야 할 수 있습니다.", cls=" danger") + "</div>")
 
 ID_RE = re.compile(r"[a-z][a-z0-9]{1,31}")
 def id_reason(v):
@@ -435,6 +660,9 @@ ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unkno
             "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
             "no_archive": "그런 아카이브 또는 구성요소가 없습니다.", "no_grant": "내려받기 허가가 없거나 1시간이 지났습니다. 회원 상세 화면에서 인증 코드로 다시 허가를 받으세요.",
             "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다. 검증을 먼저 실행하세요.",
+            "below_usage": "새 메모리 한도가 현재 사용량보다 낮습니다.", "rejected": "도구가 요청을 거부했습니다. 아무것도 바꾸지 않았습니다.", "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다.",
+            "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID).", "no_site": "웹 공개 블록이 없는 ID 입니다.", "no_app": "그런 앱이 없습니다(목록이 바뀌었을 수 있습니다).",
+            "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다.", "too_soon": "점검을 방금 실행했습니다. 5분 간격으로만 새로고침할 수 있습니다.",
             "stepup_failed": "인증 코드가 틀렸습니다. 방금 쓴 코드는 다시 쓸 수 없습니다. 3번 틀리면 로그아웃됩니다."}
 def err_text(r):
     e = r.get("error"); return ERR_TEXT.get(e, "처리하지 못했습니다.")
@@ -559,7 +787,9 @@ class H(BaseHTTPRequestHandler):
             if post != bool(act): return self.other()
             return self.run(self.member_act, True, m.group(1), act) if act else self.run(self.member_get, False, m.group(1))
         table = {"/": (self.root, None), "/login": (self.login_get, self.login_post), "/logout": (None, self.logout_post),
-                 "/members": (self.members, None), "/members/new": (self.new_get, self.new_post), "/stepup": (self.stepup_get, self.stepup_post)}
+                 "/members": (self.members, None), "/members/new": (self.new_get, self.new_post), "/stepup": (self.stepup_get, self.stepup_post),
+                 "/status": (self.status_get, None), "/status/doctor-refresh": (None, self.doctor_refresh), "/publish": (self.publish_get, None), "/publish/shared": (None, self.pub_shared), "/publish/app": (None, self.pub_app),
+                 "/system": (self.system_get, None), "/system/plan": (None, self.sys_plan), "/system/apply": (None, self.sys_apply), "/system/confirm": (None, self.sys_confirm), "/system/rollback": (None, self.sys_rollback)}
         if path not in table: return self.simple(404, "찾을 수 없음", "없는 주소입니다.")
         fn = table[path][1 if post else 0]
         if fn is None: return self.other()
@@ -637,7 +867,8 @@ class H(BaseHTTPRequestHandler):
         life = self.life(ip, via, sid); rec = life_of(life, mid)
         a = helper("archive.list", ip, via, sid); rows = a["result"].get("archives") if a["ok"] and isinstance(a.get("result"), dict) else None      # 최종 삭제 화면과 «내려받기» 에 필요하다
         arch = [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else None
-        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch), nav_html(t)))
+        site, db, pol = (self.res(ip, via, sid, op, a, k) for op, a, k in (("site.status", None, None), ("db.info", {"id": mid}, "info"), ("db.policy", None, "policy")))
+        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch, self.limits(ip, via, sid, mid), site, db, pol), nav_html(t)))
 
     def member_act(self, ip, via, form, mid, act):
         sid = self.cookie(SID_COOKIE, SID_RE)
@@ -645,6 +876,8 @@ class H(BaseHTTPRequestHandler):
         if not csrf_ok(sid, form.get("csrf", "")): return self.simple(403, "거부됨", "화면이 오래되었습니다. 새로 열어 다시 하세요.")
         if act == "archive-dl": return self.dl_grant(ip, via, form, mid, sid)
         if act in LIFE_ACTS: return self.life_act(ip, via, form, mid, act, sid)
+        if act in LIMIT_ACTS: return self.limits_act(ip, via, form, mid, act, sid)
+        if act in SITE_ACTS or act in DB_ACTS: return self.svc_act(ip, via, form, mid, act, sid)
         r = helper(ACTS[act], ip, via, sid, {"id": mid}); t = csrf_for(sid); res = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else {}
         if act == "link-issue" and JOB_ID.fullmatch(str(res.get("job", ""))):
             log("안내 링크 발급"); return self.redirect("/jobs/" + res["job"])      # 링크는 job.secret 한 번 표시 경로로만 보인다(이 응답·로그에는 없다)
@@ -663,6 +896,199 @@ class H(BaseHTTPRequestHandler):
         if "링크 서비스 계정" in detail: note += msg("이 서버는 1회 열람 링크 서비스를 켜지 않고 설치되었습니다(전달 채널에 link 없음). 켜려면 설치 설정의 ONBOARD_CHANNELS 에 link 를 넣고 53 단계를 다시 실행하세요(docs/ONBOARDING.md). 그때까지는 화면(screen) 전달을 쓰세요.")
         code = 404 if e in ("no_member", "bad_id") else 409 if e == "busy" else 400 if e in ("link_failed", "stepup_required") else 502
         self.send(code, page(title, result_body(mid, title, note, detail), nav_html(t)))
+
+    def limits(self, ip, via, sid, mid):
+        """limits.get → 정리된 dict. 읽지 못하면 None(상세는 한도 절 없이 보인다)."""
+        r = helper("limits.get", ip, via, sid, {"id": mid})
+        d = r["result"].get("limits") if r["ok"] and isinstance(r.get("result"), dict) else None
+        return d if isinstance(d, dict) else None
+
+    def tool_note(self, r, cmd):
+        d = r.get("detail") if isinstance(r.get("detail"), str) else ""
+        return term("도구 출력", f'<pre class="log">{E(d)}</pre>', cmd) if d else ""
+
+    def limits_act(self, ip, via, form, mid, act, sid):
+        """자원 한도 변경·초기화. 사용량 아래로 줄이면 도우미가 below_usage 를 돌려주고(코드 미소비) 확인 폼을 다시 보인다. 코드가 같이 오면 step-up 뒤 limits.set.below."""
+        t = csrf_for(sid); bf = ""
+        def back(text, code=400, extra=""): return self.member_get(ip, via, None, mid, msg(text, True) + extra, code)
+        if act == "limits-reset":
+            r = helper("limits.reset", ip, via, sid, {"id": mid}); vals = {}
+        else:
+            vals = {k: form.get(k, "").strip() for k in ("memory", "swap", "cpus")}; vals = {k: v for k, v in vals.items() if v}
+            if any(not (CPU_RE if k == "cpus" else MEM_RE).fullmatch(v) for k, v in vals.items()): return back("값 형식이 올바르지 않습니다(메모리·스왑 예: 512m, 8g / CPU 예: 0.5, 4).")
+            if not vals: return back("바꿀 값을 하나 이상 입력하세요.")
+            bf = below_form(t, mid, vals)
+            if "code" in form:
+                code = form.get("code", "")
+                if not TOTP_RE.fullmatch(code): return back("인증 코드는 6자리 숫자입니다.", 400, bf)
+                r = helper("stepup", ip, via, sid, {"code": code})
+                if not r["ok"]:
+                    if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+                    return back(err_text(r), 401 if r.get("error") == "stepup_failed" else 400, bf)
+                r = helper("limits.set.below", ip, via, sid, dict(vals, id=mid))
+            else: r = helper("limits.set", ip, via, sid, dict(vals, id=mid))
+        e = r.get("error")
+        if r["ok"]:
+            log(f"자원 한도 {act}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
+            return self.member_get(ip, via, None, mid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-member-limits " + ("reset " if act == "limits-reset" else "set ") + mid))
+        if e == "no_session": return self.to_login()
+        if e == "below_usage": return back(err_text(r) + " 그래도 적용하려면 인증 코드를 입력하세요.", 409, self.tool_note(r, "@@PFX@@-member-limits set " + mid) + bf)
+        text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
+        back(text, 404 if e in ("no_member", "bad_id") else 409 if e == "busy" else 400 if e in ("bad_request", "rejected", "stepup_required") else 502, self.tool_note(r, "@@PFX@@-member-limits " + act.split("-")[1] + " " + mid))
+
+    # 시스템 설정: SSH 포트 변경(상태 → 계획 → 적용(타이머) → 새 포트에서 확인 → 확정 / 롤백)
+    def render_system(self, ip, via, sid, note="", plan=None, code=200):
+        t = csrf_for(sid); r = helper("sshport.status", ip, via, sid)
+        if not r["ok"] and r.get("error") == "no_session": return self.to_login()
+        st = r["result"].get("status") if r["ok"] and isinstance(r.get("result"), dict) else None
+        if not isinstance(st, dict): note += msg(err_text(r) if not r["ok"] else "상태 형식을 알 수 없습니다.", True) + self.tool_note(r, "@@PFX@@-ssh-port status")
+        self.send(code, page("시스템 설정", system_body(t, st if isinstance(st, dict) else None, via, plan, note), nav_html(t)))
+
+    def system_get(self, ip, via, form):
+        sid = self.cookie(SID_COOKIE, SID_RE)
+        if not sid: return self.to_login()
+        self.render_system(ip, via, sid)
+
+    def sys_guard(self, form):
+        sid = self.cookie(SID_COOKIE, SID_RE)
+        if not sid: return None, self.to_login()
+        if not csrf_ok(sid, form.get("csrf", "")): return None, self.simple(403, "거부됨", "화면이 오래되었습니다. 새로 열어 다시 하세요.")
+        return sid, None
+
+    def sys_plan(self, ip, via, form):
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        port = form.get("port", "").strip()
+        if not valid_port(port): return self.render_system(ip, via, sid, msg("포트는 1~65535 사이의 숫자입니다.", True), None, 400)
+        r = helper("sshport.plan", ip, via, sid, {"port": port})
+        if not r["ok"]:
+            if r.get("error") == "no_session": return self.to_login()
+            return self.render_system(ip, via, sid, msg(err_text(r), True) + self.tool_note(r, "@@PFX@@-ssh-port plan " + port), None, 502)
+        p = r["result"].get("plan") if isinstance(r.get("result"), dict) else None
+        self.render_system(ip, via, sid, "", p if isinstance(p, dict) else None)
+
+    def sys_do(self, ip, via, form, op, args, needs_code, port=""):
+        """적용·확정·롤백 공통: 입력 검사 → (필요하면) 같은 폼의 코드로 step-up → op. 코드는 로그·화면에 남기지 않는다."""
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        def back(text, code=400, extra=""): return self.render_system(ip, via, sid, msg(text, True) + extra, None, code)
+        if needs_code:
+            code = form.get("code", "")
+            if not TOTP_RE.fullmatch(code): return back("인증 코드는 6자리 숫자입니다.")
+            r = helper("stepup", ip, via, sid, {"code": code})
+            if not r["ok"]:
+                if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+                return back(err_text(r), 401 if r.get("error") == "stepup_failed" else 400)
+        r = helper(op, ip, via, sid, args)
+        e = r.get("error")
+        if r["ok"]:
+            log(f"SSH 포트 {op}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
+            return self.render_system(ip, via, sid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-ssh-port " + op.split(".")[1] + port))
+        if e == "no_session": return self.to_login()
+        text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
+        if e == "wrong_state": text = "지금 상태에서는 할 수 없는 작업입니다(진행 중인 변경이 없거나 이미 있습니다). 아래 상태를 확인하세요."
+        errs = r.get("errors") if isinstance(r.get("errors"), list) else []
+        extra = ("<ul>" + "".join(f"<li>{E(x)}</li>" for x in errs[:10] if isinstance(x, str)) + "</ul>") if e == "plan_rejected" else ""
+        back(text, 409 if e in ("busy", "wrong_state") else 400 if e in ("bad_request", "rejected", "stepup_required", "plan_rejected") else 502, extra + self.tool_note(r, "@@PFX@@-ssh-port " + op.split(".")[1] + port))
+
+    def sys_apply(self, ip, via, form):
+        port, tmo = form.get("port", "").strip(), form.get("timeout", "").strip()
+        if not valid_port(port) or not re.fullmatch(r"[0-9]{2,3}", tmo) or not 30 <= int(tmo) <= 900:
+            sid, bad = self.sys_guard(form)
+            return bad if sid is None else self.render_system(ip, via, sid, msg("포트(1~65535)와 타이머(30~900초)를 확인하세요.", True), None, 400)
+        self.sys_do(ip, via, form, "sshport.apply", {"port": port, "timeout": str(int(tmo))}, True, " " + port)
+
+    def sys_confirm(self, ip, via, form): self.sys_do(ip, via, form, "sshport.confirm", {}, True)
+    def sys_rollback(self, ip, via, form): self.sys_do(ip, via, form, "sshport.rollback", {}, False)
+
+    def res(self, ip, via, sid, op, args, key):
+        """읽기 op 한 번 → 결과(key 가 있으면 그 키의 값). 실패하면 None(화면은 그 부분만 «읽지 못함» 으로 보인다)."""
+        r = helper(op, ip, via, sid, args)
+        d = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else None
+        return (d.get(key) if key else d) if d is not None else None
+
+    def tool_err(self, r, cmd):
+        """도구 실패 화면용 note: 오류 문구 + (있으면) 마스킹된 detail 터미널 블록. 코드가 정한 응답 상태도 함께 돌려준다."""
+        e = r.get("error"); text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
+        if e == "busy": text = "다른 작업이 실행 중입니다. 끝난 뒤 다시 하세요."
+        code = 404 if e in ("no_member", "bad_id", "no_app", "no_site") else 409 if e in ("busy", "wrong_state", "too_soon") else 400 if e in ("bad_request", "rejected", "stepup_required", "not_publishable", "no_db") else 502
+        return msg(text, True) + self.tool_note(r, cmd), code
+
+    def render_status(self, ip, via, sid, note="", code=200):
+        t = csrf_for(sid); r = helper("status.overview", ip, via, sid)
+        if not r["ok"] and r.get("error") == "no_session": return self.to_login()
+        ov = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else None
+        if ov is None: note += msg(err_text(r), True)
+        self.send(code, page("상태", status_body(t, ov, self.res(ip, via, sid, "status.doctor", None, None), self.res(ip, via, sid, "audit.tail", None, None), note), nav_html(t)))
+
+    def status_get(self, ip, via, form):
+        sid = self.cookie(SID_COOKIE, SID_RE)
+        if not sid: return self.to_login()
+        self.render_status(ip, via, sid)
+
+    def doctor_refresh(self, ip, via, form):
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        r = helper("status.doctor.refresh", ip, via, sid)
+        if r["ok"]: log("점검 새로고침"); return self.render_status(ip, via, sid, msg("점검을 시작했습니다. 몇 분 뒤 이 화면을 새로고침하세요."))
+        if r.get("error") == "no_session": return self.to_login()
+        note, code = self.tool_err(r, "")
+        self.render_status(ip, via, sid, note, code)
+
+    def render_publish(self, ip, via, sid, note="", code=200):
+        t = csrf_for(sid); r = helper("site.status", ip, via, sid)
+        if not r["ok"] and r.get("error") == "no_session": return self.to_login()
+        site = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else None
+        if site is None: note += msg(err_text(r), True)
+        ml = self.res(ip, via, sid, "member.list", None, "data"); rows = ml.get("members") if isinstance(ml, dict) else None
+        self.send(code, page("웹 공개", publish_body(t, site, self.res(ip, via, sid, "app.list", None, None), rows if isinstance(rows, list) else [], note), nav_html(t)))
+
+    def publish_get(self, ip, via, form):
+        sid = self.cookie(SID_COOKIE, SID_RE)
+        if not sid: return self.to_login()
+        self.render_publish(ip, via, sid)
+
+    def pub_done(self, ip, via, sid, r, cmd):
+        if r["ok"]:
+            res = r.get("result") if isinstance(r.get("result"), dict) else {}
+            return self.render_publish(ip, via, sid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
+        if r.get("error") == "no_session": return self.to_login()
+        note, code = self.tool_err(r, cmd)
+        self.render_publish(ip, via, sid, note, code)
+
+    def pub_shared(self, ip, via, form):
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        mode = form.get("mode", "")
+        if mode not in ("on", "off"): return self.render_publish(ip, via, sid, msg("공용 설정 값이 올바르지 않습니다.", True), 400)
+        log(f"공용 정적 {mode}"); self.pub_done(ip, via, sid, helper("site.shared", ip, via, sid, {"mode": mode}), "@@PFX@@-site-caddy shared " + mode)
+
+    def pub_app(self, ip, via, form):
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        act, app = form.get("act", ""), form.get("app", "")
+        if act not in PUB_APP_ACTS or not APP_RE.fullmatch(app): return self.render_publish(ip, via, sid, msg("앱 이름이나 작업이 올바르지 않습니다.", True), 400)
+        log(f"앱 {act}"); self.pub_done(ip, via, sid, helper(PUB_APP_ACTS[act], ip, via, sid, {"app": app}), "@@PFX@@-app-sync --" + act + " " + app)
+
+    def svc_act(self, ip, via, form, mid, act, sid):
+        """회원 상세의 웹 공개(site-add·remove)·DB(db-create·rotate). 암호 교체만 같은 폼의 코드로 step-up. 새 암호는 도구가 회원 컨테이너에 직접 넣으므로 이 경로에는 암호가 없다."""
+        op = SITE_ACTS.get(act) or DB_ACTS[act]
+        def back(text, code=400): return self.member_get(ip, via, None, mid, msg(text, True), code)
+        if act == "db-rotate":
+            code = form.get("code", "")
+            if not TOTP_RE.fullmatch(code): return back("인증 코드는 6자리 숫자입니다.")
+            r = helper("stepup", ip, via, sid, {"code": code})
+            if not r["ok"]:
+                if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+                return back(err_text(r), 401 if r.get("error") == "stepup_failed" else 400)
+        r = helper(op, ip, via, sid, {"id": mid})
+        cmd = "@@PFX@@-" + ("site-caddy " + act.split("-")[1] + " " + mid if act in SITE_ACTS else "member-db-setup " + mid + (" --rotate" if act == "db-rotate" else ""))
+        if r["ok"]:
+            log(f"회원 작업 {act}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
+            return self.member_get(ip, via, None, mid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
+        if r.get("error") == "no_session": return self.to_login()
+        note, code = self.tool_err(r, cmd)
+        self.member_get(ip, via, None, mid, note, code)
 
     def life_act(self, ip, via, form, mid, act, sid):
         """정지·재개·삭제·검증: 입력 검사 → (필요하면) 같은 폼의 코드로 step-up → op. 코드가 틀리거나 입력이 틀리면 op 는 부르지 않고 상세 화면으로 돌아가 오류를 보인다.

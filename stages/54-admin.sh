@@ -33,7 +33,7 @@ if ! has admin; then
 fi
 
 # ── 켜져 있다 ──
-for f in /usr/local/sbin/$PFX-admin-helper /usr/local/sbin/$PFX-admin-web /usr/local/sbin/$PFX-member-list /usr/local/sbin/$PFX-member-suspend /usr/local/sbin/$PFX-member-archive /usr/local/sbin/$PFX-member-lifecycle /usr/local/libexec/$PFX-admin/admin_common.py /usr/local/libexec/$PFX-admin/admin_pam.py; do
+for f in /usr/local/sbin/$PFX-admin-helper /usr/local/sbin/$PFX-admin-web /usr/local/sbin/$PFX-member-list /usr/local/sbin/$PFX-member-suspend /usr/local/sbin/$PFX-member-archive /usr/local/sbin/$PFX-member-lifecycle /usr/local/sbin/$PFX-member-limits /usr/local/sbin/$PFX-ssh-port /usr/local/sbin/$PFX-status-collect /usr/local/sbin/$PFX-member-db-info /usr/local/libexec/$PFX-admin/admin_common.py /usr/local/libexec/$PFX-admin/admin_pam.py; do
   [ -e "$f" ] || { echo "경고: $f 가 없습니다(20 단계를 먼저 실행하세요) — admin 을 켜지 못했습니다"; echo "결과: 통과"; exit 0; }
 done
 for p in "$PORT" "$LPORT"; do case "$p" in ''|*[!0-9]*) echo "경고: ADMIN_WEB_PORT·ADMIN_LOCAL_PORT 는 숫자여야 합니다($p) — admin 을 켜지 못했습니다"; echo "결과: 통과"; exit 0;; esac

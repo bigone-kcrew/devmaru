@@ -24,7 +24,7 @@ QUESTIONS = [  # (키, 설명, 기본값 함수)
     ("ADMIN_USER", "관리자 리눅스 계정(이미 있어야 함)", lambda v: os.environ.get("SUDO_USER") or "admin"),
     ("ADMIN_EMAIL", "관리자 이메일(인증서 알림용)", lambda v: f"admin@{v['DOMAIN']}"),
     ("ADMIN_CIDRS", "관리 화면(/ops·Cockpit) 접속 허용 대역(공백 구분)", lambda v: default_cidrs()),
-    ("SSH_PORT", "회원이 SSH 로 접속할 포트(기본 22) — sshd 가 실제로 이 포트를 듣고 있어야 합니다(킷은 sshd 포트를 바꾸지 않습니다)", lambda v: default_ssh_port()),
+    ("SSH_PORT", "회원이 SSH 로 접속할 포트(기본 22, 킷은 sshd 포트를 바꾸지 않음)", lambda v: default_ssh_port()),
     ("TZ", "시간대", lambda v: default_tz()),
 ]
 OPTIONAL_VARS = {"N8N_WORKFLOWS": "none", "WORKSPACE_OTHERS": "none", "SHARED_DEFAULT": "rw", "GOLDEN_VOICE": "0", "GOLDEN_OFFICE": "1", "TLS_MODE": "acme", "SSH_PORT": "22", "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "ADMIN_LOCAL_PORT": "8444", "ADMIN_LAN_ADDR": "", "ADMIN_RETENTION_DAYS": "7", "ADMIN_ARCHIVE_KEEP_DAYS": "30", "ADMIN_AUTO_DELETE": "0"}   # 설정 파일에서만 바꾸는 옵션(음성 모델 포함·사무 문서 도구 제외·인증서 방식 internal)
@@ -394,12 +394,17 @@ def web_serve(bind, port, a):
         def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
             b = body if isinstance(body, bytes) else body.encode()
             self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b)))
-            self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff")
-            for k, v in (extra or {}).items(): self.send_header(k, v)
+            ex = dict(extra or {})
+            self.send_header("Cache-Control", ex.pop("Cache-Control", "no-store")); self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in ex.items(): self.send_header(k, v)
             self.end_headers(); self.wfile.write(b)
         def do_GET(self):
             path, _, q = self.path.partition("?")
             if path == "/favicon.ico": return self._send(204, b"", "image/x-icon")
+            if path == "/static/pretendard.woff2":      # 글꼴 한 개(비밀 없음) — 토큰 없이 제공
+                try: fb = open(os.path.join(KIT, "lib", "assets", "Pretendard.woff2"), "rb").read()
+                except OSError: fb = b""
+                return self._send(200, fb, "font/woff2", {"Cache-Control": "public, max-age=86400"})
             if path == "/":
                 if f"t={token}" in q:
                     return self._send(200, page, "text/html; charset=utf-8", {"Set-Cookie": f"devmarutok={token}; HttpOnly; SameSite=Strict; Path=/"})

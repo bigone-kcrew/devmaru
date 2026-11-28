@@ -188,6 +188,27 @@ sudo <접두어>-doctor             # 적용 뒤 점검
 
 ---
 
+## SSH 포트 바꾸기
+
+회원이 접속하는 SSH 포트를 `<접두어>-ssh-port` 로 «접속이 끊기지 않게» 바꿉니다. `site.env` 의 `SSH_PORT` 만 고치면 안내 문구만 바뀌고 실제 포트는 그대로입니다.
+
+```bash
+sudo <접두어>-ssh-port status                 # 듣는 포트·소켓 활성화·SSH_PORT·방화벽·진행 중인 변경
+sudo <접두어>-ssh-port plan 2222              # 거부 사유와 할 일만 보여 줌(변경 없음)
+sudo <접두어>-ssh-port apply 2222 [--timeout 120]   # 옛·새 포트를 둘 다 듣게 하고 롤백 타이머 시작
+ssh -p 2222 <계정>@<서버>                     # 다른 터미널에서 새 포트로 접속해 확인(지금 접속은 닫지 않음)
+sudo <접두어>-ssh-port confirm                # 확정: 옛 포트 닫기 + SSH_PORT 갱신 + 방화벽 정리
+sudo <접두어>-ssh-port rollback               # 즉시 원래대로(멱등)
+```
+
+- 허용 값: 22 또는 1024~65535. 킷이 쓰는 포트·다른 프로그램이 듣는 포트·임시 포트 대역(32768~60999)은 거부합니다.
+- Ubuntu 26.04 는 `ssh.socket` 소켓 활성화가 기본이라 `sshd_config` 의 `Port` 만으로는 적용되지 않습니다. 이 도구는 `/etc/systemd/system/ssh.socket.d/<접두어>-port.conf`(ListenStream)를 바꾸고, 방화벽 도구가 `sshd -T` 로 포트를 읽으므로 `/etc/ssh/sshd_config.d/20-<접두어>-port.conf`(Port)도 같이 씁니다.
+- 방화벽(ufw)이 적용된 상태면 `<접두어>-firewall` 로 새 포트를 열고(규칙 전체가 킷 규칙으로 교체됨), confirm 때 옛 포트를 닫습니다. 직접 ufw 를 만지지 않습니다.
+- `confirm` 이 제한 시간 안에 없으면 자동 롤백됩니다. 롤백 타이머는 임시라 그 사이 서버가 재부팅되면 두 포트가 열린 채 남을 수 있습니다(`rollback` 으로 정리).
+- **콘솔 접근을 먼저 확보하세요**(VM 콘솔·`lxc exec` 등). 접속이 끊겼을 때: 제한 시간이 지나길 기다리거나 콘솔에서 `<접두어>-ssh-port rollback`. 클라우드·공유기의 상위 방화벽에서 새 포트도 열어야 합니다(이 도구가 다루지 않음).
+- `confirm` 은 새 포트 접속에서 실행하세요(옛 포트 접속에서 실행하면 방화벽 정리 단계가 경고로 끝날 수 있음).
+- 확인되지 않은 것(VM 확인 필요): ssh.socket 재시작 때 기존 연결 유지, `ListenStream=` 초기화 동작, 소켓 활성화 중 `Port` 지시어 무시.
+
 ## 5. 점검과 로그
 
 ```bash

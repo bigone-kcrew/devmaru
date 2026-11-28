@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+# @@PFX@@-ssh-port (root) — 회원 접속용 SSH 포트를 «접속이 끊기지 않게» 바꾼다(파이썬 표준 라이브러리만).
+#   @@PFX@@-ssh-port status [--json]            듣는 포트·소켓 활성화·site.env SSH_PORT·방화벽·진행 중인 변경(읽기 전용)
+#   @@PFX@@-ssh-port plan <PORT> [--json]       아무것도 바꾸지 않고 할 일과 거부 사유를 보여 준다
+#   @@PFX@@-ssh-port apply <PORT> [--timeout N] 옛·새 포트를 «둘 다» 듣게 하고 롤백 타이머(기본 120초, 30~900)를 건다
+#   @@PFX@@-ssh-port confirm                    새 포트로 접속해 본 뒤 실행 — 옛 포트를 닫고 site.env 의 SSH_PORT 를 바꾼다
+#   @@PFX@@-ssh-port rollback [--auto]          진행 중인 변경을 모두 원래대로(멱등). --auto 는 타이머가 부른다
+# Ubuntu 26.04 는 ssh.socket 소켓 활성화가 기본이라 sshd_config 의 Port 만으로는 적용되지 않는다 → ssh.socket 드롭인(ListenStream)을 바꾼다.
+#   sshd_config 드롭인(Port)은 소켓 활성화 여부와 무관하게 같이 쓴다 — 방화벽 도구가 «sshd -T» 로 허용 포트를 계산하기 때문이다.
+# 방화벽은 «적용된 상태(ufw active)» 일 때만 기존 @@PFX@@-firewall 도구로 처리한다(ufw·iptables 를 직접 만지지 않는다).
+# 상태 파일: /var/lib/@@PFX@@/ssh-port/state.json (root 0600, 원자 교체). 변경 전 원래 파일 내용을 담는다. 비밀은 담지 않는다.
+# 종료 코드: 0 성공 · 1 실패(가능한 만큼 원복했음) · 2 사용법·검증 거부(아무 것도 바꾸지 않음)
+import fcntl, glob, json, os, re, signal, subprocess, sys, time
+
+PFX = "@@PFX@@"
+# --- 환경 의존 경로(시험은 이 값을 바꿔 가짜 root·가짜 명령으로 돌린다) ---
+SYSTEMCTL, SSHD, SS, SYSTEMD_RUN = "/usr/bin/systemctl", "/usr/sbin/sshd", "/usr/bin/ss", "/usr/bin/systemd-run"
+FIREWALL, SELF = "/usr/local/sbin/@@PFX@@-firewall", "/usr/local/sbin/@@PFX@@-ssh-port"
+SITE_ENV, STATE_DIR, LOCK = "/etc/@@PFX@@/site.env", "/var/lib/@@PFX@@/ssh-port", "/run/@@PFX@@-ssh-port.lock"
+SOCK_DROPIN = "/etc/systemd/system/ssh.socket.d/@@PFX@@-port.conf"
+SSHD_DROPIN = "/etc/ssh/sshd_config.d/20-@@PFX@@-port.conf"
+UNIT = "@@PFX@@-ssh-port-rollback"
+WAIT_TRIES, WAIT_DELAY = 10, 0.5            # 재시작 뒤 «포트가 들리는지» 확인 횟수·간격(초)
+
+KIT_PORTS = {80, 443, 445, 1443, 2022, 8431, 8433, 8444}   # 킷이 쓰는 고정 포트(site.env 로 바꾼 값은 아래에서 더한다)
+RISKY = {2375, 2376, 3306, 3389, 5432, 5900, 6379, 8080, 8443, 9200, 11211, 27017}   # 다른 서비스가 흔히 쓰는 값
+EPHEMERAL = range(32768, 61000)             # 리눅스 기본 임시(나가는 연결) 포트 대역 — 부팅 때 바인드가 충돌할 수 있다
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+
+
+class Fail(Exception): pass
+class Reject(Exception): pass          # 검증 거부 — 아무 것도 바꾸지 않았다(rc 2)
+
+
+def run(argv, timeout=60):
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd="/", timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired: return 124, "시간 초과"
+    except OSError as e: return 127, e.strerror or "실행 실패"
+
+
+def sh(argv, what=None):
+    rc, out = run(argv)
+    if rc != 0:
+        last = (out.strip().splitlines() or [""])[-1][:100]
+        raise Fail(f"{what or os.path.basename(argv[0])} 실패(rc={rc}){': ' + last if last else ''}")
+    return out
+
+
+def read_env(path):
+    out = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            k, s, v = line.strip().partition("=")
+            if s and re.fullmatch(r"[A-Z_][A-Z0-9_]*", k): out[k] = v.strip().strip("'\"")
+    except OSError: pass
+    return out
+
+
+def write_atomic(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True); tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text); f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, mode); os.replace(tmp, path)
+
+
+# ---------- 상태 파일·락 ----------
+def state_file(): return os.path.join(STATE_DIR, "state.json")
+
+
+def load_state():
+    try: return json.load(open(state_file(), encoding="utf-8"))
+    except FileNotFoundError: return None
+    except (OSError, ValueError): raise Fail("상태 파일을 읽을 수 없습니다(손상?) — 덮어쓰지 않고 중단합니다")
+
+
+def save_state(st):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True); write_atomic(state_file(), json.dumps(st, ensure_ascii=False, indent=1), 0o600)
+
+
+def drop_state():
+    try: os.unlink(state_file())
+    except FileNotFoundError: pass
+
+
+LOCK_FD = None
+def acquire(wait):
+    global LOCK_FD
+    LOCK_FD = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o600); end = time.time() + (60 if wait else 0)
+    while True:
+        try: fcntl.flock(LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB); return
+        except OSError:
+            if time.time() >= end: raise Reject("다른 ssh-port 작업이 진행 중입니다 — 끝난 뒤 다시 실행하세요")
+            time.sleep(1)
+
+
+# ---------- 현재 구성 읽기 ----------
+def lport(s):
+    m = re.fullmatch(r"(?:.*:)?(\d{1,5})", s.strip()); return int(m.group(1)) if m else None
+
+
+def socket_active(): return run([SYSTEMCTL, "is-active", "ssh.socket"])[0] == 0
+
+
+def listen_streams():
+    """ssh.socket 의 «실효» ListenStream 목록 — systemctl cat 출력을 순서대로 읽고 빈 값은 초기화로 처리한다."""
+    out, L = sh([SYSTEMCTL, "cat", "ssh.socket"], "systemctl cat ssh.socket"), []
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("ListenStream="):
+            v = line[13:].strip()
+            if v == "": L = []
+            else: L.append(v)
+    return L
+
+
+def sshd_ports():
+    ports = set()
+    for line in sh([SSHD, "-T"], "sshd -T").splitlines():
+        p = line.split()
+        if len(p) == 2 and p[0] == "port" and p[1].isdigit(): ports.add(int(p[1]))
+    return ports
+
+
+def listeners():
+    out, ports = sh([SS, "-ltnH"], "ss -ltnH"), set()
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 4 and lport(f[3]) is not None: ports.add(lport(f[3]))
+    return ports
+
+
+def fw_state():
+    if not os.access(FIREWALL, os.X_OK): return "missing"
+    rc, out = run([FIREWALL, "status"])
+    if rc != 0: return "unknown"
+    if "롤백 대기 중" in out: return "pending"
+    return "active" if re.search(r"^Status: active", out, re.M) else "inactive"
+
+
+def gather():
+    sock = socket_active(); ls = listen_streams() if sock else []
+    sp = sshd_ports(); cur = {lport(e) for e in ls if lport(e)} if sock else sp
+    env = read_env(SITE_ENV); sv = env.get("SSH_PORT", "22")
+    return {"socket": sock, "streams": ls, "sshd": sp, "cur": cur, "site": int(sv) if sv.isdigit() else None, "env": env, "fw": fw_state()}
+
+
+def kit_ports(env):
+    s = set(KIT_PORTS)
+    for k in ("ADMIN_WEB_PORT", "ADMIN_LOCAL_PORT", "ONBOARD_LINK_PORT"):
+        if env.get(k, "").isdigit(): s.add(int(env[k]))
+    if lport(env.get("ADMIN_LAN_ADDR", "")): s.add(lport(env["ADMIN_LAN_ADDR"]))
+    for t in env.get("SMB_TRANSPORTS", "").replace(",", " ").split():
+        if lport(t): s.add(lport(t))
+    return s
+
+
+def check(info, port):
+    """거부 사유 목록(비면 통과)."""
+    e = []
+    if not (port == 22 or 1024 <= port <= 65535): e.append("포트는 22 또는 1024~65535 의 정수여야 합니다")
+    if port in EPHEMERAL: e.append("32768~60999 는 시스템이 나가는 연결에 쓰는 임시 포트 대역이라 거부합니다")
+    if port in info["cur"]: e.append("현재 SSH 포트와 같습니다")
+    if port in kit_ports(info["env"]): e.append("이 킷의 서비스가 쓰는 포트입니다")
+    if port in RISKY: e.append("다른 서비스가 흔히 쓰는 포트라 거부합니다")
+    if port not in info["cur"] and port in listeners(): e.append("이 서버의 다른 프로그램이 이미 듣고 있는 포트입니다")
+    if info["sshd"] != info["cur"]: e.append(f"현재 구성이 일치하지 않습니다(듣는 포트 {sorted(info['cur'])} ≠ sshd 설정 {sorted(info['sshd'])}) — 먼저 정리하세요")
+    if info["socket"] and not info["streams"]: e.append("ssh.socket 의 ListenStream 을 읽지 못했습니다")
+    if info["fw"] in ("missing", "unknown"): e.append("방화벽 도구 상태를 알 수 없어 거부합니다(접속이 막힐 수 있음)")
+    if info["fw"] == "pending": e.append("방화벽 적용이 확정 대기 중입니다 — firewall confirm 또는 rollback 을 먼저 실행하세요")
+    return e
+
+
+# ---------- 설정 파일 내용 ----------
+def sock_text(entries, old, new, both):
+    out = ["# @@PFX@@-ssh-port 가 만든 파일 — 직접 고치지 마세요(ssh-port rollback 이 지웁니다)", "[Socket]", "ListenStream="]
+    for e in entries:
+        p = lport(e)
+        if p == old:
+            if both: out.append("ListenStream=" + e)
+            out.append("ListenStream=" + re.sub(r"\d+$", str(new), e))
+        elif p != new: out.append("ListenStream=" + e)
+    return "\n".join(out) + "\n"
+
+
+def sshd_text(old, new, both):
+    return "# @@PFX@@-ssh-port 가 만든 파일 — 직접 고치지 마세요\n" + (f"Port {old}\n" if both else "") + f"Port {new}\n"
+
+
+def write_config(st, both):
+    if st["socket"]: write_atomic(SOCK_DROPIN, sock_text(st["streams"], st["old"], st["new"], both))
+    write_atomic(SSHD_DROPIN, sshd_text(st["old"], st["new"], both))
+
+
+def snapshot(path):
+    try: return {"path": path, "orig": open(path, encoding="utf-8").read()}
+    except FileNotFoundError: return {"path": path, "orig": None}
+
+
+def reload_ssh(socket):
+    sh([SYSTEMCTL, "daemon-reload"])
+    if socket: sh([SYSTEMCTL, "restart", "ssh.socket"])        # 실행 중인 sshd(연결)는 그대로 둔다 [VM 확인 필요]
+    sh([SYSTEMCTL, "reload", "ssh"], "systemctl reload ssh")   # 소켓 활성화여도 새 설정(sshd_config) 반영
+
+
+def wait_listening(ports):
+    for _ in range(WAIT_TRIES):
+        if ports <= listeners(): return
+        time.sleep(WAIT_DELAY)
+    raise Fail(f"포트 {sorted(ports - listeners())} 이(가) 듣고 있지 않습니다")
+
+
+def check_sshd(expect):
+    sh([SSHD, "-t"], "sshd -t")
+    if sshd_ports() != expect: raise Fail(f"sshd 설정의 포트가 {sorted(expect)} 가 아닙니다({sorted(sshd_ports())}) — 다른 파일에 Port 지시어가 있는지 확인하세요")
+
+
+def set_site_port(value):
+    lines = [l for l in open(SITE_ENV, encoding="utf-8").read().splitlines() if not l.startswith("SSH_PORT=")]
+    if value is not None: lines.append(f"SSH_PORT={value}")
+    write_atomic(SITE_ENV, "\n".join(lines) + "\n", 0o644)
+
+
+def stop_timer(): run([SYSTEMCTL, "stop", UNIT + ".timer"])
+def timer_active(): return run([SYSTEMCTL, "is-active", "--quiet", UNIT + ".timer"])[0] == 0
+
+
+# ---------- 롤백 ----------
+def do_rollback(st, auto=False):
+    errs = []
+    def step(what, fn):
+        try: fn()
+        except (Fail, OSError) as e: errs.append(f"{what}: {e}")
+    stop_timer()
+    for f in st.get("files", []):
+        def restore(f=f):
+            if f["orig"] is None:
+                try: os.unlink(f["path"])
+                except FileNotFoundError: pass
+                if f.get("dir_created"):
+                    try: os.rmdir(os.path.dirname(f["path"]))
+                    except OSError: pass
+            else: write_atomic(f["path"], f["orig"])
+        step("파일 복원 " + f["path"], restore)
+    if st.get("fw") == "pending": step("방화벽 롤백", lambda: sh([FIREWALL, "rollback"], "firewall rollback"))
+    step("ssh 재적용", lambda: reload_ssh(st["socket"]))
+    if errs:
+        for m in errs: print("실패: " + m, file=sys.stderr)
+        print("일부 복원에 실패했습니다 — 콘솔에서 같은 명령(rollback)을 다시 실행하세요", file=sys.stderr); return 1
+    drop_state()
+    print(f"원래 구성으로 되돌렸습니다(SSH 포트 {st['old']})" + (" — 자동 롤백" if auto else "")); return 0
+
+
+# ---------- 명령 ----------
+def do_plan(port, as_json, quiet=False):
+    info = gather(); errs = check(info, port); old = min(info["cur"]) if info["cur"] else 22
+    acts = []
+    if info["socket"]: acts.append(f"{SOCK_DROPIN}: ListenStream 에 {old} → 옛·새({port}) 둘 다(confirm 때 새 포트만)")
+    acts.append(f"{SSHD_DROPIN}: Port {old}, Port {port}(confirm 때 새 포트만)")
+    acts.append("방화벽: ufw 적용 상태 — " + (f"{PFX}-firewall 로 새 포트를 열고 confirm 때 옛 포트를 닫음(규칙 전체가 킷 규칙으로 교체됨)" if info["fw"] == "active" else "건드리지 않음"))
+    acts.append(f"{SITE_ENV}: SSH_PORT 는 confirm 때 {port} 로 바꿈(그 전에는 그대로)")
+    if as_json: print(json.dumps({"ok": not errs, "port": port, "old_port": old, "socket_activation": info["socket"], "firewall": info["fw"], "actions": acts, "errors": errs}, ensure_ascii=False)); return 0 if not errs else 2
+    if not quiet:
+        print(f"== {PFX}-ssh-port plan {port} (아무것도 바꾸지 않습니다)")
+        print(f"현재 SSH 포트 {sorted(info['cur'])} · 소켓 활성화 {'예' if info['socket'] else '아니오'} · 방화벽 {info['fw']}")
+        for a in acts: print("  - " + a)
+    for m in errs: print("거부: " + m, file=sys.stderr)
+    if errs: return 2
+    if not quiet: print(f"안내: sudo {PFX}-ssh-port apply {port} — 새 포트로 접속해 본 뒤 제한 시간 안에 confirm. 콘솔(VM 콘솔 등) 접근을 확보한 뒤 실행하세요.")
+    return 0
+
+
+def do_status(as_json):
+    info = gather(); st = load_state(); notes = []
+    if st:
+        notes.append("진행 중인 변경이 있습니다(" + st["phase"] + ")")
+    if info["sshd"] != info["cur"]: notes.append("듣는 포트와 sshd 설정 포트가 다릅니다")
+    if info["site"] is None or info["site"] not in info["cur"]: notes.append("site.env 의 SSH_PORT(안내 문구)가 실제 포트와 다릅니다")
+    pend = None
+    if st: pend = {"phase": st["phase"], "old_port": st["old"], "new_port": st["new"], "remaining_seconds": max(0, int(st["deadline"] - time.time())) if st["phase"] == "applied" else 0}
+    out = {"listening_ports": sorted(info["cur"]), "sshd_ports": sorted(info["sshd"]), "socket_activation": info["socket"], "listen_streams": info["streams"],
+           "site_env_ssh_port": info["site"], "firewall": info["fw"], "pending": pend, "consistent": not notes, "notes": notes}
+    if as_json: print(json.dumps(out, ensure_ascii=False)); return 0
+    print(f"듣는 포트: {out['listening_ports']} · sshd 설정: {out['sshd_ports']} · site.env SSH_PORT: {info['site']}")
+    print(f"소켓 활성화: {'예 ' + ' '.join(info['streams']) if info['socket'] else '아니오'} · 방화벽: {info['fw']}")
+    if pend: print(f"진행 중: {pend['old_port']} → {pend['new_port']} ({pend['phase']}" + (f", 남은 {pend['remaining_seconds']}초" if pend["phase"] == "applied" else "") + ")")
+    print("일치: " + ("예" if not notes else "아니오 — " + "; ".join(notes))); return 0
+
+
+def do_apply(port, tmo):
+    if load_state(): raise Reject("이미 진행 중인 변경이 있습니다 — confirm 또는 rollback 을 먼저 실행하세요")
+    if do_plan(port, False, quiet=True) != 0: return 2
+    info = gather(); old = min(info["cur"])
+    st = {"phase": "applying", "old": old, "new": port, "socket": info["socket"], "streams": info["streams"],
+          "fw": "active" if info["fw"] == "active" else "none", "files": [], "deadline": time.time() + tmo, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    for p in ([SOCK_DROPIN] if info["socket"] else []) + [SSHD_DROPIN]:
+        s = snapshot(p); s["dir_created"] = not os.path.isdir(os.path.dirname(p)); st["files"].append(s)
+    save_state(st)
+    try:
+        # 롤백 타이머를 «먼저» — 적용 중 연결이 끊겨도 돌아간다
+        sh([SYSTEMD_RUN, "--quiet", f"--unit={UNIT}", f"--on-active={tmo}s", f"--description={PFX}-ssh-port auto rollback", SELF, "rollback", "--auto"], "롤백 타이머 예약")
+        write_config(st, True); check_sshd({old, port})
+        if st["fw"] == "active":
+            st["fw"] = "pending"; save_state(st)       # 방화벽 타이머는 우리 것보다 60초 길다(우리가 먼저 되돌리며 firewall rollback 도 부른다)
+            sh([FIREWALL, "apply", "--timeout", str(tmo + 60)], "firewall apply")
+        reload_ssh(info["socket"]); wait_listening({old, port})
+        st["phase"] = "applied"; save_state(st)
+    except (Fail, OSError) as e:
+        print(f"실패: {e} — 원래 구성으로 되돌립니다", file=sys.stderr)
+        do_rollback(st); return 1
+    print(f"적용했습니다: SSH 포트 {old} 와 {port} 를 둘 다 듣고 있습니다.")
+    print(f"지금 접속을 닫지 말고, 다른 터미널에서 새 포트로 접속해 보세요(예: ssh -p {port} <계정>@<서버>).")
+    print(f"되면 {tmo}초 안에: sudo {PFX}-ssh-port confirm   (확인이 없으면 자동으로 원래 구성으로 돌아갑니다)"); return 0
+
+
+def do_confirm():
+    st = load_state()
+    if not st: print("실패: 확정할 변경이 없습니다(시간이 지나 자동으로 되돌렸을 수 있습니다 — status 확인)", file=sys.stderr); return 1
+    old, new = st["old"], st["new"]
+    if st["phase"] == "applying": print("실패: 적용이 끝나지 않은 변경입니다 — rollback 을 실행하세요", file=sys.stderr); return 1
+    if st["phase"] == "applied":
+        try:
+            wait_listening({old, new})                  # 새 포트가 안 들리면 옛 포트를 닫지 않는다(타이머가 롤백)
+            write_config(st, False); check_sshd({new}); reload_ssh(st["socket"]); wait_listening({new})
+        except (Fail, OSError) as e:
+            print(f"실패: {e} — 두 포트를 유지합니다(타이머가 곧 원래 구성으로 되돌립니다)", file=sys.stderr)
+            try: write_config(st, True); reload_ssh(st["socket"])
+            except (Fail, OSError): pass
+            return 1
+        stop_timer(); st["phase"] = "confirmed"; save_state(st)
+    try:
+        set_site_port(new)
+    except OSError as e:
+        print(f"실패: site.env 를 쓰지 못했습니다({e}) — 같은 명령(confirm)을 다시 실행하세요", file=sys.stderr); return 1
+    warn = []
+    if st["fw"] == "pending":
+        if run([FIREWALL, "confirm"])[0] != 0: warn.append("firewall confirm 실패")
+        elif run([FIREWALL, "apply", "--timeout", "60"])[0] != 0 or run([FIREWALL, "confirm"])[0] != 0:
+            warn.append(f"옛 포트를 방화벽에서 닫지 못했습니다(이 접속이 옛 포트면 정상) — 새 포트 접속에서 sudo {PFX}-firewall apply")
+    drop_state()
+    for w in warn: print("경고: " + w, file=sys.stderr)
+    print(f"확정했습니다: SSH 포트 {new} (옛 포트 {old} 는 닫았고 site.env SSH_PORT={new}). 이미 열린 접속은 유지됩니다."); return 0
+
+
+def main(argv):
+    def usage():
+        print(f"사용: {PFX}-ssh-port status [--json] | plan <PORT> [--json] | apply <PORT> [--timeout N] | confirm | rollback [--auto]", file=sys.stderr); return 2
+    if not argv: return usage()
+    cmd, rest = argv[0], argv[1:]; port = None; opts = {"--json": False, "--auto": False}; tmo = 120
+    if cmd in ("plan", "apply"):
+        if not rest: return usage()
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", rest[0]): print("실패: PORT 는 숫자(1~65535)여야 합니다", file=sys.stderr); return 2
+        port, rest = int(rest[0]), rest[1:]
+    elif cmd not in ("status", "confirm", "rollback"): return usage()
+    allowed = {"status": ("--json",), "plan": ("--json",), "apply": ("--timeout",), "confirm": (), "rollback": ("--auto",)}[cmd]
+    i = 0
+    while i < len(rest):
+        if rest[i] in allowed and rest[i] != "--timeout": opts[rest[i]] = True
+        elif rest[i] == "--timeout" and "--timeout" in allowed and i + 1 < len(rest) and re.fullmatch(r"\d{1,4}", rest[i + 1]): tmo = int(rest[i + 1]); i += 1
+        else: return usage()
+        i += 1
+    if not 30 <= tmo <= 900: print("실패: --timeout 은 30~900(초)", file=sys.stderr); return 2
+    if os.geteuid() != 0: print("실패: root 로 실행해야 합니다", file=sys.stderr); return 2
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)      # 접속이 끊겨도 변경·롤백이 중간에 죽지 않게
+    try:
+        if cmd == "status": return do_status(opts["--json"])
+        if cmd == "plan": return do_plan(port, opts["--json"])
+        acquire(wait=opts["--auto"])
+        if cmd == "apply": return do_apply(port, tmo)
+        if cmd == "confirm": return do_confirm()
+        st = load_state()
+        if not st: print("할 일 없음: 진행 중인 변경이 없습니다"); return 0
+        if st["phase"] == "confirmed": print("실패: 이미 확정된 변경입니다 — confirm 을 다시 실행해 마무리하세요(되돌리려면 옛 포트로 apply)", file=sys.stderr); return 2
+        return do_rollback(st, opts["--auto"])
+    except Reject as e: print("거부: " + str(e), file=sys.stderr); return 2
+    except Fail as e: print("실패: " + str(e), file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

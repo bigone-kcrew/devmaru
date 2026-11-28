@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# @@PFX@@-status-collect --json (root) — 웹 관리 «상태» 화면용 서비스 상태 수집(파이썬 표준 라이브러리만). JSON 한 개를 출력한다.
+#   {"version","at","services":[{name,state,status,image,health,restarts,oom}]|null,"members":[{id,state,started}],"unparsed":N,
+#    "disk":{"srv":{path,free,total}|null,"root":{...}|null},"backup":{result,failed_step,started,finished,images,drive,unparsed}|null,"alerts":[{level,code,subject,text}],"errors":[...]}
+# 읽는 것(필드 지정만): `docker ps -a --format <이름·상태·상태문자열·이미지>` · `docker inspect -f <헬스·재시작 횟수·OOM>`(서비스) · `docker inspect -f <시작 시각>`(회원 컨테이너 dev-*) ·
+#   디스크 여유 · 백업 마지막 결과 파일의 알려진 키 6개.
+# 읽지 않는 것: 전체 `docker inspect`(환경변수 비밀)·`docker logs`·`docker exec`·회원 홈·workspace·대화·세션 이름·tmux·파일 이름·백업 저장소 암호·경로 목록.
+# 알 수 없는 줄·형식 위반은 무시하지 않고 «unparsed» 개수로 센다. 소스 하나가 실패해도 나머지는 낸다(그 소스만 null, errors 에 이름).
+# 시험은 이 파일의 상수를 sed 로 가짜 경로로 바꿔 돌린다(환경변수·시험 훅 없음).
+import calendar, json, os, re, shutil, subprocess, sys, time
+
+DOCKER = "/usr/bin/docker"
+SRV_PATH, ROOT_PATH = "/srv", "/"
+BACKUP_FILE = "/var/lib/@@PFX@@/backup-last.status"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+PS_FMT = "{{.Names}}\\t{{.State}}\\t{{.Status}}\\t{{.Image}}"
+HEALTH_FMT = "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.OOMKilled}}"     # Health 가 없는 컨테이너(nil)에서 템플릿 오류가 나지 않게 if 로 감쌌다
+START_FMT = "{{.State.StartedAt}}"
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
+STATE_RE, IMG_RE = re.compile(r"[a-z]{1,16}"), re.compile(r"[A-Za-z0-9._:/@-]{1,200}")
+HEALTH_RE = re.compile(r"(none|starting|healthy|unhealthy) ([0-9]{1,9}) (true|false)")
+START_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?Z")
+BK_VAL = {"result": r"[A-Z_]{1,16}", "failed_step": r"[A-Za-z0-9 ._-]{0,40}", "started": r"[0-9TZ:+. -]{1,32}", "finished": r"[0-9TZ:+. -]{1,32}", "images": r"[0-9]{1,2}", "drive": r"[0-9]{1,2}"}
+MAX_SVC, MAX_MEM = 100, 300
+RESTART_WARN, DISK_WARN_PCT, DISK_CRIT_PCT, BACKUP_STALE_DAYS = 5, 10, 5, 10
+
+def run(argv, timeout=10):
+    try: return subprocess.run(argv, shell=False, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", timeout=timeout)
+    except (OSError, subprocess.SubprocessError): return None
+
+def out(r): return r.stdout.decode("utf-8", "replace").strip() if r is not None and r.returncode == 0 else None
+
+def containers():
+    """-> (서비스 행 목록, 회원 행 목록, unparsed 개수) 또는 None(docker 실패)."""
+    t = out(run([DOCKER, "ps", "-a", "--format", PS_FMT]))
+    if t is None: return None
+    svc, mem, bad = [], [], 0
+    for line in t.splitlines():
+        f = re.split(r"\t|\\t", line)
+        if len(f) != 4 or not (NAME_RE.fullmatch(f[0]) and STATE_RE.fullmatch(f[1]) and IMG_RE.fullmatch(f[3])): bad += 1; continue
+        name, state, status, image = f
+        status = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", status)[:80]
+        if name.startswith("dev-"):
+            if ID_RE.fullmatch(name[4:]) and len(mem) < MAX_MEM:
+                m = START_RE.fullmatch(out(run([DOCKER, "inspect", "-f", START_FMT, name])) or "")
+                mem.append({"id": name[4:], "state": state, "started": f"{m[1]}T{m[2]}Z" if m and m[1] != "0001-01-01" else None})
+            else: bad += 1
+            continue
+        if len(svc) >= MAX_SVC: bad += 1; continue
+        h = HEALTH_RE.fullmatch(out(run([DOCKER, "inspect", "-f", HEALTH_FMT, name])) or "")
+        svc.append({"name": name, "state": state, "status": status, "image": image, "health": h[1] if h else None, "restarts": int(h[2]) if h else None, "oom": h[3] == "true" if h else None})
+    return svc, mem, bad
+
+def disk(path):
+    try: u = shutil.disk_usage(path)
+    except OSError: return None
+    return {"path": path, "free": u.free, "total": u.total}
+
+def backup():
+    """백업 결과 파일(key=value)의 알려진 키만. 없으면 None. 모르는 키·형식 위반 줄은 unparsed 로 센다(저장소 암호·경로 목록은 이 파일에 없고, 있어도 읽지 않는다)."""
+    try:
+        fd = os.open(BACKUP_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try: txt = os.read(fd, 8192).decode("utf-8", "replace")
+        finally: os.close(fd)
+    except OSError: return None
+    d, bad = {}, 0
+    for line in txt.splitlines():
+        k, s, v = line.rstrip("\r").partition("=")
+        if s and k in BK_VAL and re.fullmatch(BK_VAL[k], v): d[k] = v
+        elif line.strip(): bad += 1
+    return dict({k: d.get(k) for k in BK_VAL}, unparsed=bad)
+
+def parse_ts(s):
+    m = re.match(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})", s)      # 시간대 표기가 없어 UTC 로 본다(며칠 단위 비교라 충분)
+    try: return calendar.timegm(time.strptime(m[1] + " " + m[2], "%Y-%m-%d %H:%M:%S")) if m else None
+    except ValueError: return None
+
+def alerts(svc, dsk, bk, now):
+    a = []
+    for s in svc or []:
+        n = s["name"]
+        if s["state"] != "running": a.append(("warn", "not_running", n, f"서비스 {n} 가 실행 중이 아닙니다({s['state']})"))
+        if s["health"] == "unhealthy": a.append(("crit", "unhealthy", n, f"서비스 {n} 의 헬스 점검이 실패합니다"))
+        if s["oom"] is True: a.append(("crit", "oom", n, f"서비스 {n} 가 메모리 부족으로 종료된 적이 있습니다"))
+        if isinstance(s["restarts"], int) and s["restarts"] >= RESTART_WARN: a.append(("warn", "restarts", n, f"서비스 {n} 가 {s['restarts']}번 다시 시작되었습니다"))
+    for k, d in dsk.items():
+        if d and d["total"]:
+            pct = d["free"] * 100 / d["total"]
+            if pct < DISK_WARN_PCT: a.append(("crit" if pct < DISK_CRIT_PCT else "warn", "disk", k, f"디스크({d['path']}) 여유가 {pct:.0f}% 입니다"))
+    if bk is not None:
+        if bk["result"] and bk["result"] != "PASS": a.append(("crit", "backup_failed", "backup", f"마지막 백업이 실패했습니다({bk['result']})"))
+        t = parse_ts(bk["finished"] or "")
+        if t is not None and now - t > BACKUP_STALE_DAYS * 86400: a.append(("warn", "backup_stale", "backup", f"마지막 백업이 {BACKUP_STALE_DAYS}일 넘게 지났습니다"))
+    return [{"level": l, "code": c, "subject": s, "text": t} for l, c, s, t in a]
+
+def main(argv):
+    if argv != ["--json"]: print("사용: @@PFX@@-status-collect --json", file=sys.stderr); return 2
+    if os.geteuid() != 0: print("실패: root 로 실행해야 합니다", file=sys.stderr); return 2
+    now = time.time(); c = containers(); errors = [] if c is not None else ["docker"]
+    svc, mem, bad = c if c is not None else (None, [], 0)
+    dsk = {"srv": disk(SRV_PATH), "root": disk(ROOT_PATH)}; bk = backup()
+    errors += [k for k, v in dsk.items() if v is None]
+    print(json.dumps({"version": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "services": svc, "members": mem, "unparsed": bad, "disk": dsk, "backup": bk,
+                      "alerts": alerts(svc, dsk, bk, now), "errors": errors}, ensure_ascii=True, separators=(",", ":")))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

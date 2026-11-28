@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# @@PFX@@-member-limits (root) — 회원별 개발 컨테이너 자원 한도 조회·변경·초기화(파이썬 표준 라이브러리만). 웹 관리 도우미와 셸이 같은 도구를 쓴다.
+#   @@PFX@@-member-limits get <ID> [--json]                          파일 값·전역 기본값·실제 컨테이너 값·현재 메모리 사용량
+#   @@PFX@@-member-limits set <ID> [--memory MEM] [--swap MEM] [--cpus CPU] [--allow-below-usage]   하나 이상, 나머지는 현재 파일 값 유지
+#   @@PFX@@-member-limits reset <ID>                                 파일 삭제 + 전역 기본값으로 docker update
+# 한도 파일: /opt/@@PFX@@/config/members/<ID>.limits (root 0644, KEY=값 줄만) — dev-container-create(T0.4)·member-list 와 같은 형식·정규식.
+#   키 DEV_MEMORY_LIMIT·DEV_MEMORY_SWAP·DEV_CPU_LIMIT. 메모리만 있고 swap 이 없으면 swap=메모리(T0.4 와 같은 규칙). swap 은 docker 의 --memory-swap(메모리+swap 합계)이다.
+# 검증: 메모리 ^[1-9][0-9]{0,4}[mg]$ 이고 512m ≤ 값 ≤ 호스트 총 메모리 · swap ≥ memory(--memory 만 주고 기존 swap 이 작으면 같게 맞춤, --swap 을 직접 줬는데 작으면 거부)
+#       CPU ^[0-9]{1,3}(\.[0-9]{1,2})?$ 이고 0.5 ≤ 값 ≤ nproc(0 거부). 어긋나면 아무것도 바꾸지 않는다.
+# set 순서: 검증 → 현재 사용량 → 파일 원자 교체 → (컨테이너가 «실행 중» 이면) docker update → docker inspect 로 확인 → 불일치·실패면 파일을 이전 값으로 되돌리고 종료 코드 1.
+#   컨테이너가 없거나 멈춰 있으면 파일만 바꾼다(컨테이너를 다시 만들 때 적용 — 정지 회원도 파일 변경은 허용).
+#   새 메모리가 현재 사용량보다 낮으면 즉시 회수·OOM 위험이라 --allow-below-usage 없이는 거부(종료 코드 3). 사용량을 못 읽으면 경고하고 진행한다.
+#   호스트 전체 합계가 메모리·CPU 를 넘는 과다 할당은 경고 줄만(거부 아님, 표준 오류).
+# 종료 코드: 0 성공 · 1 적용 실패(롤백함)·내부 오류 · 2 사용법·검증 거부(아무 것도 바꾸지 않음) · 3 사용량보다 낮아 거부(--allow-below-usage 필요)
+import json, os, re, subprocess, sys
+from decimal import Decimal, InvalidOperation
+
+# --- 환경 의존 경로(시험은 이 값을 바꿔 가짜 root·가짜 명령으로 돌린다) ---
+DOCKER, ID_BIN, NPROC, MEMINFO = "/usr/bin/docker", "/usr/bin/id", "/usr/bin/nproc", "/proc/meminfo"
+META_DIR, ENV_FILE = "/opt/@@PFX@@/config/members", "/opt/@@PFX@@/config/dev-container.env"
+
+ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
+MEM_RE, CPU_RE = re.compile(r"[1-9][0-9]{0,4}[mg]"), re.compile(r"[0-9]{1,3}(\.[0-9]{1,2})?")
+KEYS = {"memory": "DEV_MEMORY_LIMIT", "swap": "DEV_MEMORY_SWAP", "cpus": "DEV_CPU_LIMIT"}
+FIELDS = ("memory", "swap", "cpus")
+INSPECT_RE = re.compile(r"([a-z]{1,16}) ([0-9]+) (-?[0-9]+) ([0-9]+)")
+USAGE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?i?B|kB)")
+UNIT = {"B": 1, "kB": 10**3, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40}
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+
+
+class Refuse(Exception):
+    def __init__(self, msg, rc=2): super().__init__(msg); self.rc = rc
+
+
+def run(argv, timeout=60):
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired: return 124, ""
+    except OSError: return 127, ""
+
+
+def mem_bytes(v): return int(v[:-1]) * (2**20 if v[-1] == "m" else 2**30)
+
+
+def host():
+    mem = None
+    try:
+        for line in open(MEMINFO):
+            m = re.fullmatch(r"MemTotal:\s+([0-9]+) kB\s*", line)
+            if m: mem = int(m.group(1)) * 1024
+    except OSError: pass
+    rc, out = run([NPROC])
+    cpus = int(out) if rc == 0 and re.fullmatch(r"[0-9]{1,4}\s*", out) else None
+    if mem is None or cpus is None: raise Refuse("호스트 메모리·CPU 수를 읽을 수 없습니다", 1)
+    return mem, cpus
+
+
+def parse_kv(path):
+    """KEY=값 줄 중 허용 키·정규식 통과 값만(member-list 의 limits() 와 같은 규칙). 파일이 없으면 None."""
+    if not os.path.lexists(path): return None
+    out = {}
+    try: txt = open(path, encoding="utf-8").read(4096)
+    except OSError: return None
+    inv = {v: k for k, v in KEYS.items()}
+    for line in txt.splitlines():
+        k, s, v = line.rstrip("\r").partition("=")
+        if s and k in inv and (CPU_RE if inv[k] == "cpus" else MEM_RE).fullmatch(v): out[inv[k]] = v
+    return out
+
+
+def defaults():
+    out = dict.fromkeys(FIELDS)
+    try:
+        for line in open(ENV_FILE, encoding="utf-8"):
+            k, s, v = line.strip().partition("=")
+            v = v.strip().strip("'\"")
+            for f in FIELDS:
+                if s and k == KEYS[f] and (CPU_RE if f == "cpus" else MEM_RE).fullmatch(v): out[f] = v
+    except OSError: pass
+    return out
+
+
+def effective(dflt, fv):
+    """dev-container-create(T0.4)와 같은 규칙: 파일 값이 전역값을 덮고, 메모리만 있고 swap 이 없으면 swap=메모리."""
+    e = dict(dflt); e.update(fv or {})
+    if fv and "memory" in fv and "swap" not in fv: e["swap"] = fv["memory"]
+    return e
+
+
+def write_atomic(path, text):
+    tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + f".tmp{os.getpid()}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w") as f: f.write(text); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, 0o644); os.replace(tmp, path)
+    finally:
+        if os.path.lexists(tmp): os.unlink(tmp)
+
+
+def restore(path, old):
+    if old is None:
+        if os.path.lexists(path): os.unlink(path)
+    else: write_atomic(path, old)
+
+
+def is_member(id_, root):
+    if not os.path.isdir(os.path.join(root, id_)): return False
+    return all(run([ID_BIN, f, id_])[0] == 0 for f in ("-u", "-g"))
+
+
+def inspect(name):
+    rc, out = run([DOCKER, "inspect", "-f", "{{.State.Status}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}}", name])
+    m = INSPECT_RE.fullmatch(out.strip()) if rc == 0 else None
+    return None if not m else {"state": m.group(1), "memory_bytes": int(m.group(2)), "swap_bytes": int(m.group(3)), "cpus": int(m.group(4)) / 1e9}
+
+
+def usage(name):
+    rc, out = run([DOCKER, "stats", "--no-stream", "--format", "{{.MemUsage}}", name])
+    m = USAGE_RE.match(out.strip()) if rc == 0 else None
+    return None if not m else int(Decimal(m.group(1)) * UNIT[m.group(2)])
+
+
+def overcommit_warn(root, mem_total, ncpu, dflt, this_id, this_eff):
+    """회원 홈 폴더 기준 합계(근사) — 초과하면 경고만."""
+    sm = sc = Decimal(0)
+    try: ids = [n for n in os.listdir(root) if ID_RE.fullmatch(n) and os.path.isdir(os.path.join(root, n))]
+    except OSError: return
+    for n in set(ids) | {this_id}:
+        e = this_eff if n == this_id else effective(dflt, parse_kv(os.path.join(META_DIR, n + ".limits")))
+        if e.get("memory"): sm += mem_bytes(e["memory"])
+        if e.get("cpus"): sc += Decimal(e["cpus"])
+    if sm > mem_total: print(f"경고: 회원 메모리 한도 합계 {sm // 2**20}m 가 호스트 메모리 {mem_total // 2**20}m 를 넘습니다(과다 할당)", file=sys.stderr)
+    if sc > ncpu: print(f"경고: 회원 CPU 한도 합계 {sc} 가 호스트 CPU {ncpu} 를 넘습니다(과다 할당)", file=sys.stderr)
+
+
+def update_args(name, e):
+    a = [DOCKER, "update"]
+    for f, flag in (("memory", "--memory"), ("swap", "--memory-swap"), ("cpus", "--cpus")):
+        if e.get(f): a += [flag, e[f]]
+    return a + [name]
+
+
+def matches(c, e):
+    if e.get("memory") and c["memory_bytes"] != mem_bytes(e["memory"]): return False
+    if e.get("swap") and c["swap_bytes"] != mem_bytes(e["swap"]): return False
+    return not e.get("cpus") or c["cpus"] == float(Decimal(e["cpus"]))
+
+
+def apply(id_, path, old, e, c):
+    """파일은 이미 바뀐 상태. 실행 중이면 docker update + 확인, 실패하면 파일을 되돌린다. 안내 문구를 돌려준다."""
+    name = "dev-" + id_
+    if c is None or c["state"] != "running": return "컨테이너가 없거나 멈춰 있어 파일만 바꿨습니다(컨테이너를 다시 만들 때 적용)"
+    rc, _ = run([DOCKER] + update_args(name, e)[1:])
+    c2 = inspect(name) if rc == 0 else None
+    if rc != 0 or c2 is None or not matches(c2, e):
+        restore(path, old)
+        raise Refuse("적용 확인 실패 — 한도 파일을 이전 값으로 되돌렸습니다(컨테이너 값은 VM 에서 확인 필요)", 1)
+    return "적용했습니다(재생성 없음)"
+
+
+def cmd_get(id_, as_json, mem_total, ncpu):
+    fv = parse_kv(os.path.join(META_DIR, id_ + ".limits")); d = defaults(); name = "dev-" + id_
+    c = inspect(name); u = usage(name) if c and c["state"] == "running" else None
+    doc = {"id": id_, "file": fv, "default": d, "effective_file_or_default": effective(d, fv), "container": c,
+           "usage": None if u is None else {"memory_bytes": u}, "host": {"memory_bytes": mem_total, "cpus": ncpu}}
+    if as_json: print(json.dumps(doc, ensure_ascii=True, separators=(",", ":")))
+    else:
+        for k in ("file", "default", "effective_file_or_default", "container", "usage", "host"): print(f"{k}: {json.dumps(doc[k], ensure_ascii=True)}")
+    return 0
+
+
+def cmd_set(id_, args, mem_total, ncpu, root):
+    new = {}
+    i = 0; allow = False
+    while i < len(args):
+        a = args[i]
+        if a == "--allow-below-usage": allow = True; i += 1
+        elif a in ("--memory", "--swap", "--cpus") and i + 1 < len(args) and a[2:] not in new: new[a[2:]] = args[i + 1]; i += 2
+        else: raise Refuse("사용법: set <ID> [--memory MEM] [--swap MEM] [--cpus CPU] [--allow-below-usage] (하나 이상)")
+    if not any(f in new for f in FIELDS): raise Refuse("--memory·--swap·--cpus 중 하나 이상이 필요합니다")
+    for f in ("memory", "swap"):
+        if f in new and not MEM_RE.fullmatch(new[f]): raise Refuse(f"{f} 형식이 올바르지 않습니다(예: 512m, 8g)")
+    if "cpus" in new:
+        if not CPU_RE.fullmatch(new["cpus"]): raise Refuse("cpus 형식이 올바르지 않습니다(예: 0.5, 4)")
+        if not Decimal("0.5") <= Decimal(new["cpus"]) <= ncpu: raise Refuse(f"cpus 는 0.5 이상 호스트 CPU 수({ncpu}) 이하여야 합니다")
+    if "memory" in new and not 512 * 2**20 <= mem_bytes(new["memory"]) <= mem_total: raise Refuse(f"memory 는 512m 이상 호스트 총 메모리({mem_total // 2**20}m) 이하여야 합니다")
+    path = os.path.join(META_DIR, id_ + ".limits"); fv = parse_kv(path) or {}; d = defaults()
+    old = open(path, encoding="utf-8").read() if os.path.lexists(path) else None
+    out = dict(fv); out.update(new)
+    em = out.get("memory") or d["memory"]
+    if "swap" in new and em and mem_bytes(new["swap"]) < mem_bytes(em): raise Refuse("swap 은 memory 이상이어야 합니다(--memory-swap 은 메모리+swap 합계)")
+    if "memory" in new and "swap" not in new and ("swap" not in out or mem_bytes(out["swap"]) < mem_bytes(em)):
+        out["swap"] = em      # swap 이 작거나 없으면 메모리와 같게 맞춘다
+    name = "dev-" + id_; c = inspect(name)
+    u = usage(name) if c and c["state"] == "running" else None
+    if c and c["state"] == "running" and "memory" in new:
+        if u is None:      # 사용량을 모르면 안전 쪽으로: 현재 한도보다 줄이는 변경은 --allow-below-usage 없이는 거부
+            cur = c.get("memory_bytes")
+            if (not cur or mem_bytes(new["memory"]) < cur) and not allow: raise Refuse("현재 메모리 사용량을 읽지 못했고 한도를 줄이는 변경이라 거부합니다 — 확인 뒤 --allow-below-usage 로 다시 하세요", 3)
+            print("경고: 현재 메모리 사용량을 읽지 못해 사용량 비교를 건너뜁니다(한도를 늘리는 변경)", file=sys.stderr)
+        elif mem_bytes(new["memory"]) < u and not allow: raise Refuse(f"새 메모리 한도({new['memory']})가 현재 사용량({u // 2**20}m)보다 낮습니다 — 즉시 회수·OOM 위험, --allow-below-usage 가 필요합니다", 3)
+    write_atomic(path, "".join(f"{KEYS[f]}={out[f]}\n" for f in FIELDS if f in out))
+    e = effective(d, out)
+    note = apply(id_, path, old, e, c)
+    overcommit_warn(root, mem_total, ncpu, d, id_, e)
+    print("완료: " + ", ".join(f"{f}={out[f]}" for f in FIELDS if f in out) + " — " + note)
+    return 0
+
+
+def cmd_reset(id_, mem_total, ncpu, root):
+    d = defaults()
+    if not all(d.values()): raise Refuse("전역 기본값(dev-container.env)을 읽을 수 없어 초기화하지 않았습니다", 1)
+    path = os.path.join(META_DIR, id_ + ".limits")
+    old = open(path, encoding="utf-8").read() if os.path.lexists(path) else None
+    if old is not None: os.unlink(path)
+    note = apply(id_, path, old, d, inspect("dev-" + id_))
+    overcommit_warn(root, mem_total, ncpu, d, id_, d)
+    print("완료: 회원별 한도 파일 삭제, 전역 기본값 사용 — " + note)
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] not in ("get", "set", "reset") or not ID_RE.fullmatch(argv[1]):
+        print("사용법: get <ID> [--json] | set <ID> [--memory MEM] [--swap MEM] [--cpus CPU] [--allow-below-usage] | reset <ID>", file=sys.stderr); return 2
+    cmd, id_, rest = argv[0], argv[1], argv[2:]
+    if cmd == "get" and rest not in ([], ["--json"]) or cmd == "reset" and rest:
+        print("사용법 오류: 알 수 없는 인자", file=sys.stderr); return 2
+    if os.geteuid() != 0: print("실패: root 로 실행해야 합니다", file=sys.stderr); return 2
+    try:
+        root = None
+        try:
+            for line in open(ENV_FILE, encoding="utf-8"):
+                if line.startswith("USER_ROOT_BASE="): root = line.partition("=")[2].strip().strip("'\"")
+        except OSError: pass
+        root = root or "/srv/@@PFX@@/users"
+        if not is_member(id_, root): print("실패: 존재하는 회원이 아닙니다", file=sys.stderr); return 2
+        mem_total, ncpu = host()
+        if cmd == "get": return cmd_get(id_, rest == ["--json"], mem_total, ncpu)
+        if cmd == "set": return cmd_set(id_, rest, mem_total, ncpu, root)
+        return cmd_reset(id_, mem_total, ncpu, root)
+    except Refuse as e:
+        print("실패: " + str(e), file=sys.stderr); return e.rc
+    except OSError as e:
+        print("실패: " + (e.strerror or "파일 오류"), file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

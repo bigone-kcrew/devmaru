@@ -3,44 +3,73 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>devmaru 설치</title>
+<title>설치 · devmaru</title>
+<script>try{var _t=localStorage.getItem('inst-theme');if(_t==='dark'||_t==='light')document.documentElement.setAttribute('data-theme',_t)}catch(e){}</script>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--sub:#5b6570;--line:#dfe3e8;--acc:#2f6fed;--acc-ink:#fff;--ok:#1a7f4b;--warn:#a15c00;--bad:#c62828;--log:#0f1419;--logink:#d6dde5}
-@media (prefers-color-scheme:dark){:root{--bg:#10141a;--card:#181d25;--ink:#e8ecf1;--sub:#9aa5b1;--line:#2a313b;--acc:#5b8cff;--acc-ink:#0b1020;--ok:#4cc38a;--warn:#e0a040;--bad:#ff6b6b;--log:#0a0d12}}
+@font-face{font-family:Pretendard;src:url(/static/pretendard.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{--background:0 0% 100%;--foreground:240 10% 3.9%;--card:0 0% 100%;--muted:240 4.8% 95.9%;--muted-foreground:240 3.8% 46.1%;--accent:240 4.8% 95.9%;--border:240 5.9% 90%;--input:240 5.9% 90%;--primary:240 5.9% 10%;--primary-foreground:0 0% 98%;--destructive:0 72% 45%;--ring:240 5.9% 10%;--radius:.5rem;--ok:142 60% 30%;--warn:32 95% 38%;--term-bg:240 10% 7%;--term-fg:142 71% 58%;--term-dim:142 20% 42%;--term-ok:142 80% 72%;--term-warn:38 92% 60%;--term-err:0 85% 68%;color-scheme:light}
+:root[data-theme=dark]{--background:240 10% 3.9%;--foreground:0 0% 98%;--card:240 10% 6%;--muted:240 3.7% 15.9%;--muted-foreground:240 5% 64.9%;--accent:240 3.7% 15.9%;--border:240 3.7% 15.9%;--input:240 3.7% 15.9%;--primary:0 0% 98%;--primary-foreground:240 5.9% 10%;--destructive:0 62.8% 58%;--ring:240 4.9% 83.9%;--ok:142 55% 55%;--warn:38 92% 60%;--term-bg:240 10% 2.5%;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--background:240 10% 3.9%;--foreground:0 0% 98%;--card:240 10% 6%;--muted:240 3.7% 15.9%;--muted-foreground:240 5% 64.9%;--accent:240 3.7% 15.9%;--border:240 3.7% 15.9%;--input:240 3.7% 15.9%;--primary:0 0% 98%;--primary-foreground:240 5.9% 10%;--destructive:0 62.8% 58%;--ring:240 4.9% 83.9%;--ok:142 55% 55%;--warn:38 92% 60%;--term-bg:240 10% 2.5%;color-scheme:dark}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif}
-main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
-.sub{color:var(--sub);margin:0 0 20px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
-label{display:block;font-weight:600;margin:12px 0 4px}
-input[type=text],input[type=password],select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-input:focus,select:focus{outline:2px solid var(--acc);outline-offset:1px}
-.hint{color:var(--sub);font-size:13px;margin-top:3px}
-.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
-.mod{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:flex;gap:8px;align-items:flex-start}
-.mod small{color:var(--sub);display:block}
-button{font:inherit;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;background:var(--acc);color:var(--acc-ink);font-weight:600}
-button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
-button:disabled{opacity:.5;cursor:default}
-.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-.err{color:var(--bad);font-weight:600;margin-top:10px;white-space:pre-wrap}
+html{scrollbar-gutter:stable;-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:hsl(var(--background));color:hsl(var(--foreground));font:15px/1.65 Pretendard,system-ui,-apple-system,"Segoe UI","Noto Sans KR","Malgun Gothic",sans-serif;letter-spacing:-.011em;word-break:keep-all;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+code,pre,.mono{font-family:ui-monospace,"JetBrains Mono","D2Coding",SFMono-Regular,Menlo,Consolas,monospace}
+header.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:.6rem 1rem;border-bottom:1px solid hsl(var(--border));background:hsl(var(--background)/.85);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px)}
+.brand{display:flex;align-items:center;gap:.55rem;font-weight:700;letter-spacing:-.02em}
+.brand i{width:.7rem;height:.7rem;border-radius:3px;background:hsl(var(--primary));box-shadow:.35rem .35rem 0 -.1rem hsl(var(--muted-foreground)/.5)}
+.brand small{font-weight:500;color:hsl(var(--muted-foreground));margin-left:.2rem}
+main{max-width:52rem;margin:0 auto;padding:1.75rem 1rem 4rem}
+h1{font-size:1.7rem;line-height:1.25;font-weight:700;letter-spacing:-.03em;margin:0 0 .4rem}
+h2{font-size:1.05rem;font-weight:650;letter-spacing:-.02em;margin:0 0 .8rem}
+.sub{color:hsl(var(--muted-foreground));margin:0 0 1.4rem}
+.card{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);padding:1.25rem 1.4rem;margin-bottom:1rem;box-shadow:0 1px 2px hsl(240 10% 4%/.05)}
+label{display:block;font-weight:500;font-size:.875rem;margin:1rem 0 .4rem}
+label:has(>input[type=checkbox]){display:flex;gap:.55rem;align-items:flex-start;font-weight:400;line-height:1.5}
+input[type=checkbox]{width:1rem;height:1rem;margin:.2rem 0 0;accent-color:hsl(var(--primary));flex:none}
+input[type=text],input[type=password],select{width:100%;height:2.5rem;padding:0 .75rem;color:inherit;background:transparent;border:1px solid hsl(var(--input));border-radius:calc(var(--radius) - 2px);font:inherit;font-size:.9rem;box-shadow:0 1px 2px hsl(240 10% 4%/.04);transition:border-color .15s,box-shadow .15s}
+select{padding-right:.5rem}
+input:hover,select:hover{border-color:hsl(var(--muted-foreground)/.6)}
+input:focus-visible,select:focus-visible{outline:0;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.18)}
+.hint{color:hsl(var(--muted-foreground));font-size:.85rem;margin-top:.3rem}
+details>summary{cursor:pointer;font-weight:550;padding:.4rem 0;border-radius:6px}details>summary:hover{color:hsl(var(--muted-foreground))}
+.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(15.5rem,1fr));gap:.6rem}
+.mod{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);padding:.7rem .8rem;display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;transition:border-color .15s,background-color .15s}
+.mod:hover{background:hsl(var(--accent))}.mod:has(input:checked){border-color:hsl(var(--primary)/.55);background:hsl(var(--accent)/.6)}
+.mod b{font-weight:650}.mod small{color:hsl(var(--muted-foreground));display:block;font-size:.8rem;line-height:1.45;margin-top:.15rem}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;height:2.5rem;font:inherit;font-size:.9rem;font-weight:550;padding:0 1.2rem;cursor:pointer;white-space:nowrap;color:hsl(var(--primary-foreground));background:hsl(var(--primary));border:1px solid transparent;border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.12);transition:background-color .15s,box-shadow .15s,transform .08s,opacity .15s}
+button:hover{background:hsl(var(--primary)/.9)}button:active{transform:translateY(1px) scale(.985);box-shadow:none}
+button:focus-visible{outline:0;box-shadow:0 0 0 2px hsl(var(--background)),0 0 0 4px hsl(var(--ring))}
+button.sec{color:hsl(var(--foreground));background:transparent;border-color:hsl(var(--input));box-shadow:0 1px 2px hsl(240 10% 4%/.04)}button.sec:hover{background:hsl(var(--accent))}
+button.icon{width:2.25rem;height:2.25rem;padding:0;color:hsl(var(--muted-foreground));background:transparent;border-color:transparent;box-shadow:none}button.icon:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
+button.icon svg{width:1.1rem;height:1.1rem}.sun{display:none}:root[data-theme=dark] .sun{display:block}:root[data-theme=dark] .moon{display:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sun{display:block}:root:not([data-theme=light]) .moon{display:none}}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.row{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}
+.err{color:hsl(var(--destructive));font-weight:600;margin-top:.8rem;white-space:pre-wrap}
 .stages{list-style:none;margin:0;padding:0}
-.stages li{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.stages li{display:flex;align-items:center;gap:.7rem;padding:.5rem 0;border-bottom:1px solid hsl(var(--border));font-size:.92rem}
 .stages li:last-child{border:0}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--line);flex:none}
-.s-start .dot{background:var(--acc);animation:p 1s infinite}.s-ok .dot{background:var(--ok)}.s-failed .dot{background:var(--bad)}.s-skipped .dot{background:var(--sub)}
-@keyframes p{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.s-start .dot{animation:none}}
-.t{margin-left:auto;color:var(--sub);font-size:13px}
-.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0 14px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
-#log{background:var(--log);color:var(--logink);border-radius:8px;padding:12px;height:300px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap}
-#log .성공{color:#4cc38a}#log .실패{color:#ff7b7b;font-weight:700}#log .경고{color:#e8b04a}
-code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:13px}
-pre.cmd{background:var(--log);color:var(--logink);padding:10px 12px;border-radius:8px;overflow:auto}
+.dot{width:.7rem;height:.7rem;border-radius:50%;background:hsl(var(--border));flex:none}
+.s-start .dot{background:hsl(var(--primary));animation:p 1s infinite}.s-ok .dot{background:hsl(var(--ok))}.s-failed .dot{background:hsl(var(--destructive))}.s-skipped .dot{background:hsl(var(--muted-foreground))}
+.s-wait{color:hsl(var(--muted-foreground))}
+@keyframes p{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.t{margin-left:auto;color:hsl(var(--muted-foreground));font-size:.8rem}
+.bar{height:.5rem;background:hsl(var(--muted));border-radius:999px;overflow:hidden;margin:.4rem 0 1rem}.bar i{display:block;height:100%;width:0;background:hsl(var(--primary));border-radius:999px;transition:width .4s}
+.term{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);overflow:hidden;background:hsl(var(--term-bg));box-shadow:0 8px 24px -14px hsl(240 10% 4%/.35)}
+.term-bar{display:flex;align-items:center;gap:.4rem;padding:.5rem .8rem;border-bottom:1px solid hsl(0 0% 100%/.08);background:hsl(0 0% 100%/.04);font:.75rem ui-monospace,monospace;color:hsl(var(--term-dim))}
+.term-bar i{width:.65rem;height:.65rem;border-radius:50%;background:hsl(0 0% 100%/.18)}.term-bar i:nth-child(1){background:#ff5f57}.term-bar i:nth-child(2){background:#febc2e}.term-bar i:nth-child(3){background:#28c840}.term-bar span{margin-left:.5rem}
+#log{color:hsl(var(--term-fg));padding:.7rem 1rem 1rem;height:19rem;overflow:auto;font:.82rem/1.65 ui-monospace,"D2Coding",SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+#log div{display:block}#log .성공{color:hsl(var(--term-ok));font-weight:600}#log .실패{color:hsl(var(--term-err));font-weight:700}#log .경고{color:hsl(var(--term-warn))}#log .안내{color:hsl(var(--term-dim))}
+code{background:hsl(var(--muted));border-radius:5px;padding:.1rem .4rem;font-size:.85em}
+code.sh{background:hsl(var(--term-bg));color:hsl(var(--term-fg));border:1px solid hsl(var(--border))}code.sh:before{content:"$ ";color:hsl(var(--term-dim))}
+pre.cmd{background:hsl(var(--term-bg));color:hsl(var(--term-fg));padding:.8rem 1rem;border-radius:calc(var(--radius) + 2px);overflow:auto}
+#result ul{padding-left:1.1rem}#result li{margin:.35rem 0}
 .hide{display:none}
+@media (max-width:34rem){main{padding-top:1.1rem}h1{font-size:1.45rem}.card{padding:1rem}.row button{flex:1}}
 </style>
 </head>
 <body>
+<header class="top"><span class="brand"><i></i>devmaru<small>설치</small></span><button type="button" class="icon" id="theme-btn" aria-label="라이트/다크 전환" title="라이트/다크 전환"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button></header>
 <main>
 <h1>devmaru 설치</h1>
 <p class="sub">한 대의 서버에 AI 협업 환경을 설치합니다. 질문에 답하고 «설치 시작»을 누르세요. 접두어는 처음 한 번만 정하며 이후 바꾸지 않습니다.</p>
@@ -92,12 +121,14 @@ pre.cmd{background:var(--log);color:var(--logink);padding:10px 12px;border-radiu
 
 <section id="v-run" class="hide">
   <div class="card"><h2 id="run-title">설치 진행 중</h2><div class="bar"><i id="bar"></i></div><ul class="stages" id="stages"></ul></div>
-  <div class="card"><h2>진행 로그</h2><div id="log" aria-live="polite"></div></div>
+  <div class="card"><h2>진행 로그</h2><div class="term"><div class="term-bar"><i></i><i></i><i></i><span>devmaru-install</span></div><div id="log" aria-live="polite"></div></div></div>
   <div class="card hide" id="result"></div>
 </section>
 </main>
 <script>
 const $=s=>document.querySelector(s);
+$('#theme-btn').onclick=()=>{const r=document.documentElement,cur=r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'),n=cur==='dark'?'light':'dark';r.setAttribute('data-theme',n);try{localStorage.setItem('inst-theme',n)}catch(e){}};
+const sh=t=>t.replace(/sudo [A-Za-z0-9_\-<>\/.:=~@&; ]*[A-Za-z0-9_\-<>\/.:=~@&;]/g,m=>`<code class="sh">${m.slice(5)}</code>`);
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const HINT={SSH_PORT:'회원이 접속할 포트입니다(기본 22). 서버의 sshd 가 실제로 이 포트를 듣고 있어야 하며, 이 킷은 sshd 포트를 바꾸지 않습니다. 설치 뒤 doctor 가 일치 여부를 점검합니다.',PFX:'명령·폴더·이미지 이름에 붙는 짧은 이름(소문자 시작, 소문자·숫자 2~12자). 예: devmaru, myorg',DOMAIN:'예: example.org — A 레코드가 이 서버를 가리켜야 합니다',ADMIN_CIDRS:'관리 화면(/ops·Cockpit) 접속 허용 IP 대역, 공백으로 구분'};
 let init=null,stageIdx={};
@@ -135,7 +166,7 @@ function handle(d){
   else if(d.kind==='line'){const k=d.text.slice(0,2);const el=document.createElement('div');el.className=k;el.textContent=d.text;$('#log').appendChild(el);$('#log').scrollTop=1e9}
   else if(d.kind==='tail'){const el=document.createElement('div');el.textContent='--- 마지막 출력(원문) ---\n'+d.lines.join('\n');$('#log').appendChild(el)}
   else if(d.kind==='done'){const r=$('#result');r.classList.remove('hide');
-    if(d.ok){$('#bar').style.width='100%';$('#run-title').textContent='설치 완료';r.innerHTML=`<h2>설치가 끝났습니다 (${d.seconds}초)</h2><h2>설치 후 첫 설정 체크리스트</h2><ul>${(d.checklist||[]).map(c=>`<li><b>${esc(c[0])}</b> — ${esc(c[1])}</li>`).join('')}</ul><p class="hint">이 화면은 Ctrl+C 로 닫을 수 있습니다. 설치 상태: ${esc(d.state)}</p>`}
+    if(d.ok){$('#bar').style.width='100%';$('#run-title').textContent='설치 완료';r.innerHTML=`<h2>설치가 끝났습니다 (${d.seconds}초)</h2><h2>설치 후 첫 설정 체크리스트</h2><ul>${(d.checklist||[]).map(c=>`<li><b>${esc(c[0])}</b> — ${sh(esc(c[1]))}</li>`).join('')}</ul><p class="hint">이 화면은 Ctrl+C 로 닫을 수 있습니다. 설치 상태: ${esc(d.state)}</p>`}
     else{$('#run-title').textContent='설치 중단';r.innerHTML=`<h2>설치가 중단되었습니다</h2><p>위 로그에서 원인을 확인하고, 고친 뒤 이어서 시도하세요. 로그 파일: <code>${esc(d.log)}</code></p><div class="row"><button id="btn-resume">이어서 다시 시도</button></div>`;$('#btn-resume').onclick=()=>go(false,true)}}}
 </script>
 </body>

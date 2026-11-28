@@ -62,6 +62,11 @@
 | `<접두어>-member-remove` | 계정·컨테이너·DB 보관 처리 — **되돌릴 수 없음** |
 | `<접두어>-update` · `<접두어>-member-update-all` | 서비스 재적용 · 회원 컨테이너 재생성(작업 중 세션 영향) |
 | `<접두어>-member-tmux-kill-all` | 회원의 실행 중 작업 강제 종료 |
+| `<접두어>-member-suspend suspend\|resume` | 회원의 SSH·컨테이너·파일·DB·공개를 막거나 되살림(열린 세션 종료) |
+| `<접두어>-member-lifecycle request-delete\|final-delete` | 삭제 요청(정지 + 아카이브) · **최종 삭제는 되돌릴 수 없음** |
+| `<접두어>-member-archive create\|delete` | 회원 데이터 아카이브 생성(큰 디스크·시간 사용) · 아카이브 삭제 |
+| `<접두어>-member-limits set\|reset` | 회원 컨테이너 메모리·CPU 한도 변경(사용량 아래로 줄이면 작업이 죽을 수 있음) |
+| `<접두어>-ssh-port apply\|confirm\|rollback` | **SSH 접속 포트 변경 — 잘못하면 서버에 접속할 수 없게 됨**(콘솔 접근 필요) |
 | `<접두어>-member-db-setup --rotate` | DB 암호 교체(기존 앱이 끊길 수 있음) |
 | `<접두어>-mcp-remote enable/disable` | 회원에게 보이는 서비스 변경 |
 | `<접두어>-service-update … --apply` | 서비스 재시작(실패 시 자동 롤백) |

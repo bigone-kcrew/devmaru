@@ -96,7 +96,7 @@ if has admin; then   # 웹 관리 화면: 웹은 127.0.0.1 에만 · 소켓·TOT
   id "$WU" >/dev/null 2>&1 && { [ -z "$g" ] && pass "웹 계정 $WU 는 docker·sudo·adm 그룹이 아님" || fail "웹 계정 $WU 가 권한 그룹에 속함($g)"; } || fail "웹 계정 $WU 없음"
   [ "$(passwd -S "$ADMIN_USER" 2>/dev/null | awk '{print $2}')" = P ] && pass "관리자 계정 비밀번호 설정됨" || wrn "관리자 계정($ADMIN_USER)의 리눅스 비밀번호 상태가 P 가 아님 — 웹 로그인 불가"
   systemctl is-active --quiet $PFX-member-lifecycle.timer && pass "회원 삭제 수명주기 타이머 동작" || fail "회원 삭제 수명주기 타이머 중지됨(sudo systemctl enable --now $PFX-member-lifecycle.timer · 또는 54 단계 다시 실행)"
-  for t in member-suspend member-archive member-lifecycle; do [ -x "/usr/local/sbin/$PFX-$t" ] && pass "도구 $PFX-$t 있음" || fail "도구 $PFX-$t 없음(20 단계 다시 실행)"; done
+  for t in member-suspend member-archive member-lifecycle member-limits ssh-port status-collect member-db-info; do [ -x "/usr/local/sbin/$PFX-$t" ] && pass "도구 $PFX-$t 있음" || fail "도구 $PFX-$t 없음(20 단계 다시 실행)"; done
   if [ -x "/usr/local/sbin/$PFX-member-lifecycle" ]; then
     dn=$("/usr/local/sbin/$PFX-member-lifecycle" status --json 2>/dev/null | python3 -c 'import json,sys
 try: print(sum(1 for m in json.load(sys.stdin)["members"].values() if m.get("due")))
