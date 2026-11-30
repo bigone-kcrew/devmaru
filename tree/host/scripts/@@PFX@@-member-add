@@ -62,6 +62,12 @@ if [[ -e "$MEMBER_META" ]]; then
   exit 1
 fi
 
+# 같은 ID 의 옛 잔여물 정리(삭제 뒤 남은 정지 표시·수명주기·정지 상태 파일·초기 비밀번호 기한 기록) — 계정이 없을 때만
+if ! id "$USERNAME" >/dev/null 2>&1; then
+  rm -f "$MEMBER_META_BASE/${USERNAME}.suspended" "/var/lib/@@PFX@@/admin/members/${USERNAME}.json" "/var/lib/@@PFX@@/admin/members/${USERNAME}.lock" "/var/lib/@@PFX@@/admin/members/${USERNAME}.lifecycle.json" || true
+  [[ -x /usr/local/sbin/@@PFX@@-member-password ]] && { /usr/local/sbin/@@PFX@@-member-password forget "$USERNAME" >/dev/null 2>&1 || true; } || true
+fi
+
 LOG_FILE="${LOG_BASE}/${USERNAME}-$(date +%Y%m%d-%H%M%S).log"
 
 touch "$LOG_FILE"

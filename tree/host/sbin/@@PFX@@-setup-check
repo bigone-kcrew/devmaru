@@ -113,6 +113,14 @@ def main(argv):
     if not isinstance(mem, list): it(g, "first_member", "manual", "첫 회원", "회원 목록을 읽지 못했습니다", f"sudo {PFX}-member-list")
     elif mem: it(g, "first_member", "ok", "회원이 있음", f"{len(mem)}명")
     else: it(g, "first_member", "todo", "첫 회원을 아직 만들지 않음", "회원 0명", f"sudo {PFX}-member-add <ID> --email <메일>")
+    if exists(f"{SBIN}/{PFX}-member-password"):      # 초기 비밀번호 만료(집계만 — 회원 이름·ID 는 읽지 않는다). 도구가 없는(옛) 설치는 항목을 내지 않는다
+        pwd_ = json_tool("member-password", "status", "--json")
+        pc = pwd_.get("counts") if isinstance(pwd_, dict) and isinstance(pwd_.get("counts"), dict) else None
+        if pc is None: it(g, "initial_password", "manual", "초기 비밀번호 만료 상태", "읽지 못했습니다", f"sudo {PFX}-member-password status")
+        elif pwd_.get("days") == 0: it(g, "initial_password", "ok", "초기 비밀번호 만료 점검 꺼짐", "INITIAL_PASSWORD_DAYS=0")
+        elif (pc.get("expired", 0) or 0) + (pc.get("due", 0) or 0) > 0:
+            it(g, "initial_password", "todo", "초기 비밀번호가 만료된 회원이 있음", f"만료(잠금) {(pc.get('expired', 0) or 0) + (pc.get('due', 0) or 0)}명 · 만료 임박 {pc.get('imminent', 0)}명", f"sudo {PFX}-member-password status  (재발급: sudo {PFX}-member-password reset <ID>)")
+        else: it(g, "initial_password", "ok", "초기 비밀번호 만료된 회원 없음", f"기한 {pwd_.get('days')}일 · 만료 임박 {pc.get('imminent', 0)}명")
     try: free = shutil.disk_usage(FS + "/srv").free // 2**30
     except OSError: free = None
     if free is None: it(g, "disk", "manual", "디스크 여유", "읽지 못했습니다")
@@ -204,6 +212,14 @@ def main(argv):
         if res is None: it("backup", "backup_last", "todo", "백업을 아직 실행하지 않음", "마지막 백업 기록 없음", f"sudo {PFX}-backup-run")
         elif res[1] == "PASS": it("backup", "backup_last", "ok", "마지막 백업 성공")
         else: it("backup", "backup_last", "warn", "마지막 백업이 실패함", f"결과 {res[1]}", f"sudo {PFX}-backup-run")
+        rrc, rout = run([f"{SBIN}/{PFX}-backup-retention", "status", "--json"]) if exists(f"{SBIN}/{PFX}-backup-retention") else (None, "")
+        try: rj = json.loads(rout) if rrc == 0 else None
+        except ValueError: rj = None
+        if rj:
+            lr = (rj.get("last") or {}).get("result"); sn = rj.get("snapshots")
+            det = f"보관 {rj['days']}일({rj['source']})·최소 {rj['keep_last']}개 보존" + (f"·스냅샷 {sn}개" if isinstance(sn, int) else "") + (f"·마지막 정리 {lr}" if lr else "·정리 기록 없음")
+            if lr == "FAIL": it("backup", "backup_retention", "warn", "백업 보관 정리가 마지막에 실패함", det, f"sudo {PFX}-backup-retention run")
+            else: it("backup", "backup_retention", "ok", "백업 보관 정책", det)
         it("backup", "backup_offsite", "manual", "저장소 암호를 서버 밖에 보관", "서버가 확인할 수 없습니다 — 비밀번호 관리자 등에 따로 보관하세요", "")
     for m, names in (("kordoc", ("kordoc",)), ("markitdown", ("markitdown",)), ("crawl4ai", ("crawl4ai", "crawl4ai-api"))):
         if has(m):

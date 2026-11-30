@@ -73,6 +73,18 @@ if [ -x "/usr/local/sbin/$PFX-onboard-deliver" ]; then
     esac;;
   esac
 fi
+if has backup && [ -x "/usr/local/sbin/$PFX-backup-retention" ]; then   # 백업 보관 정책(읽기 전용): 보관 일수·스냅샷 수·마지막 정리 결과
+  bm=$("/usr/local/sbin/$PFX-backup-retention" status --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); l = d.get("last") or {}
+    print("info=보관 %d일(%s)·최소 %d개 보존" % (d["days"], d["source"], d["keep_last"]) + ("·스냅샷 %d개" % d["snapshots"] if d.get("snapshots") is not None else "") + ("·마지막 정리 " + l["result"] if l else "·정리 기록 없음"))
+    if l.get("result") == "FAIL": print("warn=마지막 백업 보관 정리가 실패했습니다(sudo '$PFX'-backup-retention run 으로 다시 시도, 원인은 /var/log/'$PFX'-backup.log)")
+except Exception: print("error")' 2>/dev/null)
+  case $bm in
+    ""|error) wrn "백업 보관 상태를 읽지 못했습니다(sudo $PFX-backup-retention status)";;
+    *) while IFS= read -r bl; do case $bl in info=*) pass "백업 ${bl#info=}";; warn=*) wrn "${bl#warn=}";; esac; done <<< "$bm";;
+  esac
+fi
 if has smb; then
   TR=$(sed -n 's/^SMB_TRANSPORTS=//p' "$SITE" | tr -d "'\"" | head -1); TR=${TR:-quic:1443}
   systemctl is-active --quiet $PFX-samba-quic && pass "SMB 서비스($PFX-samba-quic, 전송 $TR)" || fail "SMB 서비스 중지됨(journalctl -u $PFX-samba-quic)"
@@ -118,6 +130,17 @@ except Exception: print(-1)')
 fi
 if [ -x "/usr/local/sbin/$PFX-access" ]; then
   "/usr/local/sbin/$PFX-access" status >/dev/null 2>&1 && pass "접근 정책 일치(workspace 읽기 ${WORKSPACE_OTHERS:-none} · 공유 ${SHARED_DEFAULT:-rw})" || wrn "접근 정책이 실제 권한과 어긋남 — sudo $PFX-access status · apply --all (회원 컨테이너의 /members 마운트가 어긋난 것이면 sudo $PFX-member-update-all, 작업 중인 회원이 있으면 --check 로 확인)"
+fi
+if [ -x "/usr/local/sbin/$PFX-member-password" ]; then   # 초기 비밀번호 만료: 정보 항목(읽기 전용·집계만 — 회원 이름은 출력하지 않는다)
+  pw=$("/usr/local/sbin/$PFX-member-password" status --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); c = d["counts"]; print(d["days"], c["expired"] + c["due"], c["imminent"])
+except Exception: print("error")' 2>/dev/null)
+  case $pw in
+    error|"") wrn "초기 비밀번호 만료 상태를 읽지 못했습니다(sudo $PFX-member-password status)";;
+    0\ *) pass "초기 비밀번호 만료 점검 꺼짐(INITIAL_PASSWORD_DAYS=0)";;
+    *) read -r pw_d pw_e pw_i <<<"$pw"; pass "초기 비밀번호 기한 ${pw_d}일 — 만료돼 비밀번호 로그인이 잠긴(또는 곧 잠길) 회원 ${pw_e}명 · 만료 임박(2일 이내) ${pw_i}명(재발급: sudo $PFX-member-password reset <ID>)";;
+  esac
 fi
 free=$(df --output=avail -BG /srv | tail -1 | tr -dc 0-9); [ "$free" -ge 20 ] && pass "/srv 여유 ${free}GB" || wrn "/srv 여유 ${free}GB"
 [ "$JSON" = 1 ] && emit_json

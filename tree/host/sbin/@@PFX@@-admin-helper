@@ -58,6 +58,7 @@ DBN_RE = re.compile(r"[A-Za-z0-9_]{1,63}")
 GVER_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")      # Golden 버전(X.Y.Z)
 GTXT_RE, GTAG_RE = re.compile(r"[A-Za-z0-9 ._+/:@()-]{1,60}"), re.compile(r"[A-Za-z0-9._-]{1,40}")
 GCHK_STATES = ("same", "new", "major", "moved", "error")
+PW_STATES = ("pending", "due", "expired", "locked", "changed", "excluded", "off", "unknown")      # member-password status 의 회원 상태
 GOLDEN_CONFIRM = "회원 갱신"                      # golden.update_members 확인 문구
 GPLAN_TTL = 1800                                 # golden.promote.plan 성공이 승격을 허용하는 시간(초)
 GOLDEN_TIMEOUT = {"golden.rc": 4 * 3600, "golden.promote": 2 * 3600, "golden.update_members": 3600}      # job 실행 제한(기본 20분으로는 RC 가 끝나지 않는다)
@@ -777,6 +778,34 @@ class Core:
                 rec = None
             if lc == "strict" and (rec is None or rec["state"] not in states or (due and not rec["due"])) or lc == "soft" and rec and rec["state"] == "pending_delete": raise OpError("wrong_state")
         self._room()
+
+    # 초기 비밀번호 만료·재발급(member-password): 상태는 도구가 정하고 도우미는 형식만 검증해 돌려준다. 재발급은 job — 새 비밀번호는 도구가 만들어 fd 3 으로만 내보내고(도우미는 만들지 않는다) job.secret 으로 «한 번만» 보인다 ─────────
+    def _pw_status(self):
+        """member-password status --json → {days, members:{id:{state, days_left}}}. 알려진 필드만, 값은 형식 검증(어긋나면 tool_failed)."""
+        rc, out, _ = self._tool(self.cfg.member_password, ["status", "--json"], 30)
+        if rc != 0: raise OpError("tool_failed")
+        try:
+            d = json.loads(out); days, rows, res = d["days"], d["members"], {}
+            if not (type(days) is int and 0 <= days <= 90 and isinstance(rows, dict)): raise ValueError("pw")
+            for k, m in rows.items():
+                st, dl = m.get("state"), m.get("days_left")
+                if not (type(k) is str and self.common.valid_user_id(k) and type(st) is str and st in PW_STATES and (dl is None or (type(dl) is int and 0 <= dl <= 90))): raise ValueError("pw")
+                res[k] = {"state": st, "days_left": dl}
+        except (ValueError, KeyError, TypeError, AttributeError): raise OpError("tool_failed")
+        return {"days": days, "members": res}
+
+    def op_pw_status(self, ctx, a):
+        return self._pw_status()
+
+    def gate_pw_reset(self, a):
+        """step-up 을 소비하기 전의 사전 검사: 실제 회원·확인 ID(=회원 ID)·도구·바쁨(gate) + 도구가 아는 회원이고 정지·삭제 중이 아님."""
+        self.gate(a, self.cfg.member_password)
+        row = self._pw_status()["members"].get(a["id"])
+        if row is None or row["state"] in ("excluded", "unknown"): raise OpError("wrong_state")
+
+    def op_pw_reset(self, ctx, a):
+        id_ = a["id"]; self._member(id_); self._tool_ok(self.cfg.member_password)
+        return self._enqueue(ctx, "member.password.reset", "pwreset", id_, [self.cfg.member_password, "reset", id_, "--secret-fd", "3", "--no-link"], {"id": id_}, secret=True)
 
     def op_life(self, ctx, a, op, kind, tool, tail):
         """회원 한 명에게 정지·재개·삭제 도구 한 번을 job 으로. 정지 사유는 명령줄에 싣지 않고 0600 임시 파일로 넘긴다(job 이 끝나면 지움)."""
@@ -1775,6 +1804,9 @@ def register_builtin(ops):
             ("member.delete.final", "delete-final", "member_lifecycle", ["final-delete", "{id}"], {"archive": Arg(str, ARCH_RE), "confirm": Arg(str)}, "strict", ("pending_delete",), True, True)):
         ops[op] = OpSpec(L(op, kind, tool, tail), dict(ID, **extra), stepup=su, check=G(tool, lc, st, due))
     ops["member.lifecycle"] = OpSpec(lambda c, x, a: c.op_member_lifecycle(x, a), event="view")
+    # 초기 비밀번호: 상태 읽기는 step-up 없음, 재발급은 step-up + 확인 ID(회원 ID) — 비밀은 감사·로그 어디에도 없다(job.secret 한 번 표시)
+    ops["member.password.status"] = OpSpec(lambda c, x, a: c.op_pw_status(x, a), event="view")
+    ops["member.password.reset"] = OpSpec(lambda c, x, a: c.op_pw_reset(x, a), dict(ID, confirm=Arg(str)), stepup=True, check=lambda c, a: c.gate_pw_reset(a))
     ops["archive.list"] = OpSpec(lambda c, x, a: c.op_archive_list(x, a), event="view")
     ops["archive.verify"] = OpSpec(lambda c, x, a: c.op_archive_verify(x, a), {"archive": Arg(str, ARCH_RE)}, check=lambda c, a: c.gate_verify(a))
     # 내려받기: 허가만 step-up(사전 검사가 소비 앞). 열기는 허가가 곧 자격 — 핸들러가 직접 감사한다(event=None)
@@ -1950,6 +1982,7 @@ def parse_args(argv):
     ap.add_argument("--member-archive", default="/usr/local/sbin/@@PFX@@-member-archive")
     ap.add_argument("--member-lifecycle", default="/usr/local/sbin/@@PFX@@-member-lifecycle")
     ap.add_argument("--member-limits", default="/usr/local/sbin/@@PFX@@-member-limits")
+    ap.add_argument("--member-password", default="/usr/local/sbin/@@PFX@@-member-password", help="초기 비밀번호 만료·재발급 도구 — 웹은 status --json 과 reset <ID> --secret-fd 3 --no-link 만 부른다")
     ap.add_argument("--ssh-port", default="/usr/local/sbin/@@PFX@@-ssh-port")
     ap.add_argument("--status-collect", default="/usr/local/sbin/@@PFX@@-status-collect"); ap.add_argument("--member-db-info", default="/usr/local/sbin/@@PFX@@-member-db-info")
     ap.add_argument("--site-caddy", default="/usr/local/sbin/@@PFX@@-site-caddy"); ap.add_argument("--app-sync", default="/usr/local/sbin/@@PFX@@-app-sync")

@@ -47,4 +47,17 @@ cat <<'NOTICE'
 
 NOTICE
 
+# 초기 비밀번호 기한(@@PFX@@-member-password) — site.env 의 INITIAL_PASSWORD_DAYS(기본 7, 0=끔)
+DAYS="$(sed -n 's/^INITIAL_PASSWORD_DAYS=//p' /etc/@@PFX@@/site.env 2>/dev/null | tail -1 | tr -d "'\"")"
+case "$DAYS" in ""|*[!0-9]*) DAYS=7;; esac
+[ "$DAYS" -le 90 ] || DAYS=7
+if [ "$DAYS" -gt 0 ]; then
+  cat <<NOTICE2
+※ 임시 비밀번호는 발급 후 ${DAYS}일 안에 변경해야 합니다.
+   기한이 지나면 비밀번호 로그인이 잠깁니다(Paseo 앱은 영향 없음).
+   잠기면 관리자에게 «비밀번호 재발급» 을 요청하세요.
+
+NOTICE2
+fi
+
 exit 0

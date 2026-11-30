@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+# @@PFX@@-backup-retention (root) — DR 백업(restic, 태그 @@PFX@@-dr)의 «보관 일수» 정책. 파이썬 표준 라이브러리만.
+#   @@PFX@@-backup-retention status [--json]        보관 일수(설정/기본값)·스냅샷 수·마지막 정리 결과(읽기 전용)
+#   @@PFX@@-backup-retention plan [일수] [--json]   지우지 않고(restic forget --dry-run) «지워질/남을 스냅샷 수» 를 보여 준다. 일수를 생략하면 현재 값
+#   @@PFX@@-backup-retention set <일수> [--plan]    site.env 의 BACKUP_RETENTION_DAYS 를 바꾼다(백업본 .bak.<날짜>). 먼저 plan 결과를 보여 준다. --plan 은 미리보기만
+#   @@PFX@@-backup-retention run [--json]           지금 정리한다: forget --keep-within <일수>d --keep-last 3 --prune (해당 태그에만)
+# 일수: 7~3650, 미설정이면 기본 30. --keep-within 은 «가장 최근 스냅샷 기준» 이라 백업이 멈춰도 전부 지워지지 않고, --keep-last 3 으로 최소 3개는 항상 남는다.
+# set 은 설정만 바꾼다 — 실제 삭제는 다음 성공한 백업 직후 또는 run 때 일어난다. 다른 태그(이미지 보관 등)·저장소 전체는 건드리지 않는다.
+# 저장소 암호는 파일 경로(RESTIC_PASSWORD_FILE)로만 넘기고 경로·내용을 출력하지 않는다. run 은 정비 락(@@PFX@@-maintenance)을 잡아 백업·다른 정비와 겹치지 않는다(이미 잡고 있으면 75).
+# 결과 파일: /var/lib/@@PFX@@/backup-retention.status (key=value, backup-last.status 와 분리 — 그 파일의 형식을 건드리지 않는다)
+# 종료 코드: 0 성공 · 1 실패(restic·저장소 없음, 정리 실패) · 2 사용법·검증 거부 · 75 다른 정비 작업 실행 중
+import fcntl, json, os, re, subprocess, sys, tempfile, time
+
+PFX = "@@PFX@@"
+TAG = f"{PFX}-dr"
+KEEP_LAST = 3
+DEFAULT_DAYS, MIN_DAYS, MAX_DAYS = 30, 7, 3650
+SITE_ENV = f"/etc/{PFX}/site.env"
+REPO, PASSF = f"/srv/{PFX}/backups/restic", f"/etc/{PFX}/secrets/restic-repository-password"
+STATE = f"/var/lib/{PFX}/backup-retention.status"
+MAINT_LOCK = os.environ.get("@@PFX_UP@@_MAINT_LOCK", f"/run/{PFX}-maintenance.lock")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C", "RESTIC_REPOSITORY": REPO, "RESTIC_PASSWORD_FILE": PASSF}
+
+
+class Fail(Exception): pass      # rc 1
+class Reject(Exception): pass    # rc 2 — 아무 것도 바꾸지 않았다
+
+
+def out(s=""): print(s, flush=True)
+
+
+def clean(s):  # 암호 파일 경로가 어디에도 출력되지 않게
+    return s.replace(PASSF, "<암호 파일>")[-300:]
+
+
+def restic(args):
+    try:
+        r = subprocess.run(["restic"] + args, shell=False, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/", timeout=3600)   # stderr 를 섞지 않는다 — restic 은 stderr 에 «repository … opened» 안내를 내므로 JSON 파싱이 깨진다(VM 실측에서 발견)
+    except OSError: raise Fail("restic 이 없습니다(backup 모듈을 선택하지 않았나요?)")
+    except subprocess.TimeoutExpired: raise Fail("restic 이 시간 안에 끝나지 않았습니다")
+    text = r.stdout.decode("utf-8", "replace")
+    if r.returncode != 0:
+        err = r.stderr.decode("utf-8", "replace")
+        last = ((err.strip() or text.strip()).splitlines() or [""])[-1]
+        raise Fail(f"restic {args[0]} 실패(rc={r.returncode}){': ' + clean(last) if last else ''}")
+    return text
+
+
+def need_repo():
+    if not os.path.exists(os.path.join(REPO, "config")) or not os.path.exists(PASSF):
+        raise Fail("restic 저장소 또는 암호 파일이 없습니다(backup 모듈 설치 전이거나 아직 준비되지 않음)")
+
+
+def read_env(path, key=r"[A-Z_][A-Z0-9_]*"):
+    d = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            k, s, v = line.strip().partition("=")
+            if s and re.fullmatch(key, k): d[k] = v.strip().strip("'\"")
+    except OSError: pass
+    return d
+
+
+def parse_days(v):
+    if not re.fullmatch(r"[0-9]{1,5}", v or "") or not MIN_DAYS <= int(v) <= MAX_DAYS:
+        raise Reject(f"보관 일수는 {MIN_DAYS}~{MAX_DAYS} 의 숫자여야 합니다(입력: {(v or '')[:20]!r})")
+    return int(v)
+
+
+def current_days():
+    """-> (일수, 'site.env'|'기본값')"""
+    v = read_env(SITE_ENV).get("BACKUP_RETENTION_DAYS")
+    return (parse_days(v), "site.env") if v else (DEFAULT_DAYS, "기본값")
+
+
+def snapshots():
+    return json.loads(restic(["snapshots", "--tag", TAG, "--json"]) or "[]")
+
+
+# 태그 «<접두어>-dr» 이 붙은 것만, 모든 스냅샷을 한 묶음으로(--group-by '') — 기본 묶음(host,paths)이면 스냅샷마다 경로(dr-stage/<시각>)가 달라 «--keep-last» 가 묶음마다 적용돼 아무것도 안 지워진다.
+def forget_args(days, extra):
+    return ["forget", "--tag", TAG, "--group-by", "", "--keep-within", f"{days}d", "--keep-last", str(KEEP_LAST)] + extra
+
+
+def dry_run(days):
+    text = restic(forget_args(days, ["--dry-run", "--json"]))
+    try: groups = json.loads(text[text.index("["):])
+    except ValueError: raise Fail("restic forget --dry-run 결과를 해석하지 못했습니다")
+    rm = sum(len(g.get("remove") or []) for g in groups); keep = sum(len(g.get("keep") or []) for g in groups)
+    return rm, keep
+
+
+def last_result():
+    d = read_env(STATE, r"[a-z_]+")
+    return d if d.get("result") else None
+
+
+def save_result(**kv):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    kv["at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    write_atomic(STATE, "".join(f"{k}={v}\n" for k, v in kv.items()), 0o644)
+
+
+def write_atomic(path, text, mode=None):
+    st = os.stat(path) if os.path.exists(path) else None
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text); f.flush(); os.fsync(f.fileno())
+    if st: os.chmod(tmp, st.st_mode & 0o7777); os.chown(tmp, st.st_uid, st.st_gid)
+    else: os.chmod(tmp, mode or 0o644)
+    os.replace(tmp, path)
+
+
+def lock():
+    """정비 락 — @@PFX@@-maint-lib.sh 의 maint_lock 과 같은 파일·규칙(재진입 환경변수 포함)."""
+    if os.environ.get("@@PFX_UP@@_MAINT_HELD"): return
+    try: fd = os.open(MAINT_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError: print("경고: 정비 락 파일을 열 수 없어 락 없이 진행합니다", file=sys.stderr); return
+    try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        holder = (os.read(fd, 200).decode("utf-8", "replace").strip().splitlines() or [""])[0].replace("\0", "")
+        print(f"실패: 다른 정비 작업이 실행 중이라 보관 정리를 시작하지 않습니다{' — 실행 중: ' + holder if holder else ''}", file=sys.stderr)
+        sys.exit(75)
+    os.ftruncate(fd, 0); os.write(fd, f"backup-retention pid={os.getpid()} since={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n".encode())
+    os.environ["@@PFX_UP@@_MAINT_HELD"] = "backup-retention"; globals()["_LOCK_FD"] = fd
+
+
+# ---------- 명령 ----------
+def cmd_status(js):
+    days, src = current_days(); info = {"days": days, "source": src, "keep_last": KEEP_LAST, "tag": TAG, "snapshots": None, "problem": None, "last": last_result()}
+    try: need_repo(); info["snapshots"] = len(snapshots())
+    except Fail as e: info["problem"] = str(e)
+    if js: out(json.dumps(info, ensure_ascii=False)); return 0
+    out(f"보관 일수: {days}일({src}) · 최소 {KEEP_LAST}개는 항상 보존 · 대상 태그 {TAG}")
+    out(f"저장소 스냅샷: {info['snapshots']}개" if info["snapshots"] is not None else f"저장소 스냅샷: 확인 못 함 — {info['problem']}")
+    l = info["last"]
+    out(f"마지막 정리: {l['result']} ({l.get('at', '?')}){' · 지움 ' + l['removed'] + '개 · 남음 ' + l['kept'] + '개' if l.get('removed') else ''}{' · ' + l['error'] if l.get('error') else ''}" if l else "마지막 정리: 기록 없음")
+    return 0
+
+
+def cmd_plan(days, js):
+    need_repo(); n = len(snapshots()); rm, keep = dry_run(days)
+    if js: out(json.dumps({"days": days, "keep_last": KEEP_LAST, "snapshots": n, "remove": rm, "keep": keep, "estimate": None}, ensure_ascii=False)); return 0
+    out(f"계획: 보관 {days}일 · 최소 {KEEP_LAST}개 보존 · 태그 {TAG} 의 스냅샷 {n}개 중 지워질 것 {rm}개 · 남을 것 {keep}개")
+    out("확보될 용량: 추정 불가(restic 은 지우기 전에 용량을 알려 주지 않습니다)")
+    out("아무것도 지우지 않았습니다(--dry-run)." + (" 이 일수로 실행하면 오래된 백업이 지워집니다 — 돌이킬 수 없습니다." if rm else ""))
+    return 0
+
+
+def cmd_set(days, preview):
+    cur, _ = current_days()
+    try: cmd_plan(days, False)
+    except Fail as e: out(f"안내: 미리보기를 만들지 못했습니다 — {e}")
+    if preview: out("--plan: 설정은 바꾸지 않았습니다."); return 0
+    if not os.path.exists(SITE_ENV): raise Fail(f"{SITE_ENV} 가 없습니다 — 설치되지 않았습니다")
+    text = open(SITE_ENV, encoding="utf-8").read()
+    bak = f"{SITE_ENV}.bak.{time.strftime('%Y%m%d-%H%M%S')}"
+    write_atomic(bak, text, 0o600)
+    line = f"BACKUP_RETENTION_DAYS={days}"
+    new, n = re.subn(r"(?m)^BACKUP_RETENTION_DAYS=.*$", line, text)
+    if not n: new = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
+    write_atomic(SITE_ENV, new)
+    out(f"성공: 보관 일수 {cur}일 → {days}일(백업본 {bak})")
+    out("안내: 설정만 바꿨습니다. 오래된 백업은 다음 성공한 백업 직후 또는 `sudo @@PFX@@-backup-retention run` 때 지워집니다.")
+    return 0
+
+
+def cmd_run(js):
+    days, _ = current_days(); need_repo(); lock()
+    try:
+        before = len(snapshots())
+        if before == 0: res = {"ok": True, "days": days, "removed": 0, "kept": 0, "note": "정리할 스냅샷이 없음"}
+        else:
+            restic(forget_args(days, ["--prune"])); after = len(snapshots())
+            res = {"ok": True, "days": days, "removed": before - after, "kept": after}
+    except Fail as e:
+        save_result(result="FAIL", days=days, error=str(e).replace("\n", " ")[:200]); raise
+    save_result(result="OK", days=days, removed=res["removed"], kept=res["kept"])
+    out(json.dumps(res, ensure_ascii=False) if js else f"성공: 보관 {days}일 정리 — 지운 스냅샷 {res['removed']}개 · 남은 스냅샷 {res['kept']}개")
+    return 0
+
+
+def main(argv):
+    js = "--json" in argv; a = [x for x in argv if x != "--json"]
+    if not a or a[0] not in ("status", "plan", "set", "run"): raise Reject("사용: @@PFX@@-backup-retention status|plan [일수]|set <일수> [--plan]|run [--json]")
+    c, rest = a[0], a[1:]; prev = "--plan" in rest; rest = [x for x in rest if x != "--plan"]
+    if prev and c != "set": raise Reject("--plan 은 set 에만 씁니다")
+    if c in ("status", "run") and rest or c == "plan" and len(rest) > 1 or c == "set" and len(rest) != 1: raise Reject("인자가 맞지 않습니다")
+    if js and c == "set": raise Reject("--json 은 status·plan·run 에만 씁니다")
+    if os.geteuid() != 0: raise Fail("root 로 실행해야 합니다(sudo)")
+    if c == "status": return cmd_status(js)
+    if c == "run": return cmd_run(js)
+    days = parse_days(rest[0]) if rest else current_days()[0]
+    return cmd_plan(days, js) if c == "plan" else cmd_set(days, prev)
+
+
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except Reject as e: print(f"거부: {e}", file=sys.stderr); sys.exit(2)
+    except Fail as e: print(f"실패: {e}", file=sys.stderr); sys.exit(1)

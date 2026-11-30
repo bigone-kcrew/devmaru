@@ -18,6 +18,7 @@ CURL, SMBPASSWD, PDBEDIT, SYSTEMCTL = "/usr/bin/curl", "/usr/bin/smbpasswd", "/u
 FLOCK, GETENT, ID_BIN = "/usr/bin/flock", "/usr/bin/getent", "/usr/bin/id"
 PASEO_CADDY, SITE_CADDY, APP_SYNC = "/usr/local/sbin/@@PFX@@-paseo-caddy", "/usr/local/sbin/@@PFX@@-site-caddy", "/usr/local/sbin/@@PFX@@-app-sync"
 MEMBER_LINK = "/usr/local/sbin/@@PFX@@-member-link"
+MEMBER_PASSWORD = "/usr/local/sbin/@@PFX@@-member-password"
 STATE_DIR, META_DIR, ENV_FILE = "/var/lib/@@PFX@@/admin/members", "/opt/@@PFX@@/config/members", "/opt/@@PFX@@/config/dev-container.env"
 PASEO_LOCK, CADDY_DIR = "/run/@@PFX@@-paseo-caddy.lock", "/etc/caddy"
 SFTPGO_KEY_FILE, SFTPGO_API = "/etc/@@PFX@@/secrets/sftpgo-provisioner-api-key", "http://127.0.0.1:8080/api/v2"
@@ -417,6 +418,9 @@ def do_resume(id_):
     if failed:
         print(f"부분 재개: 실패 단계 {', '.join(failed)} — 같은 명령을 다시 실행하면 실패한 단계만 재시도합니다", file=sys.stderr); return 1
     st.update(state="active", phase=None, suspended_at=None, reason=None, prev={}, steps={}, notes={}, resume={}, resume_notes={}); save_state(st)
+    if os.path.exists(MEMBER_PASSWORD):      # 재개가 푼 비밀번호 잠금을 만료 회원에게 다시 건다(정지 전에 이미 만료로 잠겨 있던 회원) — 실패해도 재개 결과는 그대로
+        rc, out = run([MEMBER_PASSWORD, "expire", id_])
+        if rc != 0: print("경고: 초기 비밀번호 만료 재점검에 실패했습니다 — 다음 일일 점검에서 다시 잠깁니다", file=sys.stderr)
     print("재개 완료"); return 0
 
 

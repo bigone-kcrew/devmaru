@@ -124,6 +124,10 @@ echo "OK"
 echo "[6/7] Removing member metadata..."
 
 rm -f "$MEMBER_META"
+# 잔여물 정리(실패해도 삭제는 계속): 정지 상태 파일·잠금 파일·수명주기 기록·정지 표시 파일 · 안내 봉인 예약 타이머 · 초기 비밀번호 기한 기록
+rm -f "/var/lib/@@PFX@@/admin/members/${USERNAME}.json" "/var/lib/@@PFX@@/admin/members/${USERNAME}.lock" "/var/lib/@@PFX@@/admin/members/${USERNAME}.lifecycle.json" "/opt/@@PFX@@/config/members/${USERNAME}.suspended" || true
+systemctl stop "@@PFX@@-onboarding-seal-${USERNAME}.timer" "@@PFX@@-onboarding-seal-${USERNAME}-"'*.timer' >/dev/null 2>&1 || true
+[[ -x /usr/local/sbin/@@PFX@@-member-password ]] && { /usr/local/sbin/@@PFX@@-member-password forget "$USERNAME" >/dev/null 2>&1 || true; } || true
 
 echo "OK"
 

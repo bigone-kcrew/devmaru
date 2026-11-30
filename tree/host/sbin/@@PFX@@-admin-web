@@ -203,8 +203,8 @@ MID = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 ACTS = {"link-issue": "member.link.issue", "link-revoke": "member.link.revoke", "link-status": "member.link.status", "seal": "member.seal", "pair-refresh": "member.pair.refresh"}
 # 수명주기(정지·재개·삭제·아카이브 검증): 파괴적인 것은 같은 폼의 «인증 코드» 로 step-up 한 뒤 op 를 부른다
 LIFE_ACTS = {"suspend": "member.suspend", "resume": "member.resume", "delete-request": "member.delete.request", "delete-cancel": "member.delete.cancel",
-             "delete-final": "member.delete.final", "archive-verify": "archive.verify"}
-STEP_ACTS = ("resume", "delete-request", "delete-cancel", "delete-final")
+             "delete-final": "member.delete.final", "archive-verify": "archive.verify", "pw-reset": "member.password.reset"}
+STEP_ACTS = ("resume", "delete-request", "delete-cancel", "delete-final", "pw-reset")
 ARCH_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}-[0-9]{8}-[0-9]{6}")
 DL_FILE = re.compile(r"(?:data|home)\.tar\.zst|db-[A-Za-z0-9_]{1,63}\.dump|meta/(?!\.{1,2}$)(?!.*\.\.)[A-Za-z0-9._-]{1,100}")      # 도우미·member-archive 의 구성요소 이름 규칙
 ARCH_PATH = re.compile(r"/archive/(" + ARCH_RE.pattern + r")/(" + DL_FILE.pattern + ")")
@@ -215,7 +215,7 @@ LIMIT_ACTS = ("limits-set", "limits-reset")
 SITE_ACTS, DB_ACTS = {"site-add": "site.add", "site-remove": "site.remove"}, {"db-create": "db.create", "db-rotate": "db.rotate"}
 APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
 PUB_APP_ACTS = {"kill": "app.kill", "unkill": "app.unkill", "keep": "app.keep", "unkeep": "app.unkeep"}
-MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
+MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/pw-reset|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
 def badge(text, cls=""): return f'<span class="badge {cls}">{E(text)}</span>'
 def state_badge(m):
     st = m.get("state")
@@ -227,6 +227,24 @@ def image_badge(m):
 def limits_text(v):
     if not isinstance(v, dict) or not v: return "기본값"
     return " · ".join(f"{n} {v[k]}" for k, n in (("memory", "메모리"), ("swap", "스왑"), ("cpus", "CPU")) if isinstance(v.get(k), str))
+def pw_rec(pw, mid):
+    """member.password.status 결과(pw)에서 한 회원의 기록. 도구가 없거나 읽지 못하면 pw 가 None, 도구가 모르는 회원이면 None."""
+    r = pw.get("members") if isinstance(pw, dict) else None
+    return r.get(mid) if isinstance(r, dict) and isinstance(r.get(mid), dict) else None
+def pw_badge(pw, mid, long=False):
+    """«초기 비밀번호 기한» 표시: 사용 전 N일 남음 / 만료됨 / 변경됨 / 제외 / 기한 없음. long 이면 설명을 덧붙인다(상세 화면)."""
+    if not isinstance(pw, dict): return badge("읽지 못함")
+    r = pw_rec(pw, mid)
+    if r is None: return badge("알 수 없음")
+    st, n = r.get("state"), r.get("days_left")
+    if st == "pending" and type(n) is int: return badge(f"사용 전 {n}일 남음", "warn" if n <= 2 else "ok")
+    if st in ("due", "expired"):
+        return badge("만료됨", "bad") + (' <span class="hint">비밀번호 로그인이 잠겼거나 곧 잠깁니다(호스트 SSH 는 재발급 전까지 불가, Paseo·컨테이너는 영향 없음) — «비밀번호 재발급» 으로 새 임시 비밀번호를 주세요</span>' if long else "")
+    if st == "changed": return badge("변경됨", "ok")
+    if st == "locked": return badge("잠김(다른 사유)", "warn")
+    if st == "excluded": return badge("제외(정지·삭제 중)")
+    if st == "off": return badge("기한 없음")
+    return badge("알 수 없음")
 def susp_badge(m): return badge("일시정지", "warn") if m.get("suspended") is True else "-"
 def life_of(life, mid): return life.get(mid) if isinstance(life, dict) and isinstance(mid, str) and isinstance(life.get(mid), dict) else None
 def life_badge(m, rec):
@@ -245,16 +263,16 @@ def banner(life):
 def num(v): return str(v) if type(v) is int else "-"
 def day(v): return v[:10] if isinstance(v, str) else "-"
 
-def members_body(data, life=None):
+def members_body(data, life=None, pw=None):
     rows = data.get("members") if isinstance(data, dict) else data
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows): return msg("회원 목록 형식을 알 수 없습니다.", True)
     if not rows: return banner(life) + "<h1>회원</h1><p>등록된 회원이 없습니다.</p>"
     def idcell(r):
         v = r.get("id")
         return f'<a href="/member/{E(v)}">{E(v)}</a>' if isinstance(v, str) and MID.fullmatch(v) else E(v)      # 형식이 틀린 값은 링크로 만들지 않는다
-    head = "".join(f"<th>{h}</th>" for h in ("ID", "생성일", "상태", "컨테이너", "이미지", "tmux", "한도", "정지 표시", "수명주기"))
+    head = "".join(f"<th>{h}</th>" for h in ("ID", "생성일", "상태", "컨테이너", "이미지", "tmux", "한도", "정지 표시", "수명주기", "초기 비밀번호"))
     body = "".join(f'<tr><td>{idcell(r)}</td><td>{E(day(r.get("created")))}</td><td>{state_badge(r)}</td><td>{E(r.get("container") or "-")}</td><td>{image_badge(r)}</td>'
-                   f'<td>{E(num(r.get("tmux")))}</td><td>{E(limits_text(r.get("limits")))}</td><td>{susp_badge(r)}</td><td>{life_badge(r, life_of(life, r.get("id")))}</td></tr>' for r in rows)
+                   f'<td>{E(num(r.get("tmux")))}</td><td>{E(limits_text(r.get("limits")))}</td><td>{susp_badge(r)}</td><td>{life_badge(r, life_of(life, r.get("id")))}</td><td>{pw_badge(pw, r.get("id"))}</td></tr>' for r in rows)
     return (banner(life) + f'<h1>회원 ({len(rows)}명)</h1><div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
             '<p class="hint">ID 를 누르면 상세 화면(안내 링크·봉인·페어링)으로 갑니다. 목록은 최대 60초 전 값일 수 있습니다.</p>')
 
@@ -371,7 +389,16 @@ def below_form(token, mid, vals):
     return '<div class="actions">' + life_form(token, mid, "limits-set", "인증 코드로 그래도 적용", "새 메모리 한도가 현재 사용량보다 낮습니다. 실행 중인 작업이 메모리 부족으로 끝날 수 있습니다. 같은 값으로 다시 요청합니다.",
                                           hid, uid="b", opn=" open", cls=" danger") + "</div>"
 
-def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None, db=None, pol=None):
+def pw_section(token, mid, pw):
+    """초기 비밀번호 재발급 버튼(확인 상자: 회원 ID 입력 + 인증 코드). 도구를 읽지 못했거나 대상이 아니면(정지·삭제 중·모르는 회원) 숨긴다."""
+    r = pw_rec(pw, mid)
+    if r is None or r.get("state") in ("excluded", "unknown"): return ""
+    fields = (f'<label for="pwc">회원 ID 를 그대로 입력</label><input id="pwc" name="confirm" required maxlength="32" autocomplete="off" placeholder="{E(mid)}">')
+    return ('<h2>초기 비밀번호</h2><p class="hint">초기 비밀번호는 발급 뒤 정해진 기한 안에 첫 SSH 로그인에서 바꾸지 않으면 비밀번호 로그인만 잠깁니다. 잠기면 호스트 SSH 는 재발급 뒤 새 임시 비밀번호로 첫 로그인해 바꿔야 다시 쓸 수 있고, Paseo·컨테이너는 영향 없습니다. 잠겼거나 잊었을 때 아래에서 다시 발급합니다.</p><div class="actions">'
+            + life_form(token, mid, "pw-reset", "비밀번호 재발급", "새 임시 비밀번호를 만들어 기존 비밀번호를 바꾸고(현재 비밀번호는 쓸 수 없게 됨) 첫 로그인에서 다시 바꾸게 하며, 잠금을 풀고 기한을 새로 시작합니다. 새 비밀번호는 다음 화면에서 한 번만 표시되고, 새 1회 열람 링크가 필요하면 «안내 링크 발급» 을 누르세요.",
+                        fields, btn="destructive", cls=" danger") + "</div>")
+
+def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None, db=None, pol=None, pw=None):
     mid = m.get("id", ""); rec = life_of(life, mid)
     kv = [("ID", E(mid)), ("이메일", E(m.get("email") or "-")), ("생성일", E(str(m.get("created") or "-").replace("T", " "))), ("상태", state_badge(m)), ("컨테이너", E(m.get("container") or "-")),
           ("이미지", image_badge(m)), ("tmux 세션 수", E(num(m.get("tmux")))), ("한도", E(limits_text(m.get("limits")))), ("정지 표시", susp_badge(m)), ("수명주기", life_badge(m, rec))]
@@ -379,12 +406,12 @@ def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None
         if rec.get("delete_after"): kv.append(("삭제 예정일", E(day(rec["delete_after"])) + (f" (D-{rec['days_left']})" if type(rec.get("days_left")) is int else "")))
         if rec.get("archive"): kv.append(("아카이브", f'<span class="mono">{E(rec["archive"])}</span>'))
         if rec.get("last_error"): kv.append(("마지막 오류", E(rec["last_error"])))
-    kv += [("온보딩 파일", onboarding_badges(m)[0]), ("초기 비밀번호", onboarding_badges(m)[1])]
+    kv += [("초기 비밀번호 기한", pw_badge(pw, mid, True)), ("온보딩 파일", onboarding_badges(m)[0]), ("초기 비밀번호", onboarding_badges(m)[1])]
     dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
     acts = "".join((act_form(token, mid, "link-issue", "안내 링크 발급"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
                     act_form(token, mid, "seal", "봉인", True), act_form(token, mid, "pair-refresh", "페어링 갱신", True)))
     lifebox = life_section(token, mid, m, rec, archives) if life is not None else msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류).")
-    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
+    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{pw_section(token, mid, pw)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
             '<p class="hint">안내 링크: 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기, 링크는 한 번만 표시). 봉인: 온보딩 폴더의 페어링 파일과 링크를 지웁니다. '
             '페어링 갱신: 같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않으며 이 화면에는 표시하지 않습니다).</p>'
             '<p><a href="/members">회원 목록</a></p>')
@@ -975,8 +1002,39 @@ def life_job_body(r, prog=None):
         return f'<h1>{E(title)} 실패</h1>{msg(why, True)}{svc_result_notes(r.get("log", ""), True) if op.startswith("service.") else ""}{logbox}{back}'
     return f'<h1>{E(title)} 완료</h1>{msg("완료했습니다.")}{logbox}{back}'
 
+SITE_ENV = "/etc/@@PFX@@/site.env"
+def pw_days():
+    """초기 비밀번호 기한(일): site.env 의 INITIAL_PASSWORD_DAYS(기본 7, 허용 0~90, 잘못된 값은 7). 파일은 0644 라 웹 계정이 읽는다. 0 이면 0."""
+    try:
+        for ln in open(SITE_ENV, encoding="utf-8"):
+            k, _, v = ln.strip().partition("=")
+            if k == "INITIAL_PASSWORD_DAYS": raw = v.strip().strip("'\""); return int(raw) if re.fullmatch(r"[0-9]{1,2}", raw) and int(raw) <= 90 else 7
+    except OSError: pass
+    return 7
+def pw_notice():
+    n = pw_days()
+    return f'<p class="hint">회원에게 전할 때: 초기 비밀번호는 <b>발급 후 {n}일 안에</b> SSH 로 첫 로그인해 바꿔야 합니다. 바꾸지 않으면 비밀번호 로그인이 잠기고(Paseo 는 영향 없음), 잠기면 «비밀번호 재발급» 이 필요합니다.</p>' if n else ""
+
+def pw_job_body(token, jid, r):
+    """초기 비밀번호 재발급 job 화면: 진행 → 완료(새 비밀번호는 «한 번만» 표시 버튼) / 실패."""
+    st = r.get("state"); mem = r.get("member") if isinstance(r.get("member"), str) and MID.fullmatch(r.get("member")) else None
+    back = (f'<p><a href="/member/{E(mem)}">회원 {E(mem)} 상세로 돌아가기</a> · ' if mem else "<p>") + '<a href="/members">회원 목록</a></p>'
+    logbox = term("member-password", f'<pre id="joblog" class="log{" cursor" if st in ("queued", "running") else ""}">{E(r.get("log", ""))}</pre>', "@@PFX@@-member-password reset <id>")
+    if st in ("queued", "running"):
+        return (f'<h1>비밀번호 재발급 진행 중</h1><div data-job="/jobs/{E(jid)}/status"></div><p class="msg">{"앞선 작업이 끝나기를 기다리는 중입니다." if st == "queued" else "재발급 중입니다. 이 화면은 자동으로 갱신됩니다(JavaScript 를 쓸 수 없으면 새로고침하세요)."}</p>{logbox}')
+    if st == "failed":
+        why = {"maint": "정비 작업이 실행 중이라 시작하지 못했습니다. 끝난 뒤 다시 하세요.", "timeout": "시간이 너무 오래 걸려 중단했습니다."}.get(r.get("why"), "재발급에 실패했습니다. 비밀번호가 이미 바뀌었을 수 있으니 서버에서 sudo @@PFX@@-member-password status 로 확인하고 다시 하세요.")
+        return f'<h1>비밀번호 재발급 실패</h1>{msg(why, True)}{logbox}{back}'
+    if r.get("secret_ready"):
+        sec = (f'<form method="post" action="/jobs/{E(jid)}/secret"><input type="hidden" name="csrf" value="{E(token)}">'
+               '<p class="msg err">새 임시 비밀번호는 <b>한 번만</b> 표시됩니다. 표시하면 서버에서 지워지고, 새로고침·뒤로가기로는 다시 볼 수 없습니다. 10분이 지나도 지워집니다.</p>'
+               '<button type="submit">새 임시 비밀번호 표시(한 번만)</button></form>')
+    else: sec = msg("표시할 초기 비밀번호가 없습니다(이미 확인했거나 10분이 지났습니다). 다시 볼 수 없습니다. 필요하면 다시 재발급하세요.")
+    return f'<h1>비밀번호 재발급 완료</h1>{sec}<p class="hint">회원은 첫 SSH 로그인에서 이 임시 비밀번호를 새 비밀번호로 바꿔야 합니다. 새 1회 열람 링크가 필요하면 회원 상세 화면의 «안내 링크 발급» 을 누르세요(이전 링크는 폐기됩니다).</p><h2>진행 로그</h2>{logbox}{back}'
+
 def job_body(token, jid, r, prog=None):
     st, log = r.get("state"), E(r.get("log", ""))
+    if r.get("op") == "member.password.reset": return pw_job_body(token, jid, r)
     if r.get("op") in JOBS: return life_job_body(dict(r, id=jid), prog)
     if r.get("kind") == "link":      # 안내 링크 발급 job(이미 끝난 상태로 만들어진다)
         if r.get("secret_ready"):
@@ -997,14 +1055,17 @@ def job_body(token, jid, r, prog=None):
                '<p class="msg err">초기 비밀번호는 <b>한 번만</b> 표시됩니다. 표시하면 서버에서 지워지고, 새로고침·뒤로가기로는 다시 볼 수 없습니다. 10분이 지나도 지워집니다.</p>'
                '<button type="submit">초기 비밀번호 표시(한 번만)</button></form>')
     else: sec = msg("표시할 초기 비밀번호가 없습니다(이미 확인했거나 10분이 지났습니다). 다시 볼 수 없습니다.")
-    return f'<h1>회원 등록 완료</h1>{sec}<h2>진행 로그</h2>{logbox}<p><a href="/members">회원 목록</a></p>'
+    return f'<h1>회원 등록 완료</h1>{sec}{pw_notice()}<h2>진행 로그</h2>{logbox}<p><a href="/members">회원 목록</a></p>'
 
 def secret_body(secret, kind="add"):
+    if kind == "pwreset":
+        return ('<h1>새 임시 비밀번호</h1><p class="msg err"><b>다시 볼 수 없습니다.</b> 지금 복사해서 회원에게 안전하게 전달하세요. 회원은 첫 SSH 로그인에서 이 비밀번호를 새 비밀번호로 바꿔야 합니다. 새로고침·뒤로가기를 하면 사라진 상태로 보입니다.</p>'
+                f'<p><code id="sec" class="secret">{E(secret)}</code></p><p><button type="button" data-copy="sec">복사</button></p><p><a href="/members">회원 목록</a></p>')
     if kind == "link":
         return ('<h1>안내 링크</h1><p class="msg err"><b>다시 볼 수 없습니다.</b> 지금 복사해서 회원에게 안전하게 전달하세요. 링크는 한 번 열면 폐기되고, 새로고침·뒤로가기를 하면 사라진 상태로 보입니다.</p>'
                 f'<p><code id="sec" class="secret">{E(secret)}</code></p><p><button type="button" data-copy="sec">복사</button></p><p><a href="/members">회원 목록</a></p>')
     return ('<h1>초기 비밀번호</h1><p class="msg err"><b>다시 볼 수 없습니다.</b> 지금 복사해서 안전하게 전달하세요. 새로고침·뒤로가기를 하면 사라진 상태로 보입니다.</p>'
-            f'<p><code id="sec" class="secret">{E(secret)}</code></p><p><button type="button" data-copy="sec">복사</button></p>'
+            f'<p><code id="sec" class="secret">{E(secret)}</code></p><p><button type="button" data-copy="sec">복사</button></p>' + pw_notice() +
             '<p><a href="/members">회원 목록</a></p>')
 
 ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unknown_op": "지원하지 않는 작업입니다.", "tool_missing": "서버에 필요한 도구가 없습니다.",
@@ -1213,7 +1274,7 @@ class H(BaseHTTPRequestHandler):
         if not r["ok"]:
             if r.get("error") == "no_session": return self.to_login()
             return self.send(502, page("회원", msg(err_text(r), True), nav_html(csrf_for(sid))))
-        self.send(200, page("회원", members_body(r.get("result", {}).get("data"), self.life(ip, via, sid) or {}), nav_html(csrf_for(sid))))
+        self.send(200, page("회원", members_body(r.get("result", {}).get("data"), self.life(ip, via, sid) or {}, self.res(ip, via, sid, "member.password.status", None, None)), nav_html(csrf_for(sid))))
 
     def life(self, ip, via, sid):
         """member.lifecycle → {id: 상태}. 읽지 못하면 None(목록·상세는 수명주기 없이 보인다)."""
@@ -1233,7 +1294,7 @@ class H(BaseHTTPRequestHandler):
         a = helper("archive.list", ip, via, sid); rows = a["result"].get("archives") if a["ok"] and isinstance(a.get("result"), dict) else None      # 최종 삭제 화면과 «내려받기» 에 필요하다
         arch = [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else None
         site, db, pol = (self.res(ip, via, sid, op, a, k) for op, a, k in (("site.status", None, None), ("db.info", {"id": mid}, "info"), ("db.policy", None, "policy")))
-        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch, self.limits(ip, via, sid, mid), site, db, pol), nav_html(t)))
+        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch, self.limits(ip, via, sid, mid), site, db, pol, self.res(ip, via, sid, "member.password.status", None, None)), nav_html(t)))
 
     def member_act(self, ip, via, form, mid, act):
         sid = self.cookie(SID_COOKIE, SID_RE)
@@ -1721,6 +1782,9 @@ class H(BaseHTTPRequestHandler):
             reason = form.get("reason", "").strip()
             if len(reason) > 200 or re.search(r"[\x00-\x1f\x7f-\x9f]", reason): return back("사유는 200자 이하이고 줄바꿈 등 제어문자가 없어야 합니다.")
             if reason: args["reason"] = reason
+        elif act == "pw-reset":
+            if form.get("confirm", "") != mid: return back("재발급할 회원 ID 를 정확히 입력하세요.")
+            args["confirm"] = mid
         elif act in ("delete-final", "archive-verify"):
             arch = form.get("archive", "")
             if not ARCH_RE.fullmatch(arch) or arch.rsplit("-", 2)[0] != mid: return back("아카이브를 올바르게 선택하세요.")
@@ -1850,7 +1914,7 @@ class H(BaseHTTPRequestHandler):
             if r.get("error") == "no_session": return self.to_login()
             return self.send(404 if r.get("error") == "not_found" else 502, page("작업", msg(err_text(r), True), nav_html(t)))
         res = r.get("result", {}); prog = self.golden_prog(ip, via, sid, res) if res.get("state") in ("queued", "running") else None
-        self.send(200, page(JOBS.get(res.get("op"), ("회원 등록",))[0], job_body(t, jid, res, prog), nav_html(t)))
+        self.send(200, page("비밀번호 재발급" if res.get("op") == "member.password.reset" else JOBS.get(res.get("op"), ("회원 등록",))[0], job_body(t, jid, res, prog), nav_html(t)))
 
     def job_json(self, ip, via, form, jid):
         sid = self.cookie(SID_COOKIE, SID_RE)

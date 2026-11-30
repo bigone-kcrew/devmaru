@@ -42,6 +42,7 @@ run() {  # <label> <command...>
 START="$(ts)"
 {
   run "DR snapshot"  /usr/local/sbin/@@PFX@@-dr-backup-create &&
+  { [ ! -x /usr/local/sbin/@@PFX@@-backup-retention ] || /usr/local/sbin/@@PFX@@-backup-retention run >>"$LOG" 2>&1 && echo "[$(ts)] PASS  보관 정리" | tee -a "$LOG" || echo "[$(ts)] WARN  보관 정리 실패 — 백업 결과는 그대로(자세한 내용: $LOG · sudo @@PFX@@-backup-retention status)" | tee -a "$LOG"; } &&
   { [ "$IMAGES" = 0 ] || run "Image archive" /usr/local/sbin/@@PFX@@-image-archive-create; }
 
 } || true

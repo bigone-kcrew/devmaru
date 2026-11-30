@@ -72,6 +72,24 @@ sudo docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | grep de
 sudo <접두어>-member-tmux-status                           # 모든 회원의 tmux 세션
 ```
 
+### 초기 비밀번호 만료·재발급
+
+초기 비밀번호를 **기한(기본 7일) 안에 바꾸지 않으면 그 회원의 «비밀번호 로그인만» 잠급니다**(`passwd -l`). 계정 잠금(`usermod -L`)·계정 만료(`chage -E`)는 쓰지 않으므로 **컨테이너(Paseo·`docker exec`)·Paseo 앱은 영향이 없고, 비밀번호를 한 번이라도 바꾼 회원은 SSH 키·sftp 도 그대로**입니다(비밀번호 로그인만 거부). 단 **한 번도 안 바꾼 회원(만료로 잠기는 대상 전부)은 잠금 전에도 호스트 SSH 가 «비밀번호 변경 요구» 단계에서 막혀 있고**(비-TTY 는 `Password change required but no TTY available`, TTY 는 현재 비밀번호로 바꿔야 함), 잠금 뒤에는 변경 자체가 안 되어(`Authentication token manipulation error`) **재발급 전까지 호스트 SSH 접속이 안 됩니다.** 잠기면 호스트 SSH 는 재발급 후 새 임시 비밀번호로 첫 로그인해 변경해야 다시 쓸 수 있고, Paseo 만 쓰면 영향 없습니다.
+
+```bash
+sudo <접두어>-member-password status [<ID>] [--json]   # 회원별 «사용 전 N일 남음 / 만료됨(잠금) / 변경됨 / 제외(정지·삭제 중)» + 만료 임박(2일 이내) 목록(읽기 전용)
+sudo <접두어>-member-password reset <ID>               # 비밀번호 재발급(아래)
+sudo <접두어>-member-password expire                   # 만료 점검(일일 타이머가 부름 — 수동 실행도 같은 결과·멱등)
+```
+
+- **설정:** `/etc/<접두어>/site.env` 의 `INITIAL_PASSWORD_DAYS`(기본 7, **0 = 끔**, 허용 0·1~90 — 잘못된 값은 경고하고 기본값을 씁니다). 고친 뒤 다음 점검부터 적용됩니다. **값은 site.env 에 두고 `<접두어>-update` 로 갱신하세요**(설치기를 `--config site.env` 로 돌려 값이 유지됩니다). **처음 설치 때 쓴 별도 설정 파일(cfg)로 설치기를 다시 돌리면 cfg 의 값이 우선해 site.env 에 직접 넣은 값이 사라집니다** — 그렇게 할 땐 cfg 에도 같은 값을 쓰세요. 이 주의는 `INITIAL_PASSWORD_DAYS`·`BACKUP_RETENTION_DAYS` 등 site.env 에 직접 적는 설정 전부에 해당합니다.
+- **첫 로그인 안내(PAM):** `<접두어>-first-login-notice` 스크립트에 기한 문구를 넣었지만 **이 스크립트는 현재 sshd·profile 에 연결돼 있지 않아 로그인 화면에 나오지 않습니다**(ROADMAP 후속). 기한은 **1회 열람 링크 화면**·웹 관리 화면의 등록 완료/비밀번호 표시 화면·[회원 시작 안내](MEMBER-GUIDE.md)로 알립니다.
+- **점검:** `<접두어>-member-password-expire.timer` 가 매일 새벽(약 03:40) 돕니다(설치 85 단계가 켭니다 — `systemctl list-timers '<접두어>-member-password-expire*'`). 기한은 «회원 생성 시각 또는 마지막 재발급 시각» 으로부터 계산하며, 기한이 되는 정각에 만료입니다. **관리자 계정·에이전트 계정·정지/삭제 중 회원·이미 비밀번호를 바꾼 회원은 제외**하고, 잠금 사유·시각은 `/var/lib/<접두어>/member-password.json` 에 기록됩니다.
+- **이 기능을 켜기 전에 만든 회원:** 기준 시각을 알 수 없으므로 **처음 점검한 시각(기능 시작)부터 N일**로 시작합니다. 한꺼번에 잠기지 않으며, 옛 회원이 아직 초기 비밀번호를 쓰고 있어도 기능을 켠 뒤 N일의 여유가 있습니다.
+- **재발급 `reset <ID>`:** 새 무작위 임시 비밀번호(회원 등록과 같은 12자)를 `chpasswd` 로 설정하고 `chage -d 0`(첫 로그인에서 변경 강제)·`passwd -u`(잠금 해제)를 하며 기한을 새로 시작합니다. 새 **1회 열람 링크**를 만들고(`<접두어>-member-link`, 이전 링크는 폐기) 링크용 초기 비밀번호 파일은 링크 유효 시간 뒤 봉인이 지웁니다. **새 비밀번호·링크는 터미널에 한 번만 표시**되며 로그·감사·상태 파일에 남지 않습니다. 이미 비밀번호를 바꾼 회원에게 실행하면 현재 비밀번호가 무효가 됩니다(잊은 비밀번호 재설정에도 씁니다). 정지·삭제 중 회원과 관리자·에이전트 계정은 거부합니다(종료 코드 2).
+- **웹 관리 화면:** 회원 목록에 «초기 비밀번호» 열, 회원 상세에 «초기 비밀번호 기한» 과 **«비밀번호 재발급»** 버튼이 있습니다(인증 코드 + 회원 ID 입력 확인, 감사 기록). 새 비밀번호는 완료 화면에서 **한 번만** 보이고, 새 링크는 «안내 링크 발급» 으로 만듭니다.
+- **점검:** `doctor` 와 `setup-check` 가 «만료돼 잠긴 회원 수 · 만료 임박 수» 를 집계로만 보여 줍니다(회원 이름 없음).
+
 ### 회원 삭제
 
 ```bash
@@ -326,6 +344,21 @@ sudo systemctl enable --now <접두어>-backup-weekly.timer    # 매주 일요�
 
 - 백업 결과는 `/var/lib/<접두어>/backup-last.status` 에 남습니다.
 - 저장소는 `/srv/<접두어>/backups/restic`, 암호는 `/etc/<접두어>/secrets/restic-repository-password` 입니다.
+
+**보관 정책(오래된 백업 정리).** 성공한 `backup-run` 직후에 오래된 DR 스냅샷을 자동으로 정리합니다(`restic forget --keep-within <일수>d --keep-last 3 --prune`, 태그 `<접두어>-dr` 에만 — 이미지 보관 등 다른 태그는 그대로).
+
+```bash
+sudo <접두어>-backup-retention status          # 보관 일수(설정/기본값)·스냅샷 수·마지막 정리 결과
+sudo <접두어>-backup-retention plan 14         # 14일로 하면 «지워질 수·남을 수» 를 미리 보기(아무것도 지우지 않음)
+sudo <접두어>-backup-retention set 38 --plan   # 설정을 바꾸지 않고 미리보기만
+sudo <접두어>-backup-retention set 38          # 보관 일수 변경(site.env 백업 .bak.<날짜> 뒤 갱신, plan 결과를 먼저 출력)
+sudo <접두어>-backup-retention run             # 지금 정리(다음 백업을 기다리지 않을 때)
+```
+
+- 보관 일수는 site.env 의 `BACKUP_RETENTION_DAYS`(**7~3650, 미설정이면 기본 30**)입니다. 기준은 «가장 최근 스냅샷» 이라 백업이 멈춰도 전부 지워지지 않으며, **`--keep-last 3` 으로 최소 3개는 항상 남습니다.**
+- ⚠️ **일수를 줄이면 오래된 백업이 지워지고 되돌릴 수 없습니다.** `set` 은 설정만 바꾸고, 실제 삭제는 다음 성공한 백업 직후 또는 `run` 때 일어납니다. 반드시 `plan <일수>`(또는 `set <일수> --plan`)로 «지워질 스냅샷 수» 를 먼저 확인하세요. 용량은 restic 이 미리 알려 주지 않아 «추정 불가» 로 표시됩니다.
+- 보관 정리가 실패해도 백업 결과(`backup-last.status` 의 PASS)는 그대로이며, 정리 결과는 `/var/lib/<접두어>/backup-retention.status` 에 남습니다. `doctor`·`setup-check` 가 실패를 경고합니다. 정비 작업과 겹치면 종료 코드 75 로 거부됩니다.
+- 복구(`restore`)는 DR 스냅샷 중 가장 최근 것을 기본으로 고르므로 보관 정리가 영향을 주지 않지만, **오래된 시점으로 되돌릴 계획이 있다면 보관 일수를 그만큼 늘려 두세요.**
 
 > **저장소 암호 파일을 서버 밖에도 보관하세요.** 잃으면 백업을 복원할 수 없습니다.
 >

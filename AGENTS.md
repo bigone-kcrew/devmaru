@@ -66,11 +66,13 @@
 | `<접두어>-member-tmux-kill-all` | 회원의 실행 중 작업 강제 종료 |
 | `<접두어>-member-suspend suspend\|resume` | 회원의 SSH·컨테이너·파일·DB·공개를 막거나 되살림(열린 세션 종료) |
 | `<접두어>-member-lifecycle request-delete\|final-delete` | 삭제 요청(정지 + 아카이브) · **최종 삭제는 되돌릴 수 없음** |
+| `<접두어>-member-password reset <ID>` (웹 회원 상세의 «비밀번호 재발급» 포함) | 회원의 비밀번호를 새 임시 비밀번호로 바꿈 — 현재 비밀번호가 즉시 무효가 되고 새 비밀번호·1회 열람 링크가 한 번만 표시됨(웹은 TOTP step-up + 회원 ID 재입력). `status` 는 읽기 전용, `expire`(일일 타이머)는 기한이 지난 회원의 «비밀번호 로그인만» 잠금(`passwd -l` — 컨테이너·Paseo 는 영향 없음, 비밀번호를 바꾼 적 없는 회원은 재발급 전까지 호스트 SSH 불가) |
 | `<접두어>-member-archive create\|delete` | 회원 데이터 아카이브 생성(큰 디스크·시간 사용) · 아카이브 삭제 |
 | `<접두어>-member-limits set\|reset` | 회원 컨테이너 메모리·CPU 한도 변경(사용량 아래로 줄이면 작업이 죽을 수 있음) |
 | `<접두어>-ssh-port apply\|confirm\|rollback` | **SSH 접속 포트 변경 — 잘못하면 서버에 접속할 수 없게 됨**(콘솔 접근 필요) |
 | `<접두어>-geo set web\|allow\|unallow\|exempt\|refresh\|apply` | 웹 접속 지역 제한 변경 — 허용 대역이 틀리면 정상 사용자(관리자 포함)가 웹에 접속하지 못함(`ADMIN_CIDRS`·사설망은 항상 허용). `status`·`plan`·`refresh --plan` 은 읽기 전용. 웹 «접속 지역» 탭 위쪽 영역(웹/Caddy 만)의 모드 변경·예외 IP·사이트 예외·대역 목록 갱신도 같음 — 웹에서는 TOTP step-up + 사전 검사(진행 중인 geo 작업 없음, kr 계열은 대역 목록이 있고 30일 안, **허용 범위를 좁히는 변경은 `plan` 이 «지금 접속 허용» 일 때만**)를 통과해야 하고 목록 갱신은 백그라운드 job |
 | `<접두어>-geo set server\|rollback server\|confirm server\|apply server` | **서버 전체(SSH 포함) 접속 지역 제한 — 접속 불가 위험, 콘솔 접근 필요.** 좁히는 변경은 제한 시간(기본 120초) 안에 새 접속을 확인하고 `confirm server`, 없으면 자동 롤백. 허용 대역에 내 접속 IP·`ADMIN_CIDRS` 가 있어야 하고(우회 옵션 없음) `ssh-port` 진행 중에는 거부. `status`·`plan server` 는 읽기 전용. 웹 «접속 지역» 탭의 «서버 전체(SSH 포함)» 영역도 같음 — TOTP step-up + 사전 검사(확정 대기·ssh-port·geo 작업 중복 없음, 대역 목록, **브라우저 IP 와 «SSH 로 접속할 내 IP» 둘 다 새 허용 집합에 있을 때만**, 확인 문구 «서버 전체 제한»), 좁히면 «확정 대기»(웹 기본 300초) 후 새 SSH 접속 확인 체크 + step-up 으로 확정, 대기 중 되돌리기는 step-up 없음, `--console-ok` 는 웹에 없음(`ADMIN_CIDRS` 비면 CLI 로) |
+| `<접두어>-backup-retention set\|run` | **오래된 백업 스냅샷을 영구 삭제**(해당 태그 `<접두어>-dr` 만, 최소 3개는 보존). `set` 은 보관 일수(site.env)를 바꾸며 일수를 줄이면 다음 정리 때 더 많이 지워짐 — 먼저 `plan <일수>`·`set <일수> --plan` 으로 «지워질 수» 를 보고 사람 승인 후. `status`·`plan` 은 읽기 전용. 성공한 `backup-run` 뒤에는 자동 실행됨 |
 | `<접두어>-member-db-setup --rotate` | DB 암호 교체(기존 앱이 끊길 수 있음) |
 | `<접두어>-mcp-remote enable/disable` | 회원에게 보이는 서비스 변경 |
 | `<접두어>-service-update … --apply` (웹 «서비스» 탭의 «업데이트» 포함) | 서비스 재시작(실패 시 자동 롤백, DB 데이터는 자동 복원 안 됨). 웹에서는 TOTP step-up + 서비스 이름 재입력 + 정비 락 idle·진행 중 서비스 업데이트 없음·직전 `--plan` 성공(30분·1회)·최근 백업 기록·디스크 여유일 때만, 서비스는 한 번에 하나(`--all` 적용 없음). 웹 «킷 업데이트 확인» 은 `update --check` 만(읽기 전용, 킷 적용은 웹에서 하지 않음) |
