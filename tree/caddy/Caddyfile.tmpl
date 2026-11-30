@@ -22,6 +22,8 @@
 
 # 국가·대역 제한 스니펫(geo_allow) — 기본은 제한 없음. 멤버 사이트·Paseo 블록이 import 한다. 제한하려면 이 파일에 remote_ip 규칙을 넣는다.
 import /etc/caddy/geo-allow.caddy
+# 접속 지역 제한 스니펫(@@PFX@@_geo) — @@PFX@@-geo 가 만든다. 기본(world)은 아무도 막지 않는다. 포털·멤버 사이트 블록이 import 한다.
+import /etc/caddy/@@PFX@@-geo.caddy
 
 @@DOMAIN@@ {
 	import access_log
@@ -36,6 +38,7 @@ import /etc/caddy/geo-allow.caddy
 
 @@PORTAL_HOST@@ {
 	import access_log
+	import @@PFX@@_geo
 	# /ops 는 관리자 대역만(site.env 의 ADMIN_CIDRS)
 	@ops_denied {
 		path /ops /ops/*

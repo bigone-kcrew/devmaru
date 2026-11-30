@@ -188,10 +188,15 @@ for u in "$HU" "$WS"; do systemctl enable "$u.service" >/dev/null 2>&1; done
 systemctl enable "$LC.timer" >/dev/null 2>&1
 if [ "$lc_changed" = 1 ] || ! systemctl is-active --quiet "$LC.timer"; then systemctl restart "$LC.timer" >/dev/null 2>&1; fi
 systemctl is-active --quiet "$LC.timer" && echo "성공: 회원 삭제 수명주기 타이머 동작(매일 · 자동 삭제 $([ "${ADMIN_AUTO_DELETE:-0}" = 1 ] && echo 켬 || echo 꺼짐))" || echo "경고: 회원 삭제 수명주기 타이머가 올라오지 않았습니다 — journalctl -u $LC"
-# 유닛이 바뀌었거나 멈춰 있을 때만 (재)시작한다 — 다시 실행해도 로그인 세션이 끊기지 않게
+# 유닛이 바뀌었거나, 프로그램 파일(도우미·웹·공용 모듈)이 지난번 시작 때와 다르거나, 멈춰 있을 때만 (재)시작한다 — 다시 실행해도 로그인 세션이 끊기지 않게.
+# (업데이트로 파일만 바뀌면 실행 중인 서비스는 옛 코드를 메모리에 들고 있으므로, 코드 해시를 기억해 두었다가 비교한다)
+CODE_STAMP=/var/lib/$PFX/admin-code.sha256
+code_now=$(cat /usr/local/sbin/$PFX-admin-helper /usr/local/sbin/$PFX-admin-web /usr/local/libexec/$PFX-admin/*.py 2>/dev/null | sha256sum | cut -d' ' -f1)
+code_changed=0; [ "$(cat "$CODE_STAMP" 2>/dev/null)" = "$code_now" ] || code_changed=1
 for u in "$HU" "$WS"; do
-  if [ "$changed" = 1 ] || ! systemctl is-active --quiet "$u.service"; then systemctl restart "$u.service"; fi
+  if [ "$changed" = 1 ] || [ "$code_changed" = 1 ] || ! systemctl is-active --quiet "$u.service"; then systemctl restart "$u.service"; fi
 done
+if systemctl is-active --quiet "$HU.service" && systemctl is-active --quiet "$WS.service"; then mkdir -p "$(dirname "$CODE_STAMP")" && printf '%s\n' "$code_now" > "$CODE_STAMP"; fi
 for i in 1 2 3 4 5 6 7 8; do ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT " && break; sleep 1; done
 if systemctl is-active --quiet "$HU.service" && systemctl is-active --quiet "$WS.service" && ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT "; then echo "성공: 도우미·웹 서비스 동작(웹 127.0.0.1:$PORT)"
 else echo "경고: 도우미 또는 웹 서비스가 올라오지 않았습니다 — journalctl -u $HU -u $WS"; fi

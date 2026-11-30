@@ -3,7 +3,8 @@
 #   @@PFX@@-firewall plan                 넣을 규칙·현재 상태·막힐 수 있는 포트를 보여 준다(아무것도 바꾸지 않는다)
 #   @@PFX@@-firewall apply [--timeout N]  규칙을 적용한다(root). N초(기본 120) 안에 confirm 이 없으면 자동으로 이전 상태로 되돌린다
 #   @@PFX@@-firewall confirm              새 규칙을 확정한다(타이머 해제). 새 SSH 접속이 되는 것을 확인한 뒤에 실행한다
-#   @@PFX@@-firewall rollback             즉시 이전 상태로 되돌린다
+#   @@PFX@@-firewall rollback             확정 «전»에 즉시 이전 상태로 되돌린다(confirm 이 백업을 지우므로 확정 뒤에는 동작하지 않는다)
+#   @@PFX@@-firewall off                  확정 «뒤»에 방화벽을 끈다(root): ufw 끄기 + 키트 DOCKER-USER 규칙 제거. ufw 규칙 파일은 남긴다(다시 apply 하면 교체됨). 확정 대기 중이면 거부(rollback 먼저)
 #   @@PFX@@-firewall status               ufw 상태와 대기 중인 롤백 타이머
 # 규칙: SSH(sshd 가 듣는 포트 ∪ site.env 의 SSH_PORT — 회원이 접속하므로 어디서나 허용) · 80/443(웹·인증서) · SMB 모듈이면 SMB_TRANSPORTS 포트 ·
 #       ADMIN_CIDRS(site.env) 대역은 전체 허용 · 도커 내부망(172.16.0.0/12) 허용. 그 외 들어오는 연결은 차단.
@@ -49,6 +50,12 @@ docker_block() { # after.rules 에 붙일 DOCKER-USER 블록(허용 목록 = rul
 docker_cleanup() { # 실행 중인 DOCKER-USER 점프와 체인 제거(중복 점프 포함)
   command -v iptables >/dev/null 2>&1 || return 0
   while iptables -D DOCKER-USER -j "$DU" 2>/dev/null; do :; done; iptables -F "$DU" 2>/dev/null; iptables -X "$DU" 2>/dev/null; return 0; }
+docker_strip() { # after.rules 의 우리 블록(# BEGIN … # END)만 제거 — 나머지는 그대로
+  [ -f "$AR" ] && sed -i "/^# BEGIN $MK\$/,/^# END $MK\$/d" "$AR"; return 0; }
+kit_docker() { # 키트 DOCKER-USER 규칙이 남아 있는가(after.rules 블록 또는 커널 점프·체인; 커널은 root 만 읽힘)
+  grep -qs "^# BEGIN $MK\$" "$AR" && return 0
+  command -v iptables >/dev/null 2>&1 || return 1
+  iptables -S DOCKER-USER 2>/dev/null | grep -q -- "-j $DU" || iptables -S "$DU" >/dev/null 2>&1; }
 pend() { systemctl is-active --quiet "$UNIT.timer" 2>/dev/null; }
 
 check_ssh() { # apply 전 점검: 현재 SSH 세션의 로컬 포트가 허용 목록에 있어야 한다
@@ -81,6 +88,9 @@ cmd_status() {
   command -v ufw >/dev/null || { echo "ufw 설치 안 됨"; return 0; }
   ufw status verbose 2>/dev/null || echo "(root 로 실행하면 규칙이 보입니다)"
   if pend; then echo "롤백 대기 중: $(systemctl list-timers "$UNIT.timer" --no-legend 2>/dev/null | awk '{print $1,$2,$3,"(",$4,")"}') — 확인했다면 sudo $PFX-firewall confirm"; else echo "롤백 타이머 없음"; fi
+  if ! ufw status 2>/dev/null | grep -q '^Status: active'; then
+    if kit_docker; then echo "주의: ufw 는 꺼졌지만 키트 도커 규칙이 남아 도커 게시 포트가 막힐 수 있습니다 — sudo $PFX-firewall off"; else echo "꺼져 있음(키트 도커 규칙 없음)"; fi
+  fi
   [ -f "$ST/last" ] && echo "마지막 기록: $(cat "$ST/last")"; return 0; }
 
 [ "$CMD" = plan ] && { cmd_plan; exit 0; }
@@ -97,7 +107,8 @@ case "$CMD" in
     ufw status | grep -q '^Status: active' && touch "$ST/was-active"
     tar -C / -cf "$ST/backup.tar" etc/ufw etc/default/ufw 2>/dev/null || { echo "실패: 이전 설정 백업" >&2; exit 1; }
     # 롤백 타이머 먼저(적용 중 연결이 끊겨도 돌아간다)
-    systemd-run --quiet --unit="$UNIT" --on-active="${TMO}s" --description="$PFX-firewall auto rollback" "$SELF" rollback --auto >/dev/null || { echo "실패: 롤백 타이머를 만들지 못했습니다 — 적용하지 않습니다" >&2; exit 1; }
+    systemctl reset-failed "$UNIT.service" "$UNIT.timer" 2>/dev/null || true   # 이전 실패 흔적이 있으면 같은 이름의 transient 유닛을 못 만든다
+    systemd-run --quiet --unit="$UNIT" --on-active="${TMO}s" --timer-property=AccuracySec=1s --description="$PFX-firewall auto rollback" "$SELF" rollback --auto >/dev/null || { echo "실패: 롤백 타이머를 만들지 못했습니다 — 적용하지 않습니다" >&2; exit 1; }
     ufw --force reset >/dev/null; ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
     while IFS='|' read -r r d; do
       case "$r" in from*) ufw allow from "${r#from }" comment "$d" >/dev/null;; *) ufw allow "$r" comment "$d" >/dev/null;; esac || { echo "실패: 규칙 $r — 롤백합니다"; "$SELF" rollback --auto; exit 1; }
@@ -118,5 +129,13 @@ case "$CMD" in
     ufw --force disable >/dev/null 2>&1; tar -C / -xf "$ST/backup.tar"; docker_cleanup; [ -f "$ST/was-active" ] && ufw --force enable >/dev/null
     rm -f "$ST/backup.tar" "$ST/was-active"; log "rollback$AUTO: 이전 상태 복원"
     echo "이전 방화벽 상태로 되돌렸습니다.";;
-  *) echo "사용법: $PFX-firewall plan|apply [--timeout N]|confirm|rollback|status" >&2; exit 2;;
+  off)
+    pend && { echo "실패: 확정 대기 중입니다 — 먼저 sudo $PFX-firewall rollback(되돌리기) 또는 confirm(확정)" >&2; exit 1; }
+    ufw status 2>/dev/null | grep -q '^Status: active' && fwon=1 || fwon=0
+    if [ "$fwon" = 0 ] && ! kit_docker; then echo "안내: 이미 꺼져 있음(키트 도커 규칙 없음)"; exit 0; fi
+    # ufw 규칙 파일(/etc/ufw/*.rules)은 지우지 않는다 — 비활성만. apply 는 ufw reset 으로 규칙 전체를 다시 만든다
+    command -v ufw >/dev/null && { ufw --force disable >/dev/null 2>&1 || { echo "실패: ufw 끄기" >&2; exit 1; }; }
+    docker_strip; docker_cleanup; rm -f "$ST/backup.tar" "$ST/was-active"; log "off: 방화벽 끔(ufw 규칙 파일은 보존)"
+    echo "방화벽을 껐습니다(키트 도커 규칙 제거). ufw 규칙은 남아 있으며 sudo $PFX-firewall apply 로 다시 켤 수 있습니다.";;
+  *) echo "사용법: $PFX-firewall plan|apply [--timeout N]|confirm|rollback|off|status" >&2; exit 2;;
 esac

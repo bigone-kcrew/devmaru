@@ -159,6 +159,9 @@ $('#btn-go').onclick=()=>go(false);
 async function go(attach,resume){if(!attach){const r=await api('/api/start',Object.assign({},window._f,{resume:!!resume}));if(!r.ok){alert(r.error);return}}
   $('#v-form').classList.add('hide');$('#v-confirm').classList.add('hide');$('#v-run').classList.remove('hide');$('#result').classList.add('hide');$('#log').innerHTML='';$('#stages').innerHTML='';$('#run-title').textContent='설치 진행 중';stageIdx={};
   const es=new EventSource('/api/events?from=0');es.onmessage=e=>{const d=JSON.parse(e.data);handle(d);if(d.kind==='done')es.close()}}
+const SI={ok:'✅',todo:'⬜',warn:'⚠',manual:'❔'};
+function setupHtml(d){if(!d.setup||!d.setup.length)return '';const o={warn:0,todo:1,manual:2,ok:3};const L=d.setup.slice().sort((a,b)=>o[a.status]-o[b.status]);
+  return `<h2>지금 서버가 확인한 첫 설정 상태</h2><p class="hint">✅ 완료 · ⬜ 할 일 · ⚠ 문제 · ❔ 수동 확인 — 다시 확인: <code>sudo ${esc(d.pfx)}-setup-check</code></p><ul>${L.map(i=>`<li>${SI[i.status]||''} <b>${esc(i.group)}</b> · ${esc(i.title)}${i.detail?' — '+esc(i.detail):''}</li>`).join('')}</ul>`}
 function handle(d){
   if(d.kind==='plan'){$('#stages').innerHTML=d.stages.map(s=>`<li id="st-${s[0]}" class="s-wait"><span class="dot"></span><span>${esc(s[1])}</span><span class="t"></span></li>`).join('')}
   else if(d.kind==='stage'){const li=$('#st-'+d.id);if(!li)return;li.className='s-'+d.status;li.querySelector('.t').textContent=d.status==='ok'?d.seconds+'초'+(d.warnings?' · 경고 '+d.warnings:''):d.status==='skipped'?'건너뜀':d.status==='failed'?'실패':'진행 중';
@@ -166,7 +169,7 @@ function handle(d){
   else if(d.kind==='line'){const k=d.text.slice(0,2);const el=document.createElement('div');el.className=k;el.textContent=d.text;$('#log').appendChild(el);$('#log').scrollTop=1e9}
   else if(d.kind==='tail'){const el=document.createElement('div');el.textContent='--- 마지막 출력(원문) ---\n'+d.lines.join('\n');$('#log').appendChild(el)}
   else if(d.kind==='done'){const r=$('#result');r.classList.remove('hide');
-    if(d.ok){$('#bar').style.width='100%';$('#run-title').textContent='설치 완료';r.innerHTML=`<h2>설치가 끝났습니다 (${d.seconds}초)</h2><h2>설치 후 첫 설정 체크리스트</h2><ul>${(d.checklist||[]).map(c=>`<li><b>${esc(c[0])}</b> — ${sh(esc(c[1]))}</li>`).join('')}</ul><p class="hint">이 화면은 Ctrl+C 로 닫을 수 있습니다. 설치 상태: ${esc(d.state)}</p>`}
+    if(d.ok){$('#bar').style.width='100%';$('#run-title').textContent='설치 완료';r.innerHTML=`<h2>설치가 끝났습니다 (${d.seconds}초)</h2><h2>설치 후 첫 설정 체크리스트</h2><ul>${(d.checklist||[]).map(c=>`<li><b>${esc(c[0])}</b> — ${sh(esc(c[1]))}</li>`).join('')}</ul>${setupHtml(d)}<p class="hint">이 화면은 Ctrl+C 로 닫을 수 있습니다. 설치 상태: ${esc(d.state)}</p>`}
     else{$('#run-title').textContent='설치 중단';r.innerHTML=`<h2>설치가 중단되었습니다</h2><p>위 로그에서 원인을 확인하고, 고친 뒤 이어서 시도하세요. 로그 파일: <code>${esc(d.log)}</code></p><div class="row"><button id="btn-resume">이어서 다시 시도</button></div>`;$('#btn-resume').onclick=()=>go(false,true)}}}
 </script>
 </body>

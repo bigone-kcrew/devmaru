@@ -10,7 +10,7 @@
 #  - 시계는 모듈 안의 clock() 하나뿐이다(시험이 같은 프로세스에서 바꿀 수 있고, 명령행으로는 바꿀 수 없다).
 #  - --pam-module / --allow-test-hooks 는 시험 전용이다. 운영 유닛에 넣지 말 것(root 데몬이 임의 모듈을 import 하게 된다).
 import sys; sys.dont_write_bytecode = True
-import argparse, fcntl, grp, hashlib, importlib.util, ipaddress, json, os, re, secrets, select, shutil, signal, socket, stat, struct, subprocess, tempfile, threading, time
+import argparse, calendar, fcntl, grp, hashlib, importlib.util, ipaddress, json, os, re, secrets, select, shutil, signal, socket, stat, struct, subprocess, tempfile, threading, time
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -45,6 +45,7 @@ REASON_MAX = 200
 LC_TTL = 60                           # member.lifecycle 캐시(초). 상태를 바꾸는 작업이 끝나면 즉시 버린다. 파괴적 op 의 사전 검사는 캐시를 쓰지 않는다
 SITE_RE = APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")           # site-caddy·app-sync 의 이름 규칙(밑줄 불가·최대 31자)
 MODE_RE = re.compile(r"on|off")
+SETUP_TTL = 30                        # setup.check 캐시(초)
 SC_TTL, MAINT_TTL, UPD_TTL, SITE_TTL, DBPOL_TTL = 45, 10, 600, 20, 30      # 읽기 op 캐시(초): 서비스 상태 45 · 정비 락 10 · 회원 갱신 준비 10분 · 웹 공개 20 · DB 정책 30
 DOCTOR_MIN, DOCTOR_TIMEOUT = 300, 420        # 점검 새로고침 최소 간격(초) · doctor 실행 제한
 AUDIT_TAIL_N, AUDIT_TAIL_BYTES = 200, 1 << 20
@@ -54,6 +55,29 @@ HEALTH_VALS = ("none", "starting", "healthy", "unhealthy")
 BK_VAL = {"result": re.compile(r"[A-Z_]{1,16}"), "failed_step": re.compile(r"[A-Za-z0-9 ._-]{0,40}"), "started": re.compile(r"[0-9TZ:+. -]{1,32}"),
           "finished": re.compile(r"[0-9TZ:+. -]{1,32}"), "images": re.compile(r"[0-9]{1,2}"), "drive": re.compile(r"[0-9]{1,2}")}
 DBN_RE = re.compile(r"[A-Za-z0-9_]{1,63}")
+GVER_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")      # Golden 버전(X.Y.Z)
+GTXT_RE, GTAG_RE = re.compile(r"[A-Za-z0-9 ._+/:@()-]{1,60}"), re.compile(r"[A-Za-z0-9._-]{1,40}")
+GCHK_STATES = ("same", "new", "major", "moved", "error")
+GOLDEN_CONFIRM = "회원 갱신"                      # golden.update_members 확인 문구
+GPLAN_TTL = 1800                                 # golden.promote.plan 성공이 승격을 허용하는 시간(초)
+GOLDEN_TIMEOUT = {"golden.rc": 4 * 3600, "golden.promote": 2 * 3600, "golden.update_members": 3600}      # job 실행 제한(기본 20분으로는 RC 가 끝나지 않는다)
+GCHK_TTL = 120
+SVC_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,39}")      # compose 서비스 이름(service.list 에 있는 것만 실제로 쓴다)
+SPLAN_TTL, SERVICE_TIMEOUT, SVC_TTL = 1800, 3600, 45   # service.plan 성공이 적용을 허용하는 시간(초) · 서비스 적용 job 제한 · service.check 캐시
+BACKUP_MAX_AGE = 10 * 86400                            # «최근 백업» 기준(상태 화면의 backup_stale 경고와 같은 10일)
+GEO_MODE_RE, GEO_CC_RE, GEO_CCS_RE = re.compile(r"world|kr|kr\+"), re.compile(r"[A-Z]{2}"), re.compile(r"[A-Z]{2}(?:,[A-Z]{2}){0,39}")      # 접속 지역 모드 · ISO 3166 국가코드(실제 목록 검증은 geo 도구가 한다)
+GEO_DK = "docker_read"      # CLI status·plan 의 «docker 게시 포트를 읽었는가» 키
+GEO_IP_RE, GEO_SRV_CONFIRM, GEO_SRV_TMO = re.compile(r"[0-9A-Fa-f:.]{2,45}"), "서버 전체 제한", "300"      # 서버 전체(B) 접속 지역: «SSH 로 접속할 내 IP» 모양 · 좁힐 때 입력할 확인 문구 · 웹 기본 확정 제한 시간(초, CLI 기본 120 보다 길다 — TOTP 코드 구간)
+GEO_CIDR_RE, GEO_TIMEOUT = re.compile(r"[0-9A-Fa-f:.]{2,45}(?:/[0-9]{1,3})?"), 1800      # 예외 IP·대역 모양(ipaddress 로 한 번 더 검사) · 대역 목록 갱신 job 제한
+KIT_VER_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:[-+][A-Za-z0-9.]{1,20})?")
+SVC_CTR = re.compile(r"  컨테이너 (\S+): (\S+) \(상태 ([a-z]{1,16})\)")       # service-update show_state 의 줄(코드에서 확인한 형식 — 실제 출력은 VM 에서 검증)
+SVC_DRIFT = re.compile(r"  ! compose 가 가리키는 이미지: (\S+)  ← 실행 중인 것과 다름\(적용하면 바뀝니다\)")
+SVC_IMG = re.compile(r"  compose 이미지: (\S+) \((받기|빌드)\)")
+SVC_HEAD = re.compile(r"\[([a-z0-9][a-z0-9_.-]{0,39})\]")
+# 회원 갱신 job 로그에서 보여 줄 줄(회원 이름이 든 표·«Updating: <ID>» 줄은 허용 목록 밖이라 버린다)
+GUPD_OK = re.compile(r"=+|-+|\[[0-5]/5\] .{1,60}|OK|Summary:|(?:members|ready|busy|missing|current|outdated|suspended):\s+\d+|RESULT: [A-Z]{1,16}|Updating \d+ container\(s\)\.|Nothing to update\.|"
+                     r"No member accounts found\.|All member containers already use:|All member containers are safe for Golden Image update\.|Linux accounts, home directories and workspaces will be preserved\.|"
+                     r"Update stopped before processing additional members\.|Existing container has not been removed\.|The Linux account, home and workspace were preserved\.|Old image:")
 AUDIT_FIELDS = {"ts": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"), "event": re.compile(r"[a-z_]{1,32}"), "op": re.compile(r"[a-z][a-z0-9_.]{0,47}"),
                 "user": re.compile(r"[a-z_-][a-z0-9_-]{0,31}"), "result": re.compile(r"[a-z_]{1,16}"), "reason": re.compile(r"[A-Za-z0-9_.:-]{1,40}"), "via": re.compile(r"public|lan|local")}   # args·src_ip·sid8·job 는 뺀다
 DB_OUT_OK = re.compile(r"=+ .{0,60} =+|(?:PASS|OK|SKIP|FAIL|ERROR|RESULT)\b.{0,160}|보관 중인 role.{0,80}|멤버는 컨테이너에서.{0,160}")      # member-db-setup 출력 중 상태 줄만(암호는 원래 출력되지 않는다 — 방어층)
@@ -83,6 +107,14 @@ MSGS = {
     "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다",
     "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID)", "no_site": "웹 공개 블록이 없는 ID 입니다", "no_app": "그런 앱이 없습니다",
     "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다", "too_soon": "점검을 방금 실행했습니다. 잠시 뒤에 다시 하세요",
+    "no_plan": "승격 계획(--plan)이 아직 성공하지 않았거나 30분이 지났습니다", "golden_blocked": "회원 갱신을 할 수 없는 상태입니다(작업 중인 회원이 있거나 점검이 필요합니다)",
+    "low_disk": "디스크 여유가 부족해 시작하지 않았습니다",
+    "geo_self_blocked": "지금 접속 중인 주소가 새 설정에서 허용되지 않아 거부했습니다(관리 화면에서 잠길 수 있습니다)", "geo_no_data": "국가 대역 목록이 없습니다. 먼저 목록을 갱신하세요",
+    "geo_stale": "국가 대역 목록이 오래되었습니다. 먼저 목록을 갱신하세요",
+    "geo_pending": "서버 전체 제한이 확정 대기 중입니다. 확정하거나 되돌린 뒤에 다시 하세요",
+    "geo_cli_only": "ADMIN_CIDRS(외부 관리자 대역)가 비어 있어 웹에서는 서버 전체 제한을 켤 수 없습니다. 서버에서 CLI 로 하세요(--console-ok)",
+    "geo_confirm": "확인 문구가 맞지 않습니다",
+    "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다", "no_backup": "최근 백업 기록이 없거나 마지막 백업이 성공이 아니어서 시작하지 않았습니다",
 }
 
 def clock():
@@ -218,6 +250,20 @@ def parse_app_list(text, clean):
     return {"apps": apps, "unparsed": bad[:10]}
 USER_ID_OK = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 
+def parse_service_check(text, clean):
+    """service-update --check 출력 → {services:[{name,image,state,drift,target,build}], unparsed:[줄]}. 모르는 줄은 버리지 않고 unparsed 에 담는다(원문 그대로 화면에 보인다)."""
+    rows, cur, bad = [], None, []
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not line.strip() or line.startswith("=="): continue
+        h, c, d, i = SVC_HEAD.fullmatch(line), SVC_CTR.fullmatch(line), SVC_DRIFT.fullmatch(line), SVC_IMG.fullmatch(line)
+        if h: cur = {"name": h[1], "image": None, "state": None, "drift": False, "target": None, "build": False}; rows.append(cur)
+        elif cur and c: cur["image"] = c[2] if c[2] != "없음" and IMGN_RE.fullmatch(c[2]) else None; cur["state"] = c[3]
+        elif cur and d and IMGN_RE.fullmatch(d[1]): cur["drift"], cur["target"] = True, d[1]
+        elif cur and i: cur["build"] = cur["build"] or i[2] == "빌드"
+        else: bad.append(clean(line, 160))
+    return {"services": rows, "unparsed": bad[:20]}
+
 # ── op 표 ──
 @dataclass
 class OpSpec:
@@ -228,6 +274,7 @@ class OpSpec:
     heavy: bool = False        # «무거운» op: 한 번에 하나(다른 것이 돌면 busy)
     event: object = "op"       # 일반 감사 이벤트 이름. None 이면 핸들러가 직접 기록(내장 op)
     check: object = None       # check(core, args): step-up 을 소비하기 전의 사전 검사(실제 회원·상태·확인 문구·바쁨). OpError 면 코드가 소비되지 않는다
+    ctx_check: bool = False    # True 면 check(core, args, ctx) — 요청의 접속 IP 가 필요한 사전 검사(접속 지역)
 
 OPS = {}   # 이후 작업(T6~T17)이 여기에 항목을 추가한다. 이름 → OpSpec
 
@@ -245,6 +292,8 @@ class Core:
         self.rlock, self.rcache = threading.Lock(), {}           # 읽기 op 캐시: 키 → (만료 mono 시각, 값). 실패는 캐시하지 않는다
         self.doctor = {"state": "none", "req": 0.0, "at": None, "data": None}      # 점검(doctor) 결과(메모리만 — 도우미를 다시 시작하면 «아직 없음»)
         self.jobs, self.running, self.queue = {}, None, []      # job(메모리만): id → dict · 실행 중 id · 대기 id(최대 1)
+        self.gplan = {}                        # golden.promote.plan 성공 기록: 버전 → 만료 mono 시각(메모리만)
+        self.splan = {}                        # service.plan 성공 기록: 서비스 이름 → 만료 mono 시각(메모리만, 적용하면 소모)
 
     # 감사 ───────────────────────────────────────────
     def audit(self, ev, critical=False, throttle=False):
@@ -340,7 +389,7 @@ class Core:
                 got_heavy = True
             if spec.check:
                 t0 = mono()
-                try: spec.check(self, args)
+                try: spec.check(self, args, ctx) if spec.ctx_check else spec.check(self, args)
                 except OpError as e:
                     if spec.event: self._op_audit(spec, ctx, args, "fail", t0, e.code)
                     raise
@@ -463,10 +512,10 @@ class Core:
         except FileNotFoundError: raise OpError("tool_missing")
         except PermissionError: raise OpError("tool_failed")      # 쓰기 가능한 도구는 root 로 실행하지 않는다
 
-    def _tool(self, p, args, timeout=60):
-        """고정 argv(shell=False·고정 환경·stdin=/dev/null) 외부 도구 -> (rc, stdout, stderr 문자열). 출력 상한 초과·시간 초과·실행 실패는 tool_failed."""
+    def _tool(self, p, args, timeout=60, env=None):
+        """고정 argv(shell=False·고정 환경·stdin=/dev/null) 외부 도구 -> (rc, stdout, stderr 문자열). 출력 상한 초과·시간 초과·실행 실패는 tool_failed. env 는 고정 환경에 더할 값(호출 쪽이 만든다)."""
         self._tool_ok(p)
-        try: r = subprocess.run([p] + list(args), shell=False, env=TOOL_ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/", timeout=timeout)
+        try: r = subprocess.run([p] + list(args), shell=False, env=dict(TOOL_ENV, **(env or {})), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/", timeout=timeout)
         except (OSError, subprocess.SubprocessError): raise OpError("tool_failed")
         if len(r.stdout) + len(r.stderr) > MAX_RESULT: raise OpError("tool_failed")
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
@@ -560,17 +609,27 @@ class Core:
         except PermissionError: raise OpError("tool_failed")
         return self._enqueue(ctx, "member.add", "add", id_, [self.cfg.member_add, id_, "--email", email], {"id": id_}, secret=True)
 
-    def _enqueue(self, ctx, op, kind, id_, argv, aud, secret=False, cleanup=None):
+    def _enqueue(self, ctx, op, kind, id_, argv, aud, secret=False, cleanup=None, extra=None):
         """job 한 개를 만든다(동시 1·대기 1·정비 락). argv 는 고정(shell 없음). secret=True 일 때만 fd 3 비밀 파이프를 연결한다(member.add). cleanup=끝나면 지울 임시 폴더."""
         try:
             with self.lock:
                 self.jobs_gc()
                 if self.running is not None and self.queue: raise OpError("busy", why="queue")
                 if self._maint_busy(): raise OpError("busy", why="maint")
+                if op.startswith("golden."):      # Golden 변경 작업은 한 번에 하나, 대기열 없음(수십 분짜리가 몰래 줄 서지 않게)
+                    if any(x["op"].startswith("golden.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
+                    if self.running is not None: raise OpError("busy", why="queue")
+                if op.startswith("geo."):         # 접속 지역 대역 목록 갱신도 한 번에 하나, 대기열 없음
+                    if any(x["op"].startswith("geo.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
+                    if self.running is not None: raise OpError("busy", why="queue")
+                if op.startswith("service."):     # 서비스 업데이트도 한 번에 하나, 대기열 없음(다른 job 이 돌고 있어도 줄 세우지 않는다)
+                    if any(x["op"].startswith("service.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
+                    if self.running is not None: raise OpError("busy", why="queue")
                 jid = secrets.token_urlsafe(16)
                 self.audit({"event": "job_start", "op": op, "job": jid, "user": ctx["sess"]["user"], "sid8": ctx["sid8"], "src_ip": ctx["src_ip"], "via": ctx["via"], "args": aud}, critical=True)
                 j = {"id": jid, "id_": id_, "argv": argv, "op": op, "aud": aud, "sec_fd": secret, "cleanup": cleanup, "state": "queued", "log": [], "size": 0, "cut": False, "buf": b"", "rc": None, "why": None,
                      "secret": None, "finished": None, "user": ctx["sess"]["user"], "kind": kind}
+                j.update(extra or {})
                 self.jobs[jid] = j
                 queued = self.running is not None
                 if queued: self.queue.append(jid)
@@ -590,7 +649,11 @@ class Core:
         if len(j["buf"]) > 4096: lines.append(j["buf"]); j["buf"] = b""
         for ln in lines:
             t = JOB_CTRL_RE.sub("", self.common.mask(ln[:4096].decode("utf-8", "replace"))) + "\n"
+            if "redact" in j: t = self._gfilter(j, t)
             with self.lock:
+                if t is None:
+                    if not j.get("dropped"): j["dropped"] = True; j["log"].append("…(회원 정보가 든 줄은 표시하지 않습니다)\n")
+                    continue
                 if j["size"] + len(t) > JOB_LOG_MAX:
                     if not j["cut"]: j["cut"] = True; j["log"].append("…(로그가 길어 이후는 생략)\n")
                     continue
@@ -615,6 +678,9 @@ class Core:
             j["argv"] = None        # member.add 의 이메일이 담겨 있다
             if j["cleanup"]: shutil.rmtree(j["cleanup"], ignore_errors=True)       # 정지 사유 임시 파일
             self.mcache = self.lccache = None      # 새 회원·바뀐 상태가 목록에 바로 보이게
+            if j["op"].startswith("golden."): self._rdrop("gcheck", "update")
+            if j["op"].startswith("service."):      # 서비스 점검·상태 캐시를 버려 끝난 결과가 바로 보이게
+                with self.rlock: self.rcache = {k: v for k, v in self.rcache.items() if not str(k).startswith(("scheck:", "collect"))}
             self.running = None
             if self.queue:
                 nj = self.jobs.get(self.queue.pop(0))
@@ -630,7 +696,7 @@ class Core:
                                  file_actions=[(D, dn, 0), (D, w_out, 1), (D, w_out, 2)] + ([(D, w_sec, 3)] if j["sec_fd"] else []), setpgroup=0)
         finally:
             for fd in (w_out, w_sec, dn): os.close(fd)
-        rc, why, opened, end = None, None, {r_out, r_sec}, mono() + JOB_TIMEOUT
+        rc, why, opened, end = None, None, {r_out, r_sec}, mono() + j.get("timeout", JOB_TIMEOUT)
         try:
             for fd in opened: os.set_blocking(fd, False)
             while True:
@@ -1076,6 +1142,21 @@ class Core:
             self.doctor.update(state="done" if data else "failed", at=clock(), data=data if data else self.doctor["data"])
         self.audit(dict(who, event="job_end", rc=rc, dur=mono() - t0, result="ok" if data else "fail"))
 
+    SETUP_STATUS = ("ok", "todo", "warn", "manual")
+
+    def _setup_check(self):
+        """setup-check --json --no-doctor(읽기 전용) → 정리된 항목 목록. 종료 코드 3(할 일·문제 있음)은 정상. 형식이 틀린 항목은 버린다(점검 도구는 비밀을 내지 않지만 문구는 한 번 더 마스킹)."""
+        d = self._json_tool(self.cfg.setup_check, ["--json", "--no-doctor"], 120, ok=(0, 3))
+        if not (isinstance(d, dict) and d.get("version") == 1 and isinstance(d.get("items"), list)): raise OpError("tool_failed")
+        T = self._text
+        items = [{"id": r["id"], "group": T(r["group"], 40), "status": r["status"], "title": T(r["title"], 120), "detail": T(r.get("detail") or "", 200), "action": T(r.get("action") or "", 200)}
+                 for r in d["items"][:200] if isinstance(r, dict) and type(r.get("id")) is str and re.fullmatch(r"[a-z0-9_]{1,40}", r["id"]) and r.get("status") in self.SETUP_STATUS
+                 and all(type(r.get(k)) is str for k in ("group", "title"))]
+        return {"items": items, "summary": {k: sum(1 for i in items if i["status"] == k) for k in self.SETUP_STATUS}}
+
+    def op_setup_check(self, ctx, a):
+        return {"result": self._rc("setup", SETUP_TTL, self._setup_check)}
+
     def op_audit_tail(self, ctx, a):
         """admin-audit.log 최근 200줄에서 허용 필드(ts·event·op·user·result·reason·via)만. args 값·src_ip·sid8·job 은 돌려주지 않는다. 새 줄이 위."""
         try:
@@ -1200,12 +1281,461 @@ class Core:
         r = self.op_tool_text(ctx, a, self.cfg.member_db_setup, [a["id"]] + (["--rotate"] if rotate else []), 120, ("dbpol",), keep=DB_OUT_OK)
         return r
 
+    # Golden: 점검·RC·승격·회원 갱신. 웹은 새 로직이 없다 — 기존 CLI(<pfx>-golden·member-update-all·maintenance)를 고정 argv 로 부르고, 출력은 형식 검증·집계만 돌려준다.
+    # 회원 이름·대화 제목은 어떤 응답·로그·감사에도 넣지 않는다(회원 갱신은 집계만, job 로그는 회원 ID 를 가리고 허용 목록 밖의 줄을 버린다) ───────────────────
+    def op_golden_check(self, ctx, a):
+        """golden check --json → 포인터·이미지 태그·업스트림 대조 행. 컨테이너 이름(회원 이름이 든다)은 개수로만. 종료 코드 0 최신·10 갱신 있음·1 이상."""
+        def run():
+            rc, out, _ = self._tool(self.cfg.golden, ["check", "--json"], 90)
+            if rc not in (0, 1, 10): raise OpError("tool_failed")
+            try: d = json.loads(out)
+            except ValueError: raise OpError("tool_failed")
+            cur, up = d.get("current") if isinstance(d, dict) else None, d.get("upstream") if isinstance(d, dict) else None
+            if not (isinstance(cur, dict) and isinstance(up, list)): raise OpError("tool_failed")
+            ok = lambda v, rx: v if type(v) is str and rx.fullmatch(v) else None
+            rows = [{"name": ok(r.get("name"), GTXT_RE), "state": r["state"], "pinned": ok(r.get("pinned"), GTXT_RE), "latest": ok(r.get("latest"), GTXT_RE)}
+                    for r in up[:60] if isinstance(r, dict) and r.get("state") in GCHK_STATES and ok(r.get("name"), GTXT_RE)]
+            try: du = shutil.disk_usage(self.cfg.golden_disk_path); disk = {"free": du.free, "total": du.total}
+            except OSError: disk = None
+            return {"pointer": ok(cur.get("pointer"), IMGN_RE), "images": [t for t in (cur.get("images") if isinstance(cur.get("images"), list) else [])[:40] if ok(t, GTAG_RE)],
+                    "stale": len(cur["stale"]) if isinstance(cur.get("stale"), list) else None, "running": len(cur["running"]) if isinstance(cur.get("running"), dict) else None,
+                    "manifest_ok": cur.get("manifest_ok") if type(cur.get("manifest_ok")) is bool else None, "rc": rc, "upstream": rows, "disk": disk,
+                    "min_free_gb": self.cfg.golden_min_free_gb}
+        return self._rc("gcheck", GCHK_TTL, run)
+
+    def _gmembers(self):
+        """member-update-all --json(집계만, 회원 ID 없음). 종료 코드 0 READY·2 BLOCKED·3 REVIEW·1 오류는 모두 정상 응답이다. 캐시하지 않는다(승격·갱신의 사전 검사가 쓴다)."""
+        d = self._json_tool(self.cfg.member_update_all, ["--json"], 90, ok=(0, 1, 2, 3))
+        if not (isinstance(d, dict) and type(d.get("result")) is str and re.fullmatch(r"[A-Z]{1,16}", d["result"])): raise OpError("tool_failed")
+        sm = d.get("summary") if isinstance(d.get("summary"), dict) else {}
+        return {"result": d["result"], "at": d["at"] if type(d.get("at")) is str and STARTED_RE.fullmatch(d["at"]) else None,
+                "image": d["image"] if type(d.get("image")) is str and IMGN_RE.fullmatch(d["image"]) else None,
+                "error": "점검 도구가 오류를 보고했습니다(상세에 회원 이름이 들어 있을 수 있어 표시하지 않습니다)" if d.get("error") else None,
+                "summary": {k: self._int(sm.get(k), 10**6) for k in ("members", "ready", "busy", "missing", "current", "outdated", "suspended")}}
+
+    def op_golden_members(self, ctx, a):
+        return self._gmembers()
+
+    def op_golden_progress(self, ctx, a):
+        rc, out, _ = self._tool(self.cfg.golden, ["progress", a["version"]], 30)
+        if rc not in (0, 1, 3): raise OpError("tool_failed")
+        return {"text": self._text(out, 1200), "rc": rc}
+
+    def op_golden_plan(self, ctx, a):
+        """golden promote <버전> --plan(읽기). 성공하고 «변경 내용 파일 없음» 경고가 없을 때만 30분 동안 승격을 허용하는 기록을 남긴다."""
+        v = a["version"]; rc, out, err = self._tool(self.cfg.golden, ["promote", v, "--plan"], 60)
+        ready = rc == 0 and "changes file is not present" not in out
+        with self.lock:
+            if ready: self.gplan[v] = mono() + GPLAN_TTL
+            else: self.gplan.pop(v, None)
+        return {"ok": rc == 0, "ready": ready, "changes_missing": rc == 0 and not ready, "rc": rc, "valid_secs": GPLAN_TTL if ready else 0, "text": self._text(out + ("\n" + err if rc else ""), 1500)}
+
+    def _gactive(self):
+        with self.lock: return [j for j in self.jobs.values() if j["op"].startswith("golden.") and j["state"] in ("queued", "running")]
+
+    def op_golden_jobs(self, ctx, a):
+        """최근 Golden job(최대 6)·정비 락·유효한 승격 계획. 브라우저를 닫았다 다시 열어도 진행 중인 작업을 찾게 한다."""
+        self.jobs_gc(); now = mono()
+        with self.lock:
+            js = [j for j in self.jobs.values() if j["op"].startswith("golden.")][-6:]
+            return {"jobs": [{"job": j["id"], "op": j["op"], "state": j["state"], "ver": j.get("ver"), "rc": j["rc"], "why": j["why"], "finished": self._iso(j["finished"])} for j in reversed(js)],
+                    "maint_busy": self._maint_busy(), "plans": sorted(v for v, t in self.gplan.items() if t > now)}
+
+    def _gate_golden(self):
+        """Golden 변경 작업의 공통 사전 검사(step-up 소비 앞): 도구·정비 락·진행 중인 Golden 작업. 강제 옵션은 없다."""
+        self._tool_ok(self.cfg.golden)
+        if self._maint_busy(): raise OpError("busy", why="maint")
+        if self._gactive(): raise OpError("busy", why="dup")
+
+    def gate_golden_rc(self, a):
+        self._gate_golden()
+        try: free = shutil.disk_usage(self.cfg.golden_disk_path).free
+        except OSError: raise OpError("tool_failed")
+        if free < self.cfg.golden_min_free_gb * 2**30: raise OpError("low_disk", free_gb=int(free // 2**30), need_gb=self.cfg.golden_min_free_gb)
+
+    def gate_golden_promote(self, a):
+        v = a["version"]
+        if not GVER_RE.fullmatch(v) or a["confirm"] != v: raise OpError("confirm_mismatch")
+        self._gate_golden()
+        with self.lock: ok = self.gplan.get(v, 0) > mono()
+        if not ok: raise OpError("no_plan")
+
+    def gate_golden_update(self, a):
+        if a["confirm"] != GOLDEN_CONFIRM: raise OpError("confirm_mismatch")
+        self._tool_ok(self.cfg.member_update_all); self._gate_golden()
+        m = self._gmembers()
+        if m["result"] != "READY": raise OpError("golden_blocked", state=m["result"], busy=m["summary"].get("busy"), members=m["summary"].get("members"))
+
+    def _gredact(self):
+        """job 로그에서 가릴 회원 ID 정규식. 목록을 못 읽으면 False(회원 갱신 로그는 ERROR 줄도 생략한다)."""
+        try:
+            ids = sorted((m["id"] for m in self._members().get("members", []) if isinstance(m, dict) and type(m.get("id")) is str and USER_ID_OK.fullmatch(m["id"])), key=len, reverse=True)
+            return re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, ids)) + r")(?![A-Za-z0-9])") if ids else None
+        except Exception: return False
+
+    def _gfilter(self, j, t):
+        """golden job 로그 한 줄: 회원 ID 가리기. 허용 목록이 있으면(회원 갱신) 그 밖의 줄은 None(버림), «Updating: <ID>» 는 번호만 남긴다."""
+        s, rd, al = t.rstrip("\n"), j.get("redact"), j.get("allow")
+        if rd: s = rd.sub("<회원>", s)
+        if al is None: return s + "\n"
+        if s.startswith("Updating: "): j["upd_n"] = j.get("upd_n", 0) + 1; return "회원 컨테이너 %d번째 갱신 시작\n" % j["upd_n"]
+        if re.match(r"(ERROR|WARNING)\b", s): return (s if rd is not False else s.split(":", 1)[0] + ": (회원 이름이 들어 있을 수 있어 상세는 생략)") + "\n"
+        return s + "\n" if al.fullmatch(s.strip()) else None
+
+    def _golden_job(self, ctx, op, tail, aud, ver=None, allow=None):
+        argv = [self.cfg.member_update_all if op == "golden.update_members" else self.cfg.golden] + tail
+        r = self._enqueue(ctx, op, "golden", None, argv, aud, extra={"timeout": GOLDEN_TIMEOUT[op], "ver": ver, "redact": self._gredact(), "allow": allow})
+        return r
+
+    def op_golden_rc(self, ctx, a):
+        v = a.get("version")      # --yes: 웹의 step-up 이 «확인» 이다(작업에는 입력창이 없다)
+        return self._golden_job(ctx, "golden.rc", ["rc"] + ([v] if v else []) + ["--yes"], {"version": v} if v else {}, v)
+
+    def op_golden_promote(self, ctx, a):
+        v = a["version"]; r = self._golden_job(ctx, "golden.promote", ["promote", v], {"version": v}, v)
+        with self.lock: self.gplan.pop(v, None)      # 계획은 한 번만 쓴다
+        return r
+
+    def op_golden_update(self, ctx, a):
+        return self._golden_job(ctx, "golden.update_members", [], {}, None, GUPD_OK)
+
+    # 서비스 업데이트·킷 업데이트 확인(설계: design 폴더의 서비스 업데이트 웹 계획서). 웹은 새 로직이 없다 — 기존 CLI(서비스 업데이트 도구·킷 업데이트 --check)를 고정 argv 로 부른다.
+    # 서비스 이름은 service.list(= CLI 가 인자 없이 내는 목록)에 있는 것만 인자로 쓴다. 회원 ID 는 출력에서 가리고, env 값은 mask() 가 가린다 ─────────────────
+    def _sclean(self, s, n=600):
+        """서비스 도구 출력 → 화면용 문구: 마스킹·제어문자 제거·길이 제한 + 회원 ID 가리기(목록을 못 읽으면 마스킹만)."""
+        t = self._text(s, n); rd = self._gredact()
+        return rd.sub("<회원>", t) if rd else t
+
+    def _svc_names(self):
+        """서비스 업데이트 도구 를 인자 없이 실행하면(종료 코드 2) «서비스: a b c» 줄이 나온다. 형식 밖 이름은 버린다. 캐시하지 않는다(적용 사전 검사가 쓴다)."""
+        rc, out, _ = self._tool(self.cfg.service_update, [], 30)
+        rows = [ln for ln in out.splitlines() if ln.startswith("서비스:")]
+        if rc != 2 or len(rows) != 1: raise OpError("tool_failed")
+        return [n for n in rows[0][len("서비스:"):].split() if SVC_RE.fullmatch(n)][:60]
+
+    def op_service_list(self, ctx, a):
+        return {"services": self._svc_names()}
+
+    def op_service_check(self, ctx, a):
+        """서비스 업데이트 도구 <서비스>|--all --check(읽기 전용). 알아본 줄은 표로, 모르는 줄은 unparsed 로 원문 그대로. 45초 캐시."""
+        s = a.get("service")
+        if s is not None and s not in self._svc_names(): raise OpError("no_service")
+        def run():
+            rc, out, err = self._tool(self.cfg.service_update, [s or "--all", "--check"], 120)
+            if rc != 0: raise OpError("tool_failed", detail=self._sclean(out + "\n" + err))
+            d = parse_service_check(out, self._sclean)
+            return {"service": s, "rows": d["services"][:60], "unparsed": d["unparsed"], "rc": rc}
+        return self._rc("scheck:%s" % (s or "*"), SVC_TTL, run)
+
+    def op_service_plan(self, ctx, a):
+        """서비스 업데이트 도구 <서비스>|--all --plan(읽기). 서비스 하나의 계획이 성공했을 때만 30분 동안 적용을 허용하는 기록을 남긴다(--all 계획은 적용 권한을 주지 않는다)."""
+        s = a.get("service")
+        if s is not None and s not in self._svc_names(): raise OpError("no_service")
+        rc, out, err = self._tool(self.cfg.service_update, [s or "--all", "--plan"], 120)
+        ready = s is not None and rc == 0 and "  적용하면:" in out
+        with self.lock:
+            if ready: self.splan[s] = mono() + SPLAN_TTL
+            elif s is not None: self.splan.pop(s, None)
+        return {"service": s, "ok": rc == 0, "ready": ready, "rc": rc, "valid_secs": SPLAN_TTL if ready else 0, "text": self._sclean(out + ("\n" + err if rc else ""), 3000)}
+
+    def _sactive(self):
+        with self.lock: return [j for j in self.jobs.values() if j["op"].startswith("service.") and j["state"] in ("queued", "running")]
+
+    def op_service_jobs(self, ctx, a):
+        """최근 서비스 업데이트 job(최대 6)·정비 락·유효한 계획. 브라우저를 닫았다 다시 열어도 진행 중인 작업을 찾게 한다."""
+        self.jobs_gc(); now = mono()
+        with self.lock:
+            js = [j for j in self.jobs.values() if j["op"].startswith("service.")][-6:]
+            return {"jobs": [{"job": j["id"], "op": j["op"], "state": j["state"], "svc": j.get("svc"), "rc": j["rc"], "why": j["why"], "finished": self._iso(j["finished"])} for j in reversed(js)],
+                    "maint_busy": self._maint_busy(), "plans": sorted(v for v, t in self.splan.items() if t > now)}
+
+    def _recent_backup(self):
+        """상태 수집기(status-collect)가 읽는 백업 결과 파일에 «성공(PASS)·최근 10일 안» 기록이 있는지. 없거나 읽지 못하면 False."""
+        bk = self._collect().get("backup")
+        m = re.match(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})", (bk or {}).get("finished") or "")
+        try: t = calendar.timegm(time.strptime(m[1] + " " + m[2], "%Y-%m-%d %H:%M:%S")) if m else None      # 시간대 표기가 없어 UTC 로 본다(며칠 단위 비교라 충분)
+        except ValueError: t = None
+        return bool(bk) and bk.get("result") == "PASS" and t is not None and 0 <= clock() - t <= BACKUP_MAX_AGE
+
+    def gate_service_apply(self, a):
+        """서비스 적용의 사전 검사(step-up 소비 앞): 확인 문구 → 도구·서비스 목록 → 정비 락 → 진행 중인 작업 → 직전 계획 → 최근 백업 → 디스크."""
+        s = a["service"]
+        if a["confirm"] != s: raise OpError("confirm_mismatch")
+        self._tool_ok(self.cfg.service_update)
+        if s not in self._svc_names(): raise OpError("no_service")
+        if self._maint_busy(): raise OpError("busy", why="maint")
+        if self._sactive(): raise OpError("busy", why="dup")
+        with self.lock:
+            if self.running is not None: raise OpError("busy", why="queue")
+            ok = self.splan.get(s, 0) > mono()
+        if not ok: raise OpError("no_plan")
+        if not self._recent_backup(): raise OpError("no_backup")
+        for p in (self.cfg.golden_disk_path, self.cfg.service_backup_path):
+            try: free = shutil.disk_usage(p).free
+            except OSError: raise OpError("tool_failed")
+            if free < self.cfg.service_min_free_gb * 2**30: raise OpError("low_disk", free_gb=int(free // 2**30), need_gb=self.cfg.service_min_free_gb)
+
+    def op_service_apply(self, ctx, a):
+        """서비스 업데이트 도구 <서비스> --apply 를 백그라운드 job 으로(--all 은 없다). 계획은 한 번만 쓴다."""
+        s = a["service"]
+        r = self._enqueue(ctx, "service.apply", "service", None, [self.cfg.service_update, s, "--apply"], {"service": s},
+                          extra={"timeout": SERVICE_TIMEOUT, "svc": s, "redact": self._gredact(), "allow": None})
+        with self.lock: self.splan.pop(s, None)
+        return r
+
+    # 접속 지역(웹/Caddy 만, 서버 전체 방화벽은 없다): 웹은 새 로직이 없다 — <pfx>-geo 를 고정 argv + --json 으로 부른다. 국가코드·CIDR 은 모양만 여기서 보고 실제 검증은 CLI 가 한다.
+    # «지금 접속이 새 설정에서 허용되는가» 는 CLI(plan)가 평가한다: CLI 는 접속 IP 를 SSH_CONNECTION 환경변수에서 읽으므로, 요청의 src_ip(웹이 아는 클라이언트 IP)를 그 환경변수로 넣어 준다 ─────────────────
+    def _geo_cli(self, args, timeout, env=None):
+        """geo CLI --json -> (rc, JSON dict). 종료 코드 0 성공 · 1 실패 · 2 거부만 정상 응답이고, 그 밖이거나 JSON 이 아니면 tool_failed."""
+        rc, out, err = self._tool(self.cfg.geo, list(args) + ["--json"], timeout, env)
+        try: d = json.loads(out)
+        except ValueError: d = None
+        if rc not in (0, 1, 2) or type(d) is not dict: raise OpError("tool_failed", detail=self._text(out + "\n" + err))
+        return rc, d
+
+    def _geo_status(self):
+        rc, d = self._geo_cli(["status"], 60)
+        if rc != 0 or d.get("mode") not in ("world", "kr", "kr+"): raise OpError("tool_failed", detail=self._text(str(d.get("error", ""))))
+        ccs = lambda l: [c for c in l if type(c) is str and GEO_CC_RE.fullmatch(c)] if type(l) is list else []
+        def nets(l):
+            out = []
+            for c in l if type(l) is list else []:
+                try: out.append(str(ipaddress.ip_network(c, strict=False)))
+                except (ValueError, TypeError): pass
+            return out
+        dd = d["data"] if type(d.get("data")) is dict else {}; sn = d["snippet"] if type(d.get("snippet")) is dict else {}
+        cnt = {k: [self._int(x[0]), self._int(x[1])] for k, x in (dd["countries"].items() if type(dd.get("countries")) is dict else []) if GEO_CC_RE.fullmatch(k) and type(x) is list and len(x) == 2}
+        return {"mode": d["mode"], "countries": ccs(d.get("countries")), "allow_cidrs": nets(d.get("allow_cidrs")),
+                "exempt_sites": [x for x in (d.get("exempt_sites") if type(d.get("exempt_sites")) is list else []) if type(x) is str and SITE_RE.fullmatch(x)][:100],
+                "data": {"present": dd.get("present") is True, "updated": dd["updated"] if type(dd.get("updated")) is str and BK_VAL["started"].fullmatch(dd["updated"]) else None,
+                         "age_days": self._int(dd.get("age_days"), 10**5), "stale": dd.get("stale") is True, "total": self._int(dd.get("total")) or 0, "countries": cnt},
+                "snippet": {"exists": sn.get("exists") is True, "in_sync": sn.get("in_sync") is True},
+                "sites_without_import": [x for x in (d.get("sites_without_import") if type(d.get("sites_without_import")) is list else []) if type(x) is str and SITE_RE.fullmatch(x)][:100],
+                "proxy_warning": d.get("proxy_warning") is True, "problems": [self._text(x, 300) for x in (d.get("problems") if type(d.get("problems")) is list else [])[:10] if type(x) is str], "ok": d.get("ok") is True}
+
+    def op_geo_status(self, ctx, a):
+        return self._geo_status()
+
+    @staticmethod
+    def _geo_mode(a):
+        """-> (모드, 한국 외 국가 목록). kr+ 는 국가가 필요하고 world·kr 은 국가를 받지 않는다."""
+        mode, cs = a["mode"], a.get("countries")
+        if (mode == "kr+") != bool(cs): raise OpError("bad_request")
+        return mode, [c for c in cs.split(",") if c != "KR"] if cs else []
+
+    def _geo_eval(self, a, src_ip):
+        """모드 변경 평가(plan 화면·게이트 공용). blocked: geo_no_data(목록 없음) · geo_stale(낡음) · geo_self_blocked(좁히는 방향인데 지금 접속이 새 설정에서 허용되지 않거나 판정 불가) · None."""
+        mode, extra = self._geo_mode(a); st = self._geo_status(); blocked = plan = None
+        new = None if mode == "world" else set(extra) | {"KR"}
+        cur = None if st["mode"] == "world" else set(st["countries"])
+        narrowing = new is not None and (cur is None or not new >= cur)
+        if mode != "world" and not st["data"]["present"]: blocked = "geo_no_data"
+        else:
+            rc, d = self._geo_cli(["plan", "web", mode] + (["--countries", a["countries"]] if a.get("countries") else []), 90, {"SSH_CONNECTION": "%s 0 %s 0" % (src_ip, src_ip)})
+            if rc != 0: raise OpError("rejected", detail=self._text(str(d.get("error", ""))))
+            ca, ip = d.get("client_allowed"), d.get("client_ip")
+            try: ip = ipaddress.ip_address(ip).compressed
+            except (ValueError, TypeError): ip = None
+            plan = {"client_ip": ip, "client_allowed": ca if type(ca) is bool else None, "needs_download": d.get("needs_download") is True}
+            if mode != "world" and st["data"]["stale"]: blocked = "geo_stale"
+            elif narrowing and plan["client_allowed"] is not True: blocked = "geo_self_blocked"
+        return {"from": st["mode"], "to": mode, "countries": sorted(new) if new else [], "narrowing": narrowing, "blocked": blocked, **(plan or {"client_ip": None, "client_allowed": None, "needs_download": True})}
+
+    def op_geo_plan(self, ctx, a):
+        return self._geo_eval(a, ctx["src_ip"])
+
+    def _geo_active(self):
+        with self.lock: return [j for j in self.jobs.values() if j["op"].startswith("geo.") and j["state"] in ("queued", "running")]
+
+    def _geo_gate(self):
+        """접속 지역 변경 공통 사전 검사: 도구 · 진행 중인 geo 작업(대역 목록 갱신 중에는 설정을 바꾸지 않는다)."""
+        self._tool_ok(self.cfg.geo)
+        if self._geo_active(): raise OpError("busy", why="dup")
+
+    def gate_geo_set(self, a, ctx):
+        self._geo_gate(); e = self._geo_eval(a, ctx["src_ip"])
+        if e["blocked"]: raise OpError(e["blocked"], **({"client_ip": e["client_ip"]} if e["blocked"] == "geo_self_blocked" else {}))
+
+    def gate_geo_list(self, a):
+        self._geo_gate()
+        for k in ("cidr",):
+            if k in a:
+                try: ipaddress.ip_network(a[k], strict=False)
+                except ValueError: raise OpError("bad_request")
+
+    def _geo_apply(self, tail):
+        rc, d = self._geo_cli(tail, 180); text = self._text(str(d.get("message", d.get("error", ""))), 300)
+        if rc == 2: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        return {"message": text, "reloaded": d.get("reloaded") is True}
+
+    def op_geo_set(self, ctx, a):
+        mode, _ = self._geo_mode(a)
+        return self._geo_apply(["set", "web", mode] + (["--countries", a["countries"]] if a.get("countries") else []))
+
+    def gate_geo_refresh(self, a):
+        self._geo_gate()
+        if self._maint_busy(): raise OpError("busy", why="maint")
+        with self.lock:
+            if self.running is not None: raise OpError("busy", why="queue")
+
+    def op_geo_refresh(self, ctx, a):
+        return self._enqueue(ctx, "geo.refresh", "geo", None, [self.cfg.geo, "refresh"], {}, extra={"timeout": GEO_TIMEOUT})
+
+    def op_geo_jobs(self, ctx, a):
+        self.jobs_gc()
+        with self.lock:
+            js = [j for j in self.jobs.values() if j["op"].startswith("geo.")][-6:]
+            return {"jobs": [{"job": j["id"], "op": j["op"], "state": j["state"], "rc": j["rc"], "why": j["why"], "finished": self._iso(j["finished"])} for j in reversed(js)], "maint_busy": self._maint_busy()}
+
+    # 서버 전체(B, SSH 포함) 접속 지역: 웹은 새 로직이 없다 — <pfx>-geo 의 server 명령을 고정 argv + --json 으로 부른다. --console-ok 는 웹에서 절대 넘기지 않는다(CLI 전용).
+    # «내 접속 허용» 은 두 IP 로 각각 평가한다: 웹이 아는 브라우저 IP(요청 src_ip) 와 관리자가 SSH 로 접속할 IP(입력 또는 «같다» 확인). 둘 다 새 허용 집합에 있을 때만 좁히는 변경을 허용 ─────────
+    def _geo_srv_deadline(self):
+        """확정 대기 중이면 (deadline epoch, 남은 초). CLI 의 status 는 deadline 을 주지 않아 CLI 가 쓰는 pending.json 을 읽기 전용으로 읽는다(root 도우미만 읽을 수 있다). 못 읽으면 (None, None)."""
+        try:
+            fd = os.open(self.cfg.geo_server_state, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            with os.fdopen(fd, "rb") as f: dl = json.loads(f.read(4096))["deadline"]
+        except (OSError, ValueError, KeyError, TypeError): return None, None
+        if type(dl) not in (int, float) or not 0 < dl < 4e9: return None, None
+        return int(dl), max(0, int(dl - clock()))
+
+    def _geo_server_status(self):
+        rc, d = self._geo_cli(["status"], 60); s = d.get("server")
+        if rc != 0 or type(s) is not dict or s.get("mode") not in ("world", "kr", "kr+"): raise OpError("tool_failed", detail=self._text(str(d.get("error", ""))))
+        ccs = [c for c in s["countries"] if type(c) is str and GEO_CC_RE.fullmatch(c)] if type(s.get("countries")) is list else []
+        pp, ports = s.get("protected_ports"), None
+        if type(pp) is dict:
+            try: ports = {"input": self._ports(pp.get("input")), "forward": self._ports(pp.get("forward")), GEO_DK: pp.get(GEO_DK) is True}
+            except ValueError: ports = None
+        tri = lambda k: s[k] if type(s.get(k)) is bool else None
+        pend = s.get("pending") is True; dl, rem = self._geo_srv_deadline() if pend else (None, None)
+        probs = d.get("problems") if type(d.get("problems")) is list else []
+        return {"mode": s["mode"], "countries": ccs, "table_exists": s.get("table_exists") is True, "pending": pend, "timer_pending": s.get("timer_pending") is True,
+                "ssh_port_conflict": s.get("ssh_port_conflict") is True, "protected_ports": ports, "elements": self._int(s.get("elements")), "in_sync": tri("in_sync"),
+                "server_allow_pending": tri("server_allow_pending"), "deadline": dl, "remaining": rem,
+                "problems": [self._text(x, 300) for x in probs[:20] if type(x) is str and x.startswith("서버 전체")][:6]}
+
+    def op_geo_server_status(self, ctx, a):
+        return self._geo_server_status()
+
+    def _geo_srv_args(self, a):
+        """-> (모드, 한국 외 국가, 제한 시간(초), SSH IP 또는 None). 형식만 본다(국가·모드 조합은 _geo_mode, 실제 검증은 CLI)."""
+        mode, extra = self._geo_mode(a)
+        if "ssh_ip" in a and "same_ip" in a: raise OpError("bad_request")
+        sip = None
+        if "ssh_ip" in a:
+            try: sip = ipaddress.ip_address(a["ssh_ip"]).compressed
+            except ValueError: raise OpError("bad_request")
+        return mode, extra, int(a.get("timeout", GEO_SRV_TMO)), sip
+
+    def _geo_srv_plan_cli(self, mode, a, tmo, ip):
+        """plan server 를 ip 를 접속 IP(SSH_CONNECTION)로 하여 한 번 평가 → 정리된 dict. client_ip 가 우리가 넣은 것과 다르면(who 와 불일치 등) 판정 불가(None)."""
+        rc, d = self._geo_cli(["plan", "server", mode] + (["--countries", a["countries"]] if a.get("countries") else []) + ["--timeout", str(tmo)], 90, {"SSH_CONNECTION": "%s 0 %s 0" % (ip, ip)})
+        if d.get("plan") is not True: raise OpError("rejected", detail=self._text(str(d.get("error", ""))))
+        errs = [self._text(x, 300) for x in (d["errors"] if type(d.get("errors")) is list else [])[:10] if type(x) is str]
+        if (rc == 0) != (not errs): raise OpError("tool_failed")
+        ca = d.get("client_allowed")
+        try: ci = ipaddress.ip_address(d.get("client_ip")).compressed
+        except (ValueError, TypeError): ci = None
+        bp = d.get("blocked_ports") if type(d.get("blocked_ports")) is dict else {}
+        try: bp = {k: self._ports(bp.get(k, [])) for k in ("input", "forward")}
+        except ValueError: bp = {"input": [], "forward": []}
+        return {"allowed": ca if type(ca) is bool and ci == ip else None, "errors": errs, "narrowing": d.get("narrowing") is True, "elements": self._int(d.get("elements")),
+                "blocked_ports": bp, GEO_DK: d.get(GEO_DK) is True, "list_missing": d.get("list_missing") is True}
+
+    def _geo_srv_eval(self, a, src_ip):
+        """서버 전체 변경 평가(plan 화면·게이트 공용, 아무것도 바꾸지 않음). blocked: geo_pending · busy_ssh · geo_no_data · geo_stale · geo_cli_only · geo_self_blocked(좁히는데 두 IP 중 하나라도 불허/판정 불가/SSH IP 없음) · rejected · None."""
+        mode, extra, tmo, sip = self._geo_srv_args(a); st = self._geo_status(); sv = self._geo_server_status()
+        out = {"from": sv["mode"], "to": mode, "countries": sorted(set(extra) | {"KR"}) if mode != "world" else [], "narrowing": False, "timeout": tmo, "blocked": None, "errors": [], "ips": [],
+               "blocked_ports": {"input": [], "forward": []}, GEO_DK: None, "elements": None, "ssh_ip_missing": False}
+        if sv["pending"]: out["blocked"] = "geo_pending"
+        elif sv["ssh_port_conflict"]: out["blocked"] = "busy_ssh"
+        elif mode != "world" and not st["data"]["present"]: out["blocked"] = "geo_no_data"
+        elif mode != "world" and st["data"]["stale"]: out["blocked"] = "geo_stale"
+        else:
+            p = self._geo_srv_plan_cli(mode, a, tmo, src_ip); errs = list(p["errors"])
+            out.update(narrowing=p["narrowing"], blocked_ports=p["blocked_ports"], **{GEO_DK: p[GEO_DK]}, elements=p["elements"])
+            out["ips"] = [{"role": "browser", "ip": src_ip, "allowed": p["allowed"]}]
+            if mode != "world" and p["narrowing"]:
+                if sip is None and "same_ip" not in a: out["ssh_ip_missing"] = True
+                else:
+                    sip = sip or src_ip
+                    if sip == src_ip: out["ips"].append({"role": "ssh", "ip": sip, "allowed": p["allowed"]})
+                    else:
+                        p2 = self._geo_srv_plan_cli(mode, a, tmo, sip); errs += [x for x in p2["errors"] if x not in errs]
+                        out["ips"].append({"role": "ssh", "ip": sip, "allowed": p2["allowed"]})
+            out["errors"] = errs
+            if any("ADMIN_CIDRS" in x for x in errs): out["blocked"] = "geo_cli_only"
+            elif out["ssh_ip_missing"] or any(i["allowed"] is not True for i in out["ips"] if mode != "world" and p["narrowing"]): out["blocked"] = "geo_self_blocked"
+            elif errs: out["blocked"] = "rejected"
+        return out
+
+    def op_geo_server_plan(self, ctx, a):
+        return self._geo_srv_eval(a, ctx["src_ip"])
+
+    def gate_geo_server_set(self, a, ctx):
+        """step-up 을 소비하기 전의 검사: 도구 · geo 작업 중복 · 확정 대기 중복 · ssh-port 진행 중 · 대역 목록 · 두 IP · CLI 거부 · 확인 문구."""
+        self._geo_gate(); e = self._geo_srv_eval(a, ctx["src_ip"]); b = e["blocked"]
+        if b == "busy_ssh": raise OpError("busy", why="ssh")
+        if b == "rejected": raise OpError("rejected", detail="; ".join(e["errors"])[:600])
+        if b == "geo_self_blocked": raise OpError(b, client_ip=ctx["src_ip"], ips=e["ips"], ssh_ip_missing=e["ssh_ip_missing"])
+        if b: raise OpError(b)
+        if e["narrowing"] and a.get("confirm") != GEO_SRV_CONFIRM: raise OpError("geo_confirm")
+
+    def op_geo_server_set(self, ctx, a):
+        mode, _, tmo, _ = self._geo_srv_args(a)
+        rc, d = self._geo_cli(["set", "server", mode] + (["--countries", a["countries"]] if a.get("countries") else []) + ["--timeout", str(tmo)], 150, {"SSH_CONNECTION": "%s 0 %s 0" % (ctx["src_ip"], ctx["src_ip"])})
+        text = self._text(str(d.get("message", d.get("error", ""))), 300)
+        if rc == 2: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        pend = d.get("pending") is True; t = d.get("timeout"); dl, rem = self._geo_srv_deadline() if pend else (None, None)
+        return {"message": text, "pending": pend, "timeout": t if pend and type(t) is int and 30 <= t <= 900 else None, "deadline": dl, "remaining": rem}
+
+    def _geo_srv_simple(self, tail):
+        rc, d = self._geo_cli(tail, 90); text = self._text(str(d.get("message", d.get("error", ""))), 300)
+        if rc == 2: raise OpError("rejected", detail=text)
+        if rc != 0: raise OpError("tool_failed", detail=text)
+        return {"message": text}
+
+    def gate_geo_server_confirm(self, a):
+        self._tool_ok(self.cfg.geo); sv = self._geo_server_status()
+        if not (sv["pending"] and sv["timer_pending"]): raise OpError("wrong_state")      # 대기가 없거나 이미 타이머가 끝났다(rollback 으로 정리)
+
+    def gate_geo_server_cancel(self, a):
+        self._tool_ok(self.cfg.geo)
+        if not self._geo_server_status()["pending"]: raise OpError("wrong_state")
+
+    def gate_geo_server_rollback(self, a):
+        self._tool_ok(self.cfg.geo); sv = self._geo_server_status()
+        if sv["pending"] or not (sv["mode"] != "world" or sv["table_exists"]): raise OpError("wrong_state")      # 대기 중이면 cancel(step-up 없음), 풀 제한이 없으면 할 일 없음
+
+    def op_kit_check(self, ctx, a):
+        """<pfx>-update --check(읽기 전용). 네트워크 실패·조회 불가는 오류가 아니라 state=unknown(«확인 못 함»)."""
+        self._tool_ok(self.cfg.kit_update)
+        try: rc, out, err = self._tool(self.cfg.kit_update, ["--check"], 150)
+        except OpError as e:
+            if e.code != "tool_failed": raise
+            return {"state": "unknown", "current": None, "latest": None, "changes": [], "rc": None, "text": "도구가 시간 안에 끝나지 않았거나 실행하지 못했습니다."}
+        cur = new = None; same = False; block = None; ch = []
+        for ln in out.splitlines():
+            t = ln.strip(); m, m2 = re.fullmatch(r"안내: 현재 버전 (\S+) · 받을 릴리스 \S+", t), re.fullmatch(r"안내: (\S+) → (\S+)", t)
+            if m and KIT_VER_RE.fullmatch(m[1]): cur = m[1]
+            elif m2 and KIT_VER_RE.fullmatch(m2[1]) and KIT_VER_RE.fullmatch(m2[2]): cur, new = m2[1], m2[2]
+            elif t.startswith("안내: 이미 최신 버전("):
+                m3 = re.fullmatch(r"안내: 이미 최신 버전\((\S+)\)입니다.*", t); same = bool(m3 and KIT_VER_RE.fullmatch(m3[1])); cur = m3[1] if same else cur
+            elif t.startswith("=") and "변경 내역" in t: block = True
+            elif block and re.fullmatch(r"=+", t): block = False
+            elif block and len(ch) < 80: ch.append(self._sclean(ln.rstrip(), 200))
+        state = "unknown" if rc != 0 else "new" if new else "same" if same else "unknown"
+        return {"state": state, "current": cur, "latest": new or (cur if state == "same" else None), "changes": ch if state == "new" else [], "rc": rc,
+                "text": self._sclean(out + "\n" + err, 800) if state == "unknown" else ""}
+
     def op_job_status(self, ctx, a):
         self.jobs_gc()
         with self.lock:
             j = self.jobs.get(a["job"])
             if j is None: raise OpError("not_found")
-            return {"state": j["state"], "log": "".join(j["log"]), "rc": j["rc"], "why": j["why"], "secret_ready": j["secret"] is not None, "kind": j["kind"], "op": j["op"], "member": j["id_"]}
+            return {"state": j["state"], "log": "".join(j["log"]), "rc": j["rc"], "why": j["why"], "secret_ready": j["secret"] is not None, "kind": j["kind"], "op": j["op"], "member": j["id_"], "ver": j.get("ver"), "svc": j.get("svc")}
 
     def op_job_secret(self, ctx, a):
         """비밀을 «한 번만» 돌려주고 즉시 지운다. 기록(감사)이 먼저 — 기록 실패면 비밀을 꺼내지 않는다."""
@@ -1268,6 +1798,7 @@ def register_builtin(ops):
     ops["status.overview"] = OpSpec(lambda c, x, a: c.op_status_overview(x, a), event="view")
     ops["status.doctor"] = OpSpec(lambda c, x, a: c.op_doctor_get(x, a), event="view")
     ops["status.doctor.refresh"] = OpSpec(lambda c, x, a: c.op_doctor_refresh(x, a), event=None)
+    ops["setup.check"] = OpSpec(lambda c, x, a: c.op_setup_check(x, a), event="view")      # 첫 설정 점검(읽기 전용·step-up 없음)
     ops["audit.tail"] = OpSpec(lambda c, x, a: c.op_audit_tail(x, a), event="view")
     SITE, APPA, DBID = {"id": Arg(str)}, {"app": Arg(str, APP_RE)}, {"id": Arg(str)}
     ops["site.status"] = OpSpec(lambda c, x, a: c.op_site_status(x, a), event="view")
@@ -1281,6 +1812,41 @@ def register_builtin(ops):
     ops["db.policy"] = OpSpec(lambda c, x, a: c.op_db_policy(x, a), event="view")
     ops["db.create"] = OpSpec(lambda c, x, a: c.op_db_setup(x, a, False), DBID, heavy=True, check=lambda c, a: c.gate_db(a, False))
     ops["db.rotate"] = OpSpec(lambda c, x, a: c.op_db_setup(x, a, True), DBID, stepup=True, heavy=True, check=lambda c, a: c.gate_db(a, True))
+    # Golden(설계: design/golden-web-plan.md): 읽기는 step-up 없음, rc·promote·update_members 는 step-up + 사전 검사(정비 락 idle·진행 중 Golden 작업 없음, 각자의 게이트). 버전은 X.Y.Z 만
+    GV = {"version": Arg(str, GVER_RE)}
+    ops["golden.check"] = OpSpec(lambda c, x, a: c.op_golden_check(x, a), event="view")
+    ops["golden.members"] = OpSpec(lambda c, x, a: c.op_golden_members(x, a), event="view")
+    ops["golden.progress"] = OpSpec(lambda c, x, a: c.op_golden_progress(x, a), GV, event="view")
+    ops["golden.jobs"] = OpSpec(lambda c, x, a: c.op_golden_jobs(x, a), event="view")
+    ops["golden.promote.plan"] = OpSpec(lambda c, x, a: c.op_golden_plan(x, a), GV)
+    ops["golden.rc"] = OpSpec(lambda c, x, a: c.op_golden_rc(x, a), {"version": Arg(str, GVER_RE, required=False)}, stepup=True, check=lambda c, a: c.gate_golden_rc(a))
+    ops["golden.promote"] = OpSpec(lambda c, x, a: c.op_golden_promote(x, a), dict(GV, confirm=Arg(str)), stepup=True, check=lambda c, a: c.gate_golden_promote(a))
+    ops["golden.update_members"] = OpSpec(lambda c, x, a: c.op_golden_update(x, a), {"confirm": Arg(str)}, stepup=True, check=lambda c, a: c.gate_golden_update(a))
+    # 서비스 업데이트(설계: design/service-update-web-plan.md): 읽기·계획은 step-up 없음, 적용은 step-up + 서비스 이름 재입력 + 게이트. 킷 업데이트는 확인만(적용 없음)
+    SV, SVO = {"service": Arg(str, SVC_RE)}, {"service": Arg(str, SVC_RE, required=False)}
+    ops["service.list"] = OpSpec(lambda c, x, a: c.op_service_list(x, a), event="view")
+    ops["service.check"] = OpSpec(lambda c, x, a: c.op_service_check(x, a), SVO, event="view")
+    ops["service.plan"] = OpSpec(lambda c, x, a: c.op_service_plan(x, a), SVO)
+    ops["service.jobs"] = OpSpec(lambda c, x, a: c.op_service_jobs(x, a), event="view")
+    ops["service.apply"] = OpSpec(lambda c, x, a: c.op_service_apply(x, a), dict(SV, confirm=Arg(str)), stepup=True, check=lambda c, a: c.gate_service_apply(a))
+    # 접속 지역(설계: design/geo-access.md 단계 2, 웹/Caddy 만): 읽기·미리보기는 step-up 없음, 변경은 step-up + 사전 검사. 모드 변경은 «내 접속 허용» 게이트(좁히는 방향)와 대역 목록 게이트를 통과해야 한다
+    GM, GC = {"mode": Arg(str, GEO_MODE_RE), "countries": Arg(str, GEO_CCS_RE, required=False)}, {"cidr": Arg(str, GEO_CIDR_RE)}
+    ops["geo.status"] = OpSpec(lambda c, x, a: c.op_geo_status(x, a), event="view")
+    ops["geo.jobs"] = OpSpec(lambda c, x, a: c.op_geo_jobs(x, a), event="view")
+    ops["geo.plan"] = OpSpec(lambda c, x, a: c.op_geo_plan(x, a), GM)
+    ops["geo.set"] = OpSpec(lambda c, x, a: c.op_geo_set(x, a), GM, stepup=True, heavy=True, check=lambda c, a, x: c.gate_geo_set(a, x), ctx_check=True)
+    for op, tail, sch in (("geo.allow", "allow", GC), ("geo.unallow", "unallow", GC), ("geo.exempt", "exempt", {"site": Arg(str, SITE_RE)}), ("geo.unexempt", "unexempt", {"site": Arg(str, SITE_RE)})):
+        ops[op] = OpSpec((lambda tail: lambda c, x, a: c._geo_apply([tail, a.get("cidr") or a["site"]]))(tail), sch, stepup=True, heavy=True, check=lambda c, a: c.gate_geo_list(a))
+    ops["geo.refresh"] = OpSpec(lambda c, x, a: c.op_geo_refresh(x, a), stepup=True, check=lambda c, a: c.gate_geo_refresh(a))
+    # 서버 전체(B, SSH 포함): 읽기·미리보기는 step-up 없음. 좁히는 set 은 «확정 대기» 로 들어가고 confirm(step-up + 새 SSH 접속 확인 체크)으로만 확정. 대기 중 되돌리기(cancel)는 step-up 없음(안전한 방향), 확정된 제한을 푸는 rollback·world 는 step-up
+    GS = dict(GM, timeout=Arg(str, TMO_RE, required=False), ssh_ip=Arg(str, GEO_IP_RE, required=False), same_ip=Arg(str, re.compile(r"1"), required=False))
+    ops["geo.server.status"] = OpSpec(lambda c, x, a: c.op_geo_server_status(x, a), event="view")
+    ops["geo.server.plan"] = OpSpec(lambda c, x, a: c.op_geo_server_plan(x, a), GS)
+    ops["geo.server.set"] = OpSpec(lambda c, x, a: c.op_geo_server_set(x, a), dict(GS, confirm=Arg(str, required=False)), stepup=True, heavy=True, check=lambda c, a, x: c.gate_geo_server_set(a, x), ctx_check=True)
+    ops["geo.server.confirm"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["confirm", "server"]), {"ssh_ok": Arg(str, re.compile(r"1"))}, stepup=True, heavy=True, check=lambda c, a: c.gate_geo_server_confirm(a))
+    ops["geo.server.cancel"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["rollback", "server"]), check=lambda c, a: c.gate_geo_server_cancel(a))
+    ops["geo.server.rollback"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["rollback", "server"]), stepup=True, heavy=True, check=lambda c, a: c.gate_geo_server_rollback(a))
+    ops["kit.check"] = OpSpec(lambda c, x, a: c.op_kit_check(x, a), heavy=True, event="view")
     ops["job.status"] = OpSpec(lambda c, x, a: c.op_job_status(x, a), {"job": Arg(str, JOB_RE)}, event="view")
     ops["job.secret"] = OpSpec(lambda c, x, a: c.op_job_secret(x, a), {"job": Arg(str, JOB_RE)}, event=None)
 
@@ -1389,6 +1955,7 @@ def parse_args(argv):
     ap.add_argument("--site-caddy", default="/usr/local/sbin/@@PFX@@-site-caddy"); ap.add_argument("--app-sync", default="/usr/local/sbin/@@PFX@@-app-sync")
     ap.add_argument("--member-db-setup", default="/usr/local/sbin/@@PFX@@-member-db-setup", help="소스 usr/local/sbin 의 실제 파일(렌더·20 단계가 /usr/local/sbin 에 복사) — 심볼릭 링크는 신뢰 검사에서 거부됨")
     ap.add_argument("--maintenance", default="/usr/local/sbin/@@PFX@@-maintenance"); ap.add_argument("--doctor", default="/usr/local/sbin/@@PFX@@-doctor")
+    ap.add_argument("--setup-check", default="/usr/local/sbin/@@PFX@@-setup-check")
     ap.add_argument("--member-update-all", default="/opt/@@PFX@@/scripts/@@PFX@@-member-update-all", help="실제 파일(/usr/local/bin 쪽은 심볼릭 링크)")
     ap.add_argument("--published", default="/var/lib/@@PFX@@/published.json"); ap.add_argument("--db-policy", default="/var/lib/@@PFX@@/db-policy.json")
     ap.add_argument("--onboarding-seal", default="/opt/@@PFX@@/scripts/@@PFX@@-onboarding-seal")
@@ -1396,6 +1963,15 @@ def parse_args(argv):
     ap.add_argument("--reserved-ids", help="예약 ID 목록 파일(없으면 member.add 는 닫힘)")
     ap.add_argument("--archive-root", default="/srv/@@PFX@@/archives/members", help="아카이브 폴더(root 0700) — 내려받기가 여기서 파일을 연다")
     ap.add_argument("--maint-lock", default="/run/@@PFX@@-maintenance.lock")
+    ap.add_argument("--golden", default="/usr/local/sbin/@@PFX@@-golden", help="Golden 운영 도구(check·rc·progress·promote 를 /usr/local/sbin/@@PFX@@-golden-<서브명령> 으로 넘긴다)")
+    ap.add_argument("--golden-disk-path", default="/var/lib/docker", help="RC 시작 전 디스크 여유를 재는 경로(이미지 저장소)")
+    ap.add_argument("--golden-min-free-gb", type=int, default=60, help="RC 시작에 필요한 최소 여유(GiB) — docs/GOLDEN.md 의 권장값")
+    ap.add_argument("--service-update", default="/usr/local/sbin/@@PFX@@-service-update", help="compose 서비스 업데이트 도구(점검·계획·적용)")
+    ap.add_argument("--geo", default="/usr/local/sbin/@@PFX@@-geo", help="접속 지역(웹/Caddy) 도구 — 웹은 status·plan·set·allow·unallow·exempt·unexempt·refresh 만 부른다")
+    ap.add_argument("--geo-server-state", default="/var/lib/@@PFX@@/geo-server/pending.json", help="서버 전체 접속 지역의 확정 대기 상태 파일(geo 도구가 쓴다) — 남은 시간(deadline)을 읽기 전용으로만 읽는다")
+    ap.add_argument("--kit-update", default="/usr/local/sbin/@@PFX@@-update", help="킷 업데이트 도구 — 웹은 --check 만 부른다")
+    ap.add_argument("--service-backup-path", default="/var/backups", help="서비스 적용 전 디스크 여유를 재는 두 번째 경로(백업이 쌓이는 곳)")
+    ap.add_argument("--service-min-free-gb", type=int, default=10, help="서비스 적용에 필요한 최소 여유(GiB) — 이미지 저장소와 백업 경로 각각")
     ap.add_argument("--pam-service", default="@@PFX@@-admin")
     ap.add_argument("--max-conn", type=int, default=32)
     ap.add_argument("--deadline", type=float, default=10.0, help="요청 한 줄을 읽는 총 시간(초)")

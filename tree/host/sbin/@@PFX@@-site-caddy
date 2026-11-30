@@ -93,7 +93,7 @@ add|remove)
   trap 'undo' ERR
   if [[ $act == add ]]; then
     grep -qF "$CADDY_DIR/geo-allow.caddy" "$F" || { echo "Caddyfile 에 geo-allow.caddy import 가 없음(geo_allow 스니펫 필요)" >&2; false; }
-    printf '%s\n' "# @@PFX@@-site-caddy: $m (자동 생성 — 직접 수정하지 말 것)" "$m.$DOMAIN {" "	import access_log" "	import geo_allow" "	handle @allowed {" \
+    printf '%s\n' "# @@PFX@@-site-caddy: $m (자동 생성 — 직접 수정하지 말 것)" "$m.$DOMAIN {" "	import access_log" "	import geo_allow" "	import @@PFX@@_geo" "	handle @allowed {" \
       "		reverse_proxy 127.0.0.1:$port" "	}" "	respond 403" "}" > "$MF.new"
     mv -f "$MF.new" "$MF"; chmod 644 "$MF"
   else

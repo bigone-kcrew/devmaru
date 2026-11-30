@@ -12,6 +12,17 @@ install -d -m 0755 "$C/members.d" "$C/sites.d" "$C/apps.d" /var/log/caddy
 	@allowed remote_ip 0.0.0.0/0 ::/0
 }
 X
+# 접속 지역 제한 스니펫 — Caddyfile 과 멤버 사이트 블록이 import 한다. 기본(world)은 아무도 막지 않는 형태(내용은 $PFX-geo 가 만드는 것과 같아야 한다)
+[ -e "$C/$PFX-geo.caddy" ] || cat > "$C/$PFX-geo.caddy" <<X
+# $PFX-geo 가 만든 파일 — 직접 고치지 마세요(site.env 의 GEO_* 와 $PFX-geo set 으로 바꿉니다)
+# mode=world (제한 없음)
+(${PFX}_geo) {
+	@geo_denied not remote_ip 0.0.0.0/0 ::/0
+	handle @geo_denied {
+		respond "접속 지역 제한" 403
+	}
+}
+X
 [ -e "$C/$PFX-shared.caddy" ] || : > "$C/$PFX-shared.caddy"
 [ -e "$C/$PFX-link.caddy" ] || : > "$C/$PFX-link.caddy"   # 회원 안내 1회 열람 링크 연결 조각(53 단계가 채운다)
 chown caddy:caddy /var/log/caddy 2>/dev/null || true

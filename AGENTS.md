@@ -36,6 +36,7 @@
 |---|---|
 | `sudo <접두어>-doctor --json` | 전체 상태 점검 결과를 JSON 으로 (`status`, `warnings`, `checks[]`) |
 | `sudo <접두어>-doctor` | 같은 점검을 사람이 읽기 쉬운 형식으로 |
+| `sudo <접두어>-setup-check [--json]` | 설치 후 첫 설정(회원·TOTP·메일·백업 등)을 끝냈는지 확인(✅·⬜·⚠·❔). 읽기 전용, 비밀 비출력. 종료 코드 0 · 3(할 일·문제 있음) |
 | `sudo <접두어>-member-status <ID>` | 회원 계정 · DB 상태 |
 | `sudo <접두어>-member-tmux-status` | 회원 tmux 세션 유무(집계) |
 | `sudo <접두어>-member-update-all --check` | 회원 Golden 갱신 사전 점검 |
@@ -61,17 +62,20 @@
 |---|---|
 | `<접두어>-member-remove` | 계정·컨테이너·DB 보관 처리 — **되돌릴 수 없음** |
 | `<접두어>-update` · `<접두어>-member-update-all` | 서비스 재적용 · 회원 컨테이너 재생성(작업 중 세션 영향) |
+| `<접두어>-golden rc\|promote` (웹 «Golden» 탭의 RC 시작·승격·회원 컨테이너 갱신 포함) | RC 는 수십 분·디스크 다량 사용, 승격은 stable 포인터 이동, 회원 갱신은 컨테이너 재생성. 웹에서는 TOTP step-up + 정비 락 idle·진행 중 Golden 작업 없음·(승격) 직전 `--plan` 성공·(갱신) `member-update-all --json` READY 일 때만, 강제 옵션 없음 |
 | `<접두어>-member-tmux-kill-all` | 회원의 실행 중 작업 강제 종료 |
 | `<접두어>-member-suspend suspend\|resume` | 회원의 SSH·컨테이너·파일·DB·공개를 막거나 되살림(열린 세션 종료) |
 | `<접두어>-member-lifecycle request-delete\|final-delete` | 삭제 요청(정지 + 아카이브) · **최종 삭제는 되돌릴 수 없음** |
 | `<접두어>-member-archive create\|delete` | 회원 데이터 아카이브 생성(큰 디스크·시간 사용) · 아카이브 삭제 |
 | `<접두어>-member-limits set\|reset` | 회원 컨테이너 메모리·CPU 한도 변경(사용량 아래로 줄이면 작업이 죽을 수 있음) |
 | `<접두어>-ssh-port apply\|confirm\|rollback` | **SSH 접속 포트 변경 — 잘못하면 서버에 접속할 수 없게 됨**(콘솔 접근 필요) |
+| `<접두어>-geo set web\|allow\|unallow\|exempt\|refresh\|apply` | 웹 접속 지역 제한 변경 — 허용 대역이 틀리면 정상 사용자(관리자 포함)가 웹에 접속하지 못함(`ADMIN_CIDRS`·사설망은 항상 허용). `status`·`plan`·`refresh --plan` 은 읽기 전용. 웹 «접속 지역» 탭 위쪽 영역(웹/Caddy 만)의 모드 변경·예외 IP·사이트 예외·대역 목록 갱신도 같음 — 웹에서는 TOTP step-up + 사전 검사(진행 중인 geo 작업 없음, kr 계열은 대역 목록이 있고 30일 안, **허용 범위를 좁히는 변경은 `plan` 이 «지금 접속 허용» 일 때만**)를 통과해야 하고 목록 갱신은 백그라운드 job |
+| `<접두어>-geo set server\|rollback server\|confirm server\|apply server` | **서버 전체(SSH 포함) 접속 지역 제한 — 접속 불가 위험, 콘솔 접근 필요.** 좁히는 변경은 제한 시간(기본 120초) 안에 새 접속을 확인하고 `confirm server`, 없으면 자동 롤백. 허용 대역에 내 접속 IP·`ADMIN_CIDRS` 가 있어야 하고(우회 옵션 없음) `ssh-port` 진행 중에는 거부. `status`·`plan server` 는 읽기 전용. 웹 «접속 지역» 탭의 «서버 전체(SSH 포함)» 영역도 같음 — TOTP step-up + 사전 검사(확정 대기·ssh-port·geo 작업 중복 없음, 대역 목록, **브라우저 IP 와 «SSH 로 접속할 내 IP» 둘 다 새 허용 집합에 있을 때만**, 확인 문구 «서버 전체 제한»), 좁히면 «확정 대기»(웹 기본 300초) 후 새 SSH 접속 확인 체크 + step-up 으로 확정, 대기 중 되돌리기는 step-up 없음, `--console-ok` 는 웹에 없음(`ADMIN_CIDRS` 비면 CLI 로) |
 | `<접두어>-member-db-setup --rotate` | DB 암호 교체(기존 앱이 끊길 수 있음) |
 | `<접두어>-mcp-remote enable/disable` | 회원에게 보이는 서비스 변경 |
-| `<접두어>-service-update … --apply` | 서비스 재시작(실패 시 자동 롤백) |
+| `<접두어>-service-update … --apply` (웹 «서비스» 탭의 «업데이트» 포함) | 서비스 재시작(실패 시 자동 롤백, DB 데이터는 자동 복원 안 됨). 웹에서는 TOTP step-up + 서비스 이름 재입력 + 정비 락 idle·진행 중 서비스 업데이트 없음·직전 `--plan` 성공(30분·1회)·최근 백업 기록·디스크 여유일 때만, 서비스는 한 번에 하나(`--all` 적용 없음). 웹 «킷 업데이트 확인» 은 `update --check` 만(읽기 전용, 킷 적용은 웹에서 하지 않음) |
 | `<접두어>-restore apply …` · `<접두어>-migrate import --apply` | 현재 데이터를 덮어씀 — **에이전트 sudo 허용 목록에 없음** |
-| `<접두어>-firewall apply` · `rollback` | 접속 차단 위험(`confirm` 필요) |
+| `<접두어>-firewall apply` · `rollback` · `off` | 접속 차단 위험(`confirm` 필요) · `off` 는 방화벽을 꺼 접속·도커 게시 포트 노출이 바뀜 |
 | `<접두어>-agent-key add/remove/expire` · `<접두어>-agent-setup remove` | 에이전트 접근 권한 변경 |
 | `<접두어>-migrate export` | 비밀이 든 암호 묶음 생성 |
 | `devmaru-install` (`--plan` 제외) · 설정 파일 수정 | 서버 전체 변경 |

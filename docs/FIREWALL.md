@@ -6,7 +6,8 @@
 sudo <접두어>-firewall plan                 # 넣을 규칙·현재 SSH 접속 점검·막힐 포트(기본, 아무것도 바꾸지 않음)
 sudo <접두어>-firewall apply [--timeout 120] # 적용. N초 안에 confirm 이 없으면 자동 롤백
 sudo <접두어>-firewall confirm              # 새 접속이 되는 것을 확인한 뒤 확정
-sudo <접두어>-firewall rollback             # 즉시 되돌림
+sudo <접두어>-firewall rollback             # 확정 «전»에 즉시 되돌림
+sudo <접두어>-firewall off                  # 확정 «뒤»에 방화벽 끄기(ufw 끄기 + 키트 도커 규칙 제거)
 sudo <접두어>-firewall status
 ```
 
@@ -29,7 +30,21 @@ sudo <접두어>-firewall status
 1. `apply` 전에 **현재 SSH 세션**(sshd 소켓 기준)의 로컬 포트가 허용 목록에 있는지 확인하고, 없으면 적용하지 않습니다.
 2. 기존 ufw 설정(`/etc/ufw`)을 백업하고, **적용 전에** systemd 타이머(`<접두어>-firewall-rollback`)를 만듭니다. 연결이 끊겨도 타이머가 돌아가 이전 상태를 복원합니다.
 3. 적용 뒤 **다른 터미널에서 새 SSH 접속**이 되는지 확인하고 `confirm` 을 실행합니다.
-4. 복구 수단: 콘솔(VM 콘솔·`lxc exec` 등)에서 `<접두어>-firewall rollback` 또는 `ufw disable`.
+4. 복구 수단: 콘솔(VM 콘솔·`lxc exec` 등)에서 `<접두어>-firewall rollback`(확정 전) 또는 `<접두어>-firewall off`(확정 뒤).
+
+## 끄기 — 확정한 뒤에는 `rollback` 이 아니라 `off`
+
+`confirm` 은 롤백용 백업을 지우므로, 확정한 뒤의 `rollback` 은 «되돌릴 백업이 없습니다» 만 알리고 아무것도 하지 않습니다. 확정한 방화벽을 끄려면:
+
+```bash
+sudo <접두어>-firewall off
+```
+
+- `ufw disable` 을 직접 쓰지 마세요. 키트가 넣은 `DOCKER-USER → ufw-<접두어>-docker` 규칙(`/etc/ufw/after.rules` 블록과 커널 체인)이 남아 **도커가 게시한 포트(예: SFTP 2022)가 계속 막힙니다.** `off` 는 ufw 를 끄고 이 블록·점프·체인만 제거합니다(도커 자신의 `DOCKER-USER` 체인과 `RETURN` 규칙은 그대로).
+- 확정 대기 중이면 거부합니다 — 먼저 `rollback`(되돌리기) 또는 `confirm`.
+- 이미 꺼져 있고 키트 규칙도 없으면 «이미 꺼져 있음» 으로 끝납니다(여러 번 실행해도 안전). 이미 `ufw disable` 로 꺼 버렸다면 `off` 를 한 번 실행해 남은 규칙을 치우세요.
+- ufw 규칙 파일(`/etc/ufw/*.rules`)은 지우지 않고 비활성만 합니다. 다시 켜려면 `apply`(규칙 전체를 킷 규칙으로 다시 만듭니다).
+- `status` 가 «꺼져 있음(키트 도커 규칙 없음)» 또는 «ufw 는 꺼졌지만 키트 도커 규칙이 남음» 을 알려 줍니다.
 
 ## 웹 관리 화면의 사설 IP 포트
 

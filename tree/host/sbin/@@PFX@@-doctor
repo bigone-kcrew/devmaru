@@ -28,6 +28,17 @@ has crawl4ai && { ctr crawl4ai; ctr crawl4ai-api; }; has ollama && ctr $PFX-olla
 docker exec postgres psql -U postgres -tAc "select count(*) from pg_extension where extname in ('vector','pg_bigm')" 2>/dev/null | grep -q 2 && pass "PostgreSQL 확장 vector · pg_bigm" || fail "PostgreSQL 확장 확인 실패"
 systemctl is-active --quiet caddy && pass "caddy" || fail "caddy 중지됨"
 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 && pass "Caddyfile 유효" || fail "Caddyfile 검증 실패"
+if [ -x "/usr/local/sbin/$PFX-geo" ]; then   # 접속 지역 제한: 목록 30일 초과·목록 없음·스니펫 불일치는 경고(제한 없음 world 면 조용함)
+  gm=$("/usr/local/sbin/$PFX-geo" status --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); print("mode=" + d["mode"]); print("smode=" + d["server"]["mode"])
+    for p in d["problems"]: print("problem=" + p)
+except Exception: print("error")' 2>/dev/null)
+  case $gm in
+    ""|error) wrn "접속 지역 상태를 읽지 못했습니다(sudo $PFX-geo status)";;
+    *) while IFS= read -r gl; do case $gl in mode=*) pass "접속 지역 제한(웹) ${gl#mode=}";; smode=*) pass "접속 지역 제한(서버 전체) ${gl#smode=}"; case ${gl#smode=} in world) ;; *) systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부팅 때 규칙 전체를 지워 geo 표가 사라질 수 있습니다(확정본 유닛 순서 확인 또는 nftables.service 끄기)";; esac;; problem=*) wrn "접속 지역: ${gl#problem=}";; esac; done <<< "$gm";;
+  esac
+fi
 h=$(curl -ks -o /dev/null -m 10 -w '%{http_code}' --resolve "$PORTAL_LABEL.$DOMAIN:443:127.0.0.1" "https://$PORTAL_LABEL.$DOMAIN/" 2>/dev/null || true)
 case "$h" in 200) pass "포털 응답 200";; 000|"") wrn "포털 HTTPS 응답 없음(인증서 발급 전이거나 DNS 가 아직 이 서버를 가리키지 않음)";; *) wrn "포털 응답 $h";; esac
 img=$(sed -n 's/^GOLDEN_IMAGE=//p' /opt/$PFX/config/dev-container.env)

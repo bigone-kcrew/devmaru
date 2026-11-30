@@ -1,0 +1,10 @@
+[Unit]
+Description=@@BRAND@@ 접속 지역 국가 대역 목록 갱신(주 1회)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:20:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

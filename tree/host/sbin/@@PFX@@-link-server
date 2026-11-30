@@ -149,6 +149,10 @@ def reveal_body(p):
     steps.append('<li class="card"><h2>터미널(SSH)·파일 서비스를 쓸 때</h2>'
                  f'<div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>{lines}</pre></div>'
                  '<p class="hint">Paseo 만 쓰신다면 이 비밀번호는 필요하지 않습니다. SSH 로 처음 로그인할 때 새 비밀번호로 <b>바꿔야</b> 하고, 바꾼 비밀번호는 파일 서비스에도 같이 적용됩니다.</p></li>')
+    steps.append('<li class="card"><h2>Claude·Codex 에 내 구독 계정으로 로그인(처음 한 번)</h2>'
+                 '<p class="hint" style="margin-top:0">Paseo 앱의 <b>터미널</b>에서 아래 명령을 입력하고, 나온 주소를 브라우저로 열어 로그인합니다.</p>'
+                 '<div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre><span># Claude (Pro·Max·Team 등 구독)</span>\n$ claude\n\n<span># Codex (ChatGPT 구독, 기기 코드 방식)</span>\n$ codex login --device-auth</pre></div>'
+                 '<p class="hint">자세한 순서와 막혔을 때 대처는 안내 문서의 «Claude·Codex 로그인» 을 보세요. 로그인 주소와 코드는 다른 사람에게 알려 주지 마세요.</p></li>')
     return (f'<p>{e("user")} 님의 개발환경 계정입니다.</p>'
             '<div class="warn">이 화면은 <b>한 번만</b> 보이고 다시 볼 수 없습니다. 지금 적어 두세요. 다른 사람과 공유하지 마세요.</div>'
             f'<ol class="steps">{"".join(steps)}</ol>')

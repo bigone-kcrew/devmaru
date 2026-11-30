@@ -1,0 +1,17 @@
+[Unit]
+Description=@@BRAND@@ 접속 지역 제한(서버 전체) nftables 표 적재 — /etc/@@PFX@@/geo-server.nft 는 @@PFX@@-geo 가 만든 생성물이라 직접 수정 금지
+Documentation=man:nft(8)
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+ConditionPathExists=/etc/@@PFX@@/geo-server.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/@@PFX@@/geo-server.nft
+ExecStop=-/usr/sbin/nft delete table inet @@PFX@@_geo
+
+[Install]
+WantedBy=multi-user.target

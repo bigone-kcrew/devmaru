@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ 접속 지역 국가 대역 목록 갱신(RIR) — 제한(world 아님)을 켠 경우에만 받는다
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-geo refresh --auto
+Nice=19

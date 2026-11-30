@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+# @@PFX@@-setup-check [--json] [--no-doctor] (root) — «설치 뒤 첫 설정» 을 서버가 직접 확인해 보여 준다(읽기 전용, 파이썬 표준 라이브러리만).
+#   항목 상태: ok(완료) · todo(할 일) · warn(문제) · manual(자동 확인 불가 — 사람이 확인). 선택한 모듈(site.env MODULES)에 해당하는 항목만 낸다.
+#   종료 코드: 0 할 일·문제 없음(수동 확인 항목은 있어도 됨) · 1 오류(설치되지 않음 등) · 2 사용법 · 3 할 일 또는 문제가 있음(정보용)
+#   JSON: {"version":1,"brand","domain","summary":{"ok","todo","warn","manual"},"items":[{"id","group","status","title","detail","action"}]}
+# 읽는 것: site.env(비밀 없음) · 파일 «존재 여부»(비밀 파일은 내용을 열지 않는다) · 컨테이너 상태(필드 지정 `docker inspect -f`) · 로컬 응답 코드 · 다른 읽기 전용 도구의 «개수·결과».
+# 읽지 않는 것: *.env·secrets/ 의 내용 · 회원 이메일·ID(회원은 «명수» 만) · 도구 출력 원문(개수로만 쓴다).
+# 하는 일은 확인뿐이다 — 아무것도 바꾸지 않는다. doctor 는 «서비스가 정상인가», 이 도구는 «첫 설정을 마쳤나» 이다(doctor 는 부르기만 하며 출력·종료 코드를 바꾸지 않는다).
+# 시험은 이 파일의 FS 상수와 root 확인을 sed 로 바꿔 가짜 root·가짜 docker·curl·systemctl 로 돌린다(환경변수·시험 훅 없음).
+import json, os, re, shutil, subprocess, sys
+
+PFX = "@@PFX@@"
+FS = ""                                   # 시험이 가짜 root 경로로 바꾸는 접두 — 운영에서는 빈 문자열
+BIN, USBIN, SBIN = FS + "/usr/bin", FS + "/usr/sbin", FS + "/usr/local/sbin"
+SITE_ENV = f"{FS}/etc/{PFX}/site.env"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+OPT = f"{FS}/opt/{PFX}"
+SECRETS = f"{FS}/etc/{PFX}/secrets"
+LABELS = {"common": "공통", "postgres": "PostgreSQL", "n8n": "n8n", "files": "Files(SFTPGo)", "uptime-kuma": "Uptime Kuma", "cockpit": "Cockpit", "ollama": "Ollama", "mail": "메일",
+          "admin": "웹 관리 화면", "onboard": "회원 안내 전달", "smb": "SMB(네트워크 드라이브)", "agent": "AI 에이전트", "backup": "백업", "kordoc": "Kordoc", "markitdown": "MarkItDown", "crawl4ai": "Crawl4AI"}
+ITEMS = []
+
+def it(group, id_, status, title, detail="", action=""):
+    ITEMS.append({"id": id_, "group": group, "status": status, "title": title, "detail": detail, "action": action})
+
+def run(argv, timeout=20):
+    """-> (종료 코드, 출력) 또는 (None, "") — 실행할 수 없음. 출력은 이 파일 안에서 개수·판정에만 쓰고 그대로 내보내지 않는다."""
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError): return None, ""
+
+def read_env(path):
+    out = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            k, s, v = line.strip().partition("=")
+            if s and re.fullmatch(r"[A-Z_][A-Z0-9_]*", k): out[k] = v.strip().strip("'\"")
+    except OSError: pass
+    return out
+
+def exists(p, nonempty=False):
+    try: return os.path.getsize(p) > 0 if nonempty else os.path.lexists(p)
+    except OSError: return False
+
+def http(url, *extra):
+    """-> HTTP 응답 코드(정수, 응답 없음은 0). 본문은 버린다."""
+    rc, out = run([BIN + "/curl", "-ks", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", *extra, url], 15)
+    return int(out) if rc is not None and out.strip().isdigit() else 0
+
+def json_tool(name, *args, ok=(0,)):
+    rc, out = run([f"{SBIN}/{PFX}-{name}", *args], 120)
+    if rc not in ok: return None
+    try: return json.loads(out)
+    except ValueError: return None
+
+def container(g, id_, name, label):
+    rc, out = run([BIN + "/docker", "inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", name], 15)
+    st = out.strip() if rc == 0 else "없음"
+    if st in ("healthy", "running"): it(g, id_, "ok", f"{label} 컨테이너 동작", st)
+    elif st == "starting": it(g, id_, "warn", f"{label} 컨테이너가 아직 시작 중", "잠시 뒤 다시 확인하세요", f"sudo docker logs {name} --tail 50")
+    else: it(g, id_, "warn", f"{label} 컨테이너가 동작하지 않음", f"상태: {st if re.fullmatch(r'[A-Za-z]{1,16}|없음', st) else '알 수 없음'}", f"sudo docker logs {name} --tail 50")
+
+def responds(g, id_, label, url, *extra):
+    c = http(url, *extra)
+    if 0 < c < 500: it(g, id_, "ok", f"{label} 응답", f"HTTP {c}")
+    else: it(g, id_, "warn", f"{label} 응답 없음", "응답 없음" if c == 0 else f"HTTP {c}", f"sudo {PFX}-doctor")
+
+def file_present(g, id_, label, path, action, nonempty=True):
+    if exists(path, nonempty): it(g, id_, "ok", f"{label} 있음", "파일 존재(내용은 열지 않음)")
+    else: it(g, id_, "warn", f"{label} 없음", "파일이 없거나 비어 있음", action)
+
+def ufw_state():
+    """-> ("active"|"inactive"|None, ufw status 출력)"""
+    rc, out = run([USBIN + "/ufw", "status"], 15)
+    if rc is None or rc != 0: return None, ""
+    m = re.search(r"(?mi)^Status:\s*(\w+)", out)
+    return (m[1].lower() if m else None), out
+
+def local_ips():
+    rc, out = run([BIN + "/ip", "-4", "-o", "addr"], 10)
+    return set(re.findall(r"inet (\d+\.\d+\.\d+\.\d+)/", out)) if rc == 0 else set()
+
+def main(argv):
+    if any(a not in ("--json", "--no-doctor") for a in argv):
+        print(f"사용: {PFX}-setup-check [--json] [--no-doctor]", file=sys.stderr); return 2
+    js, nodoc = "--json" in argv, "--no-doctor" in argv
+    if os.geteuid() != 0: print("실패: root 로 실행해야 합니다(sudo)", file=sys.stderr); return 1
+    site = read_env(SITE_ENV)
+    if not site.get("DOMAIN") or not site.get("MODULES"):
+        print(f"실패: {SITE_ENV} 를 읽을 수 없습니다 — 설치되지 않았습니다", file=sys.stderr); return 1
+    mods = set(site["MODULES"].split()); has = lambda m: m in mods
+    dom = site["DOMAIN"]; brand = site.get("BRAND", PFX)
+
+    # ── 공통
+    g = "common"
+    if nodoc: it(g, "doctor", "manual", "서비스 전체 점검(doctor)", "이 화면에서는 돌리지 않았습니다", f"sudo {PFX}-doctor")
+    else:
+        d = json_tool("doctor", "--json", ok=(0, 1))
+        rows = d.get("checks") if isinstance(d, dict) and isinstance(d.get("checks"), list) else None
+        if rows is None: it(g, "doctor", "manual", "서비스 전체 점검(doctor)", "결과를 읽지 못했습니다", f"sudo {PFX}-doctor")
+        else:
+            nf = sum(1 for r in rows if isinstance(r, dict) and r.get("status") == "fail"); nw = sum(1 for r in rows if isinstance(r, dict) and r.get("status") == "warn")
+            if nf: it(g, "doctor", "warn", "서비스 전체 점검(doctor)에 실패 항목이 있음", f"실패 {nf} · 경고 {nw}", f"sudo {PFX}-doctor")
+            elif nw: it(g, "doctor", "warn", "서비스 전체 점검(doctor)에 경고가 있음", f"경고 {nw}", f"sudo {PFX}-doctor")
+            else: it(g, "doctor", "ok", "서비스 전체 점검(doctor) 통과", "실패·경고 없음")
+    portal = f"{site.get('PORTAL_LABEL', 'portal')}.{dom}"
+    c = http(f"https://{portal}/", "--resolve", f"{portal}:443:127.0.0.1")
+    if c == 200: it(g, "portal", "ok", "포털 응답", "HTTP 200")
+    else: it(g, "portal", "warn", "포털이 응답하지 않음", "HTTP " + str(c) if c else "응답 없음 — 인증서 발급 전이거나 DNS 가 이 서버를 가리키지 않을 수 있음", "DNS 가 이 서버를 가리키는지 확인한 뒤 다시 실행")
+    ml = json_tool("member-list")
+    mem = ml.get("members") if isinstance(ml, dict) else None
+    if not isinstance(mem, list): it(g, "first_member", "manual", "첫 회원", "회원 목록을 읽지 못했습니다", f"sudo {PFX}-member-list")
+    elif mem: it(g, "first_member", "ok", "회원이 있음", f"{len(mem)}명")
+    else: it(g, "first_member", "todo", "첫 회원을 아직 만들지 않음", "회원 0명", f"sudo {PFX}-member-add <ID> --email <메일>")
+    try: free = shutil.disk_usage(FS + "/srv").free // 2**30
+    except OSError: free = None
+    if free is None: it(g, "disk", "manual", "디스크 여유", "읽지 못했습니다")
+    elif free >= 20: it(g, "disk", "ok", "/srv 디스크 여유", f"{free}GB")
+    else: it(g, "disk", "warn", "/srv 디스크 여유가 적음", f"{free}GB (20GB 미만)", "docker system df 로 정리할 것 확인")
+    us, uout = ufw_state()
+    if us == "active": it(g, "firewall", "ok", "방화벽(ufw) 켜짐")
+    elif us == "inactive": it(g, "firewall", "todo", "방화벽(ufw)이 꺼져 있음", "필요하면 계획부터 확인", f"sudo {PFX}-firewall plan")
+    else: it(g, "firewall", "manual", "방화벽(ufw) 상태", "ufw 상태를 읽지 못했습니다(설치되지 않았을 수 있음)")
+    sp = json_tool("ssh-port", "status", "--json")
+    if not isinstance(sp, dict) or type(sp.get("consistent")) is not bool: it(g, "ssh_port", "manual", "SSH 포트 일관성", "읽지 못했습니다", f"sudo {PFX}-ssh-port status")
+    elif sp["consistent"]: it(g, "ssh_port", "ok", "SSH 포트 설정 일관", "안내 포트와 실제 포트가 같음")
+    else: it(g, "ssh_port", "warn", "SSH 포트 설정이 어긋남", "안내 포트와 sshd 가 듣는 포트가 다릅니다", f"sudo {PFX}-ssh-port status")
+
+    # ── 모듈별
+    if has("postgres"):
+        container("postgres", "pg_container", "postgres", "PostgreSQL")
+        file_present("postgres", "pg_password", "관리자 비밀번호 파일", f"{OPT}/config/env/postgres.env", f"sudo {PFX}-doctor")
+    if has("n8n"):
+        responds("n8n", "n8n_up", "n8n", "http://127.0.0.1:5678/")
+        it("n8n", "n8n_owner", "manual", "n8n 소유자 계정 만들기", "자동 확인 방법의 근거를 찾지 못했습니다 — 관리자가 n8n 주소를 먼저 열어 소유자를 만드세요", f"https://{site.get('N8N_HOST') or 'n8n.' + dom}/")
+    if has("files"):
+        responds("files", "files_up", "Files(SFTPGo)", "http://127.0.0.1:8080/healthz")
+        file_present("files", "files_admin_pw", "SFTPGo 관리자 비밀번호 파일", f"{OPT}/compose/sftpgo/.env", f"sudo {PFX}-doctor")
+    if has("uptime-kuma"):
+        responds("uptime-kuma", "kuma_up", "Uptime Kuma", "http://127.0.0.1:3001/")
+        it("uptime-kuma", "kuma_setup", "manual", "Uptime Kuma 초기 설정(DB 종류·관리자 계정)", "자동 확인 방법의 근거를 찾지 못했습니다 — 처음 열어 설정하세요", f"https://{site.get('UPTIME_HOST') or 'uptime.' + dom}/")
+    if has("cockpit"): responds("cockpit", "cockpit_up", "Cockpit", "https://127.0.0.1:9090/")
+    if has("ollama"):
+        container("ollama", "ollama_container", f"{PFX}-ollama", "Ollama")
+        rc, out = run([BIN + "/docker", "exec", f"{PFX}-ollama", "ollama", "list"], 20)
+        if rc != 0: it("ollama", "ollama_models", "manual", "Ollama 모델", "모델 목록을 읽지 못했습니다", f"sudo docker exec {PFX}-ollama ollama list")
+        else:
+            n = max(0, len([l for l in out.splitlines() if l.strip()]) - 1)      # 첫 줄은 머리글
+            if n: it("ollama", "ollama_models", "ok", "내려받은 모델 있음", f"{n}개")
+            else: it("ollama", "ollama_models", "todo", "내려받은 모델이 없음", "모델 0개", f"sudo docker exec {PFX}-ollama ollama pull <모델>")
+    if has("mail"):
+        mm = site.get("MAIL_MODE", "smtp")
+        if mm == "smtp":
+            if exists(f"{SECRETS}/smtp.env", True): it("mail", "mail_conf", "ok", "SMTP 설정 파일 있음", "파일 존재(내용은 열지 않음)")
+            else: it("mail", "mail_conf", "todo", "SMTP 설정 파일이 없음", "", "docs/MAIL.md")
+            it("mail", "mail_test", "manual", "시험 메일 발송 기록", "발송 기록을 남기지 않아 자동으로 알 수 없습니다", f"sudo {PFX}-notify-mail --test <주소>")
+        else: it("mail", "mail_conf", "manual", f"메일 방식 {mm if re.fullmatch(r'[a-z0-9_-]{1,16}', mm) else '(알 수 없음)'}", "SMTP 직접 발송은 꺼져 있습니다", "docs/MAIL.md")
+    if has("admin"):
+        ok = all(run([BIN + "/systemctl", "is-active", "--quiet", u])[0] == 0 for u in (f"{PFX}-admin-helper", f"{PFX}-admin-web"))
+        if ok: it("admin", "admin_units", "ok", "웹 관리 도우미·화면 서비스 동작")
+        else: it("admin", "admin_units", "warn", "웹 관리 도우미 또는 화면 서비스가 중지됨", "", f"sudo {PFX}-admin-setup status")
+        if exists(f"{SECRETS}/admin-totp"): it("admin", "admin_totp", "ok", "TOTP 등록됨", "파일 존재(내용은 열지 않음)")
+        else: it("admin", "admin_totp", "todo", "TOTP 를 아직 등록하지 않음", "등록하기 전에는 웹 로그인이 안 됩니다", f"sudo {PFX}-admin-setup totp-enroll")
+        pt = site.get("ADMIN_WEB_PORT", "8433")
+        if pt.isdigit():   # 관리 화면은 허용된 Host 만 받는다(아니면 421) — 실제 주소의 Host 헤더로 확인하고 2xx·3xx(로그인 화면 이동)만 정상으로 본다
+            ah = f"{site.get('ADMIN_LABEL', 'admin')}.{dom}"; c = http(f"http://127.0.0.1:{pt}/", "-H", f"Host: {ah}")
+            if 200 <= c < 400: it("admin", "admin_up", "ok", "웹 관리 화면 응답", f"HTTP {c}")
+            else: it("admin", "admin_up", "warn", "웹 관리 화면이 정상 응답하지 않음", "응답 없음" if c == 0 else f"HTTP {c}", f"sudo {PFX}-admin-setup status")
+    if os.path.exists(f"{SBIN}/{PFX}-onboard-deliver"):
+        rc, out = run([f"{SBIN}/{PFX}-onboard-deliver", "--check"], 60)
+        if rc is None: it("onboard", "onboard_channels", "manual", "회원 안내 전달 채널", "점검 도구를 실행하지 못했습니다", f"sudo {PFX}-onboard-deliver --check")
+        elif rc == 0: it("onboard", "onboard_channels", "ok", "회원 안내 전달 채널 점검 통과")
+        else: it("onboard", "onboard_channels", "warn", "회원 안내 전달 채널에 문제가 있음", f"문제 {len(re.findall(r'(?m)^실패', out)) or 1}건(원문은 표시하지 않음)", f"sudo {PFX}-onboard-deliver --check")
+    if has("smb"):
+        host = site.get("SMB_HOST") or f"smb.{dom}"; tr = site.get("SMB_TRANSPORTS", "quic:1443")
+        rc, out = run([BIN + "/getent", "ahostsv4", host], 10)
+        ips = set(re.findall(r"(?m)^(\d+\.\d+\.\d+\.\d+)\s", out)) if rc == 0 else set()
+        mine = local_ips()
+        if not ips: it("smb", "smb_dns", "todo", "SMB 주소의 DNS 가 없음", f"{host} 가 조회되지 않음", f"DNS 에 {host} 를 이 서버로 등록")
+        elif ips & mine: it("smb", "smb_dns", "ok", "SMB 주소의 DNS 가 이 서버를 가리킴")
+        else: it("smb", "smb_dns", "manual", "SMB 주소의 DNS", "이 서버의 주소와 다릅니다 — 공유기·NAT 뒤라면 정상일 수 있어 자동으로 판단하지 않습니다", f"{host} 가 가리키는 주소 확인")
+        for t in tr.replace(",", " ").split():
+            k, _, n = t.partition(":")
+            if not (k in ("quic", "tcp") and n.isdigit()): continue
+            rc, out = run([BIN + "/ss", "-lun" if k == "quic" else "-ltn"], 10)
+            if rc != 0: it("smb", f"smb_listen_{n}", "manual", f"SMB 전송 포트 {n}", "수신 상태를 읽지 못했습니다")
+            elif re.search(rf":{n}\s", out): it("smb", f"smb_listen_{n}", "ok", f"SMB 전송 포트 {n} 수신 중", "UDP" if k == "quic" else "TCP")
+            else: it("smb", f"smb_listen_{n}", "warn", f"SMB 전송 포트 {n} 이 열려 있지 않음", "", f"sudo systemctl status {PFX}-samba-quic")
+            if us == "active":
+                if re.search(rf"(?m)^{n}(/\w+)?\s", uout): it("smb", f"smb_fw_{n}", "ok", f"방화벽에 포트 {n} 허용 규칙 있음")
+                else: it("smb", f"smb_fw_{n}", "todo", f"방화벽에서 포트 {n} 허용 규칙을 찾지 못함", "", f"sudo {PFX}-firewall plan")
+    if has("agent"):
+        n = 0
+        try: n = sum(1 for l in open(f"{FS}/etc/{PFX}/agent-authorized_keys", encoding="utf-8") if l.strip())
+        except OSError: pass
+        if n: it("agent", "agent_keys", "ok", "에이전트 공개키 등록됨", f"{n}개")
+        else: it("agent", "agent_keys", "todo", "에이전트 공개키가 없음", "키가 없으면 로그인할 수 없습니다", f"sudo {PFX}-agent-key add <공개키 파일>")
+    if has("backup"):
+        if exists(f"{FS}/srv/{PFX}/backups/restic/config"): it("backup", "backup_repo", "ok", "백업 저장소 준비됨")
+        else: it("backup", "backup_repo", "todo", "백업 저장소가 아직 없음", "", f"sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/{PFX}/site.env --yes --only 80")
+        try: res = re.search(r"(?m)^result=([A-Z_]{1,16})$", open(f"{FS}/var/lib/{PFX}/backup-last.status", encoding="utf-8", errors="replace").read(8192))
+        except OSError: res = None
+        if res is None: it("backup", "backup_last", "todo", "백업을 아직 실행하지 않음", "마지막 백업 기록 없음", f"sudo {PFX}-backup-run")
+        elif res[1] == "PASS": it("backup", "backup_last", "ok", "마지막 백업 성공")
+        else: it("backup", "backup_last", "warn", "마지막 백업이 실패함", f"결과 {res[1]}", f"sudo {PFX}-backup-run")
+        it("backup", "backup_offsite", "manual", "저장소 암호를 서버 밖에 보관", "서버가 확인할 수 없습니다 — 비밀번호 관리자 등에 따로 보관하세요", "")
+    for m, names in (("kordoc", ("kordoc",)), ("markitdown", ("markitdown",)), ("crawl4ai", ("crawl4ai", "crawl4ai-api"))):
+        if has(m):
+            for nm in names: container(m, f"{m}_{nm}", nm, LABELS[m] if len(names) == 1 else nm)
+
+    sm = {k: sum(1 for i in ITEMS if i["status"] == k) for k in ("ok", "todo", "warn", "manual")}
+    if js:
+        print(json.dumps({"version": 1, "brand": brand, "domain": dom, "summary": sm, "items": ITEMS}, ensure_ascii=False, separators=(",", ":")))
+    else:
+        icon = {"ok": "✅", "todo": "⬜", "warn": "⚠", "manual": "❔"}; last = None
+        print(f"== {PFX}-setup-check ({brand} · {dom})")
+        for i in ITEMS:
+            if i["group"] != last: last = i["group"]; print(f"\n[{LABELS.get(last, last)}]")
+            print(f"  {icon[i['status']]} {i['title']}" + (f" — {i['detail']}" if i["detail"] else ""))
+            if i["action"] and i["status"] != "ok": print(f"       → {i['action']}")
+        print(f"\n결과: 완료 {sm['ok']} · 할 일 {sm['todo']} · 문제 {sm['warn']} · 수동 확인 {sm['manual']}")
+    return 3 if sm["todo"] or sm["warn"] else 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

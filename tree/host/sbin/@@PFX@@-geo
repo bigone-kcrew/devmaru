@@ -1,0 +1,843 @@
+#!/usr/bin/env python3
+# @@PFX@@-geo (root) — 웹(Caddy) 접속 지역 제한: 국가 대역 데이터 갱신 + Caddy 스니펫 생성(파이썬 표준 라이브러리만).
+#   @@PFX@@-geo status [--json]                         모드·국가·예외·대역 목록 시각·스니펫 일치·경고(읽기 전용)
+#   @@PFX@@-geo plan web <world|kr|kr+> [--countries JP,US] [--json]   바꿀 내용·«지금 접속이 허용되는가»(아무것도 바꾸지 않음)
+#   @@PFX@@-geo set web <world|kr|kr+> [--countries JP,US] [--plan] [--json]   모드 변경(제한을 처음 고르면 대역 목록을 내려받는다)
+#   @@PFX@@-geo allow <CIDR> | unallow <CIDR> [--plan]   항상 허용하는 예외 IP·대역(GEO_ALLOW_CIDRS)
+#   @@PFX@@-geo exempt <회원ID> | unexempt <회원ID>     그 회원 사이트만 제한하지 않는다(GEO_WEB_WORLD_SITES)
+#   @@PFX@@-geo refresh [--from-dir DIR] [--plan] [--auto]   RIR 5곳에서 목록 갱신(--from-dir: 오프라인으로 받아 둔 파일, --auto: world 면 아무것도 안 함)
+#   @@PFX@@-geo apply                                   site.env 대로 스니펫을 다시 만든다
+# B — 서버 전체(SSH·SFTP 등, nftables 별도 테이블 inet <pfx>_geo). 접속 불가 위험 — 콘솔 접근을 확보한 뒤 쓴다.
+#   @@PFX@@-geo plan server <world|kr|kr+> [--countries JP,US] [--console-ok] [--json]   막히는 포트·«내 접속 허용 여부»·거부 사유(아무것도 바꾸지 않음)
+#   @@PFX@@-geo set server <world|kr|kr+> [--countries JP,US] [--timeout N] [--console-ok] [--plan]   좁히는 방향은 N초(기본 120, 30~900) 안에 confirm 이 없으면 자동 롤백
+#   @@PFX@@-geo confirm server | rollback server [--auto] | apply server   확정(부팅 유닛 켬) · 되돌림 · 규칙 재생성(ssh-port 가 포트를 바꾼 뒤 호출)
+# 잠금 방지: ADMIN_CIDRS 가 비면 거부(--console-ok 로 콘솔 접근 명시) · 내 접속 IP(SSH_CONNECTION)가 새 허용 집합에 없거나 알 수 없으면 거부(우회 옵션 없음) ·
+#   ssh-port 진행 중이면 거부 · 목록이 없거나 비면 거부 · 타이머를 «먼저» 건 뒤 nft -c -f → nft -f · 좁히는 방향만 확정 필요.
+# 항상 허용: 루프백·사설망·ADMIN_CIDRS·예외 CIDR. 목록이 비었거나 읽지 못하면 스니펫을 바꾸지 않는다(«모두 차단» 이 되지 않는다).
+# 스니펫은 caddy validate 를 통과할 때만 반영하고, 실패하면 이전 파일로 되돌린다. 새 목록의 대역 수가 직전보다 30% 넘게 줄면 거부한다.
+# 한계: RIR 할당 기준이라 «실제 위치» 가 아니다. VPN·프록시·로밍·CDN 은 우회·오차가 있다. 접근 통제의 유일한 수단으로 쓰지 말 것.
+# 종료 코드: 0 성공 · 1 실패(가능한 만큼 원복했음) · 2 사용법·검증 거부(아무 것도 바꾸지 않음)
+import bisect, fcntl, glob, hashlib, http.client, importlib.util, ipaddress, json, os, re, shutil, signal, subprocess, sys, time, urllib.request
+
+PFX = "@@PFX@@"
+# --- 환경 의존 경로(시험은 이 값을 바꿔 가짜 root·가짜 caddy 로 돌린다) ---
+LIB = "/opt/@@PFX@@/scripts/@@PFX@@-geo-lib.py"
+SITE_ENV, GEO_DIR = "/etc/@@PFX@@/site.env", "/var/lib/@@PFX@@/geo"
+CADDY_DIR = "/etc/caddy"; SNIPPET = f"{CADDY_DIR}/@@PFX@@-geo.caddy"; CADDYFILE = f"{CADDY_DIR}/Caddyfile"
+CADDY, SYSTEMCTL = "/usr/bin/caddy", "/usr/bin/systemctl"
+LOCK = "/run/@@PFX@@-paseo-caddy.lock"        # @@PFX@@-site-caddy 와 같은 락(Caddy 설정을 동시에 만지지 않게)
+SOURCES = {
+    "apnic": "https://ftp.apnic.net/stats/apnic/delegated-apnic-extended-latest",
+    "arin": "https://ftp.arin.net/pub/stats/arin/delegated-arin-extended-latest",
+    "ripencc": "https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest",
+    "lacnic": "https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-extended-latest",
+    "afrinic": "https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest",
+}
+MAX_BYTES, TIMEOUT = 200 * 1024 * 1024, 60
+SHRINK_LIMIT = 0.30                            # 직전 정상본보다 이만큼 넘게 줄면 거부
+STALE_DAYS = 30
+BAD_RATIO = 0.01                               # 형식이 틀린 줄이 이 비율을 넘으면 «형식 변경» 으로 보고 거부
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+KEYS = ("GEO_WEB_MODE", "GEO_WEB_COUNTRIES", "GEO_ALLOW_CIDRS", "GEO_WEB_WORLD_SITES")
+SITE_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+
+
+class Fail(Exception): pass
+class Reject(Exception): pass          # 검증 거부 — 아무 것도 바꾸지 않았다(rc 2)
+
+
+def load_lib():
+    spec = importlib.util.spec_from_file_location("geo_lib", LIB)
+    if spec is None or not os.path.exists(LIB): raise Fail(f"라이브러리를 찾을 수 없습니다: {LIB}")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+def run(argv, timeout=60):
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd="/", timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired: return 124, "시간 초과"
+    except OSError as e: return 127, e.strerror or "실행 실패"
+
+
+def write_atomic(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True); tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text); f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, mode); os.replace(tmp, path)
+
+
+def read_text(path):
+    try: return open(path, encoding="utf-8").read()
+    except FileNotFoundError: return None
+
+
+def read_env(path):
+    out = {}
+    for line in (read_text(path) or "").splitlines():
+        k, s, v = line.strip().partition("=")
+        if s and re.fullmatch(r"[A-Z_][A-Z0-9_]*", k): out[k] = v.strip().strip("'\"")
+    return out
+
+
+def write_env_keys(updates):
+    """site.env 의 GEO_* 키만 바꾼다(없으면 끝에 추가, 값이 빈 키는 줄을 지운다). 변경 전 사본을 .bak.geo-<시각> 으로 남긴다(최근 5개). 원래 내용을 돌려준다."""
+    old = read_text(SITE_ENV)
+    if old is None: raise Fail(f"{SITE_ENV} 를 읽을 수 없습니다 — 설치되지 않았습니다")
+    lines, done = [], set()
+    for line in old.splitlines():
+        k = line.split("=", 1)[0].strip()
+        if k in updates and "=" in line:
+            done.add(k)
+            if updates[k] != "": lines.append(f"{k}={updates[k]}")
+        else: lines.append(line)
+    for k, v in updates.items():
+        if k not in done and v != "": lines.append(f"{k}={v}")
+    new = "\n".join(lines) + "\n"
+    if new == old: return old
+    mode = os.stat(SITE_ENV).st_mode & 0o777
+    bak = f"{SITE_ENV}.bak.geo-{time.strftime('%Y%m%d-%H%M%S')}"; write_atomic(bak, old, mode)
+    for b in sorted(f for f in os.listdir(os.path.dirname(SITE_ENV)) if f.startswith(os.path.basename(SITE_ENV) + ".bak.geo-"))[:-5]:
+        try: os.unlink(os.path.join(os.path.dirname(SITE_ENV), b))
+        except OSError: pass
+    write_atomic(SITE_ENV, new, mode); return old
+
+
+LOCK_FD = None
+def acquire(lock=None, wait=60):
+    global LOCK_FD
+    LOCK_FD = os.open(lock or LOCK, os.O_RDWR | os.O_CREAT, 0o600); end = time.time() + wait
+    while True:
+        try: fcntl.flock(LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB); return
+        except OSError:
+            if time.time() >= end: raise Reject("다른 geo 작업이 진행 중입니다 — 끝난 뒤 다시 실행하세요")
+            time.sleep(1)
+
+
+def release():
+    global LOCK_FD
+    if LOCK_FD is not None: os.close(LOCK_FD); LOCK_FD = None
+
+
+# ---------- 설정 ----------
+def config(L):
+    env = read_env(SITE_ENV); mode = env.get("GEO_WEB_MODE", "world") or "world"
+    if mode not in ("world", "kr", "kr+"): raise Fail(f"site.env 의 GEO_WEB_MODE 값이 이상합니다: {mode!r}")
+    try: extra = L.parse_countries(env.get("GEO_WEB_COUNTRIES", ""))
+    except ValueError as e: raise Fail(f"site.env 의 GEO_WEB_COUNTRIES: {e}")
+    allow = [c for c in re.split(r"[,\s]+", env.get("GEO_ALLOW_CIDRS", "")) if c]
+    sites = sorted({c for c in re.split(r"[,\s]+", env.get("GEO_WEB_WORLD_SITES", "")) if c})
+    eff = [] if mode == "world" else sorted(set(extra) | {"KR"})
+    return {"mode": mode, "extra": extra, "countries": eff, "allow": allow, "sites": sites,
+            "admin": env.get("ADMIN_CIDRS", "").replace(",", " ").split(), "domain": env.get("DOMAIN", "")}
+
+
+# ---------- 대역 데이터 ----------
+def manifest():
+    t = read_text(os.path.join(GEO_DIR, "manifest.json"))
+    if t is None: return None
+    try: m = json.loads(t); m["total"] = int(m["total"]); return m
+    except (ValueError, KeyError, TypeError): raise Fail("geo/manifest.json 이 손상되었습니다 — geo refresh 로 다시 받으세요(이전 목록은 그대로 둡니다)")
+
+
+def country_nets(cc):
+    out = []
+    for v in ("v4", "v6"):
+        t = read_text(os.path.join(GEO_DIR, f"{cc}.{v}"))
+        for line in (t or "").splitlines():
+            if line.strip(): out.append(ipaddress.ip_network(line.strip()))
+    return out
+
+
+def build_snippet(L, cfg):
+    """site.env 설정 → 스니펫 텍스트. 목록이 없거나 비면 Reject(스니펫을 건드리지 않는다)."""
+    if cfg["mode"] == "world": return L.snippet(PFX, "world", [], [])
+    if manifest() is None: raise Reject("국가 대역 목록이 없습니다 — sudo @@PFX@@-geo refresh [--from-dir DIR]")
+    nets = []
+    for cc in cfg["countries"]:
+        n = country_nets(cc)
+        if not n: raise Reject(f"국가 {cc} 의 대역이 목록에 없습니다 — 코드를 확인하거나 목록을 갱신하세요")
+        nets += n
+    cidrs = L.allowed_nets(nets, cfg["admin"], cfg["allow"])
+    hosts = [f"{s}.{cfg['domain']}" for s in cfg["sites"]] if cfg["domain"] else []
+    return L.snippet(PFX, cfg["mode"], cfg["countries"], cidrs, hosts)
+
+
+def apply_snippet(text):
+    """스니펫 교체 → caddy validate → reload. 실패하면 이전 파일로 되돌린다."""
+    old = read_text(SNIPPET)
+    if old == text:
+        return False
+    write_atomic(SNIPPET, text)
+    def undo(why):
+        if old is None:
+            try: os.unlink(SNIPPET)
+            except OSError: pass
+        else: write_atomic(SNIPPET, old)
+        raise Fail(f"{why} — 이전 스니펫으로 되돌렸습니다")
+    rc, out = run([CADDY, "validate", "--config", CADDYFILE, "--adapter", "caddyfile"], 120)
+    if rc != 0: undo("caddy validate 실패: " + (out.strip().splitlines() or [""])[-1][:120])
+    rc, out = run([SYSTEMCTL, "reload", "caddy"], 60)
+    if rc != 0:
+        try:
+            if old is not None: write_atomic(SNIPPET, old)
+            run([SYSTEMCTL, "reload", "caddy"], 60)
+        except OSError: pass
+        raise Fail("caddy reload 실패 — 이전 스니펫으로 되돌렸습니다: " + (out.strip().splitlines() or [""])[-1][:100])
+    return True
+
+
+# ---------- 갱신 ----------
+def fetch(url):
+    try:
+        with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
+            data = r.read(MAX_BYTES + 1)
+    except (OSError, http.client.HTTPException) as e: raise Fail(f"내려받기 실패({url}): {e}")
+    if len(data) > MAX_BYTES: raise Fail(f"파일이 너무 큽니다({url})")
+    return data
+
+
+def check_md5(name, data, md5_text):
+    """체크섬 파일이 있을 때만 검증한다(없으면 건너뜀). 있는데 다르면 실패."""
+    if md5_text is None: return
+    m = re.search(r"\b[0-9a-fA-F]{32}\b", md5_text)
+    if m and m.group(0).lower() != hashlib.md5(data).hexdigest(): raise Fail(f"{name}: md5 가 일치하지 않습니다(받다 만 파일일 수 있습니다)")
+
+
+def gather_sources(from_dir):
+    """{registry: (출처 표기, bytes)} — 5곳 모두 필요하다."""
+    out = {}
+    for name, url in SOURCES.items():
+        if from_dir:
+            c = sorted(p for p in glob.glob(os.path.join(from_dir, f"delegated-{name}-extended-*")) if not p.endswith((".md5", ".asc", ".sha256")))
+            if not c: raise Reject(f"{from_dir} 에 delegated-{name}-extended-* 파일이 없습니다(5개 RIR 파일이 모두 필요합니다)")
+            data = open(c[0], "rb").read(); src = "file:" + os.path.basename(c[0])
+            md5 = read_text(c[0] + ".md5")
+        else:
+            data = fetch(url); src = url
+            try: md5 = fetch(url + ".md5").decode("utf-8", "replace")
+            except Fail: md5 = None
+        check_md5(name, data, md5); out[name] = (src, data)
+    return out
+
+
+def do_refresh(L, from_dir, plan):
+    parts, srcs = [], {}
+    for name, (src, data) in gather_sources(from_dir).items():
+        try: reg, d, bad = L.parse_delegated(data.decode("utf-8", "replace"))
+        except L.ParseError as e: raise Fail(f"{name}: {e}")
+        n = sum(len(v["v4"]) + len(v["v6"]) for v in d.values())
+        if reg != name: raise Fail(f"{name}: 파일의 등록기관({reg})이 다릅니다")
+        if bad > BAD_RATIO * (n + bad): raise Fail(f"{name}: 형식이 맞지 않는 줄이 {bad}개입니다(형식이 바뀌었거나 받다 만 파일) — 이전 목록을 유지합니다")
+        parts.append(d); srcs[name] = {"source": src, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    data = L.merge(parts); tot = L.total(data); prev = manifest(); ptot = prev["total"] if prev else 0
+    if tot == 0: raise Fail("새 목록이 비었습니다 — 이전 목록을 유지합니다")
+    if ptot and tot < ptot * (1 - SHRINK_LIMIT):
+        raise Reject(f"새 목록의 대역 수({tot})가 직전({ptot})보다 {int(SHRINK_LIMIT * 100)}% 넘게 줄어 거부합니다 — 이전 목록을 유지합니다")
+    info = {"total": tot, "previous_total": ptot, "countries": len(data)}
+    if plan: return info
+    new = GEO_DIR + ".new"; shutil.rmtree(new, ignore_errors=True); os.makedirs(new, mode=0o755)
+    try:
+        for cc, d in data.items():
+            for v in ("v4", "v6"):
+                if d[v]: write_atomic(os.path.join(new, f"{cc}.{v}"), "".join(f"{n}\n" for n in d[v]))
+        now = time.time()
+        write_atomic(os.path.join(new, "manifest.json"), json.dumps({"version": 1, "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "updated_ts": int(now),
+            "total": tot, "sources": srcs, "countries": {cc: [len(d["v4"]), len(d["v6"])] for cc, d in data.items()}}, ensure_ascii=False, indent=1))
+    except OSError as e:
+        shutil.rmtree(new, ignore_errors=True); raise Fail(f"목록을 쓰지 못했습니다({e}) — 이전 목록을 유지합니다")
+    prevdir = GEO_DIR + ".prev"
+    acquire()
+    try:
+        shutil.rmtree(prevdir, ignore_errors=True)
+        had = os.path.isdir(GEO_DIR)
+        if had: os.rename(GEO_DIR, prevdir)
+        try: os.rename(new, GEO_DIR)
+        except OSError as e:
+            if had: os.rename(prevdir, GEO_DIR)
+            raise Fail(f"목록을 교체하지 못했습니다({e}) — 이전 목록을 유지합니다")
+    finally: release()
+    return info
+
+
+# ---------- 명령 ----------
+def say(js, obj, text):
+    if js: print(json.dumps(obj, ensure_ascii=False))
+    else: print(text)
+
+
+def proxy_warning():
+    files = [CADDYFILE] + sorted(f for d in (CADDY_DIR, CADDY_DIR + "/sites.d") if os.path.isdir(d) for f in (os.path.join(d, x) for x in os.listdir(d)) if f.endswith(".caddy"))
+    return any("trusted_proxies" in (read_text(f) or "") for f in files)
+
+
+def client_ip():
+    p = os.environ.get("SSH_CONNECTION", "").split()
+    return p[0] if p else None
+
+
+def would_allow(L, cfg, ip):
+    """이 설정이면 ip 가 통과하는가(스니펫을 만들 수 없으면 None). 지금 접속 확인용 — 웹 접속은 SSH 와 무관하다."""
+    try: a = ipaddress.ip_address(ip)
+    except ValueError: return None
+    if cfg["mode"] == "world": return True
+    try: nets = L.allowed_nets([n for cc in cfg["countries"] for n in country_nets(cc)], cfg["admin"], cfg["allow"])
+    except (ValueError, OSError): return None
+    return any(a in ipaddress.ip_network(n) for n in nets)
+
+
+def do_status(L, js):
+    cfg = config(L); m = manifest(); now = time.time(); problems = []
+    age = int((now - m["updated_ts"]) // 86400) if m and "updated_ts" in m else None
+    if cfg["mode"] != "world":
+        if m is None: problems.append("모드는 제한인데 국가 대역 목록이 없습니다(sudo @@PFX@@-geo refresh)")
+        elif age is not None and age > STALE_DAYS: problems.append(f"대역 목록이 {age}일 지났습니다(sudo @@PFX@@-geo refresh)")
+    try: want = build_snippet(L, cfg)
+    except Reject as e: want = None; problems.append(str(e)) if m is not None else None
+    have = read_text(SNIPPET); sync = want is not None and have == want
+    if want is not None and not sync: problems.append("스니펫이 site.env 와 다릅니다(sudo @@PFX@@-geo apply)")
+    sd = os.path.join(CADDY_DIR, "sites.d")   # 이 도구가 생기기 전에 만든 멤버 사이트 블록에는 import 가 없다 — 제한이 적용되지 않는다
+    miss = sorted(f for f in (os.listdir(sd) if os.path.isdir(sd) else []) if f.endswith(".caddy") and f"import {PFX}_geo" not in (read_text(os.path.join(sd, f)) or ""))
+    if cfg["mode"] != "world" and miss: problems.append(f"멤버 사이트 블록 {len(miss)}개에 접속 지역 import 가 없어 제한이 적용되지 않습니다(@@PFX@@-site-caddy remove 후 add 로 다시 만드세요): {', '.join(m[:-6] for m in miss[:5])}")
+    pw = cfg["mode"] != "world" and proxy_warning()
+    if pw: problems.append("Caddy 설정에 trusted_proxies 가 있습니다 — 앞단 프록시 뒤에서는 remote_ip 가 프록시 주소가 되어 국가 판정이 어긋날 수 있습니다")
+    sd, sp = srv_status(L, m, age); problems += sp
+    d = {"server": sd, "mode": cfg["mode"], "countries": cfg["countries"], "allow_cidrs": cfg["allow"], "exempt_sites": cfg["sites"],
+         "data": {"present": m is not None, "updated": m.get("updated") if m else None, "age_days": age, "stale": bool(age is not None and age > STALE_DAYS),
+                  "total": m["total"] if m else 0, "country_count": len(m["countries"]) if m else 0, "countries": {c: m["countries"].get(c) for c in cfg["countries"]} if m else {}},
+         "snippet": {"exists": have is not None, "in_sync": sync}, "sites_without_import": [m[:-6] for m in miss], "proxy_warning": bool(pw), "problems": problems, "ok": not problems}
+    if js: print(json.dumps(d, ensure_ascii=False)); return 0
+    print(f"웹 접속 지역: {cfg['mode']}" + (f" (국가 {','.join(cfg['countries'])})" if cfg["countries"] else " (제한 없음)"))
+    print(f"예외 IP·대역: {', '.join(cfg['allow']) or '없음'} · 제한 제외 사이트: {', '.join(cfg['sites']) or '없음'}")
+    print("대역 목록: " + (f"{m['updated']} · 합계 {m['total']}개 · {age}일 전" if m else "없음"))
+    print("스니펫: " + ("site.env 와 일치" if sync else ("없음/불일치" if have is None or want is not None else "만들 수 없음")))
+    print(f"서버 전체 접속 지역: {sd['mode']}" + (f" (국가 {','.join(sd['countries'])})" if sd["countries"] else " (제한 없음)") + f" · nft 표 {'있음' if sd['table_exists'] else '없음'}" + (" · 확정 대기" + (" (타이머 동작)" if sd["timer_pending"] else " (타이머 없음)") if sd["pending"] else "") + (" · ssh-port 진행 중" if sd["ssh_port_conflict"] else ""))
+    if sd["protected_ports"]: print("  보호 포트: SSH " + ",".join(map(str, sd["protected_ports"]["input"])) + " · 게시 " + (",".join(map(str, sd["protected_ports"]["forward"])) or "없음") + (f" · 원소 {sd['elements']}" if sd["elements"] else ""))
+    for p in problems: print("경고: " + p)
+    print("안내: RIR 할당 기준이라 실제 위치와 다를 수 있고 VPN·프록시로 우회됩니다 — 접근 통제의 유일한 수단으로 쓰지 마세요.")
+    return 0
+
+
+def parse_mode(L, args, kind="web"):
+    """[kind, mode, [--countries X]] → (mode, extra) — 검증 실패는 Reject"""
+    if len(args) < 2 or args[0] != kind: raise Reject("사용: set|plan web|server <world|kr|kr+> [--countries JP,US]")
+    mode, extra, rest = args[1], [], args[2:]
+    if mode not in ("world", "kr", "kr+"): raise Reject("모드는 world · kr · kr+ 중 하나입니다")
+    if rest:
+        if len(rest) != 2 or rest[0] != "--countries": raise Reject("알 수 없는 인자입니다: " + " ".join(rest))
+        if mode != "kr+": raise Reject("--countries 는 kr+ 에서만 씁니다")
+        try: extra = [c for c in L.parse_countries(rest[1]) if c != "KR"]
+        except ValueError as e: raise Reject(str(e))
+    if mode == "kr+" and not extra: raise Reject("kr+ 는 --countries 로 한국 외 국가를 하나 이상 지정해야 합니다(한국만이면 kr)")
+    return mode, extra
+
+
+def set_mode(L, mode, extra, plan, js):
+    cur = config(L); new = dict(cur, mode=mode, extra=extra, countries=[] if mode == "world" else sorted(set(extra) | {"KR"}))
+    need_dl = mode != "world" and manifest() is None
+    ip = client_ip(); ok_ip = would_allow(L, new, ip) if ip and not need_dl else None
+    info = {"ok": True, "plan": plan, "from": cur["mode"], "to": mode, "countries": new["countries"], "needs_download": need_dl,
+            "client_ip": ip, "client_allowed": ok_ip}
+    if plan:
+        say(js, info, f"계획: {cur['mode']} → {mode}" + (f" (국가 {','.join(new['countries'])})" if new["countries"] else "") + ("\n  대역 목록을 내려받습니다(없음)" if need_dl else "") +
+            (f"\n  현재 접속 IP {ip}: {'허용' if ok_ip else '차단됨(주의)'}" if ok_ip is not None else "")); return 0
+    if need_dl:
+        try: do_refresh(L, None, False)
+        except Fail as e: raise Reject(f"대역 목록을 받지 못해 변경하지 않습니다: {e} (오프라인이면 sudo @@PFX@@-geo refresh --from-dir <폴더> 로 먼저 불러오세요)")
+    return transact(L, new, {"GEO_WEB_MODE": "" if mode == "world" else mode, "GEO_WEB_COUNTRIES": ",".join(extra)}, f"웹 접속 지역을 {mode} 로 바꿨습니다", js)
+
+
+def transact(L, cfg, updates, msg, js):
+    """site.env 갱신 + 스니펫 교체(검증·reload). 스니펫 단계가 실패하면 site.env 도 되돌린다."""
+    text = build_snippet(L, cfg)          # 만들 수 없으면 여기서 Reject — 아무 것도 바꾸지 않았다
+    acquire()
+    try:
+        old = write_env_keys(updates)
+        try: changed = apply_snippet(text)
+        except Fail:
+            write_atomic(SITE_ENV, old, os.stat(SITE_ENV).st_mode & 0o777); raise
+    finally: release()
+    say(js, {"ok": True, "message": msg, "reloaded": changed}, f"{msg}{' (Caddy reload 함)' if changed else ' (스니펫 변화 없음)'}"); return 0
+
+
+def do_list(L, op, cidr, plan, js):
+    try: c = L.parse_cidr(cidr)
+    except ValueError as e: raise Reject(str(e))
+    cfg = config(L); cur = [str(ipaddress.ip_network(x, strict=False)) for x in cfg["allow"]]
+    if op == "allow": new = sorted(set(cur) | {c})
+    else:
+        if c not in cur: raise Reject(f"예외 목록에 없습니다: {c}")
+        new = [x for x in cur if x != c]
+    if plan:
+        sca = srv_ip_after(L, new)       # B 가 켜져 있으면 이 변경 뒤에도 내 접속이 B 허용 집합에 남는지(다음 set server 때 반영될 값)
+        say(js, {"ok": True, "plan": True, "allow_cidrs": new, "server_client_allowed": sca}, f"계획: 예외 목록 = {', '.join(new) or '없음'}" + ("" if sca is not False else "\n  주의: 서버 전체(B)에 이 변경이 반영되면(다음 set server) 지금 접속 IP 가 차단됩니다")); return 0
+    cfg["allow"] = new
+    rc = transact(L, cfg, {"GEO_ALLOW_CIDRS": ",".join(new)}, f"예외 목록: {', '.join(new) or '없음'}", js)
+    if rc == 0 and not js and srv_config(L)["mode"] != "world": print(f"안내: 서버 전체(B)에는 아직 반영되지 않았습니다 — 자동 반영하지 않으며 다음 sudo {PFX}-geo set server <모드> (확정 흐름) 때 반영됩니다(status 의 server_allow_pending)")
+    return rc
+
+
+def do_exempt(L, op, site, js):
+    if not SITE_RE.fullmatch(site): raise Reject("회원 ID 형식이 아닙니다(소문자·숫자·하이픈, 2~31자)")
+    cfg = config(L)
+    if op == "exempt": new = sorted(set(cfg["sites"]) | {site})
+    else:
+        if site not in cfg["sites"]: raise Reject(f"제한 제외 목록에 없습니다: {site}")
+        new = [x for x in cfg["sites"] if x != site]
+    cfg["sites"] = new
+    return transact(L, cfg, {"GEO_WEB_WORLD_SITES": ",".join(new)}, f"제한 제외 사이트: {', '.join(new) or '없음'}", js)
+
+
+# ---------- B: 서버 전체(nftables 별도 테이블) ----------
+# 파일 두 개: 확정본 geo-server.nft(부팅 유닛이 읽는 유일한 파일) · 확정 대기 중 새 규칙 geo-server.pending.nft(confirm 때 확정본으로 원자 교체).
+NFT, SYSTEMD_RUN, SSHD, DOCKER, WHO = "/usr/sbin/nft", "/usr/bin/systemd-run", "/usr/sbin/sshd", "/usr/bin/docker", "/usr/bin/who"
+SELF = "/usr/local/sbin/@@PFX@@-geo"
+NFT_FILE, PEND_NFT = "/etc/@@PFX@@/geo-server.nft", "/etc/@@PFX@@/geo-server.pending.nft"
+SRV_STATE, SRV_LOCK = "/var/lib/@@PFX@@/geo-server/pending.json", "/run/@@PFX@@-geo-server.lock"
+SSHPORT_STATE, SSHPORT_LOCK = "/var/lib/@@PFX@@/ssh-port/state.json", "/run/@@PFX@@-ssh-port.lock"
+TABLE, ROLLBACK_UNIT, BOOT_UNIT = "@@PFX@@_geo", "@@PFX@@-geo-server-rollback", "@@PFX@@-geo-server.service"
+SFTP_PORT = 2022                                # 킷이 아는 게시 포트(files 모듈) — docker ps 로 못 읽어도 보호한다
+AUTO_LOCK_WAIT = 600                            # 자동 롤백은 다른 geo 작업이 쥔 락을 이만큼(초) 기다린다(롤백이 포기되면 확정 안 된 규칙이 남는다)
+
+
+def srv_config(L):
+    env = read_env(SITE_ENV); mode = env.get("GEO_SERVER_MODE", "world") or "world"
+    if mode not in ("world", "kr", "kr+"): raise Fail(f"site.env 의 GEO_SERVER_MODE 값이 이상합니다: {mode!r}")
+    try: extra = L.parse_countries(env.get("GEO_SERVER_COUNTRIES", ""))
+    except ValueError as e: raise Fail(f"site.env 의 GEO_SERVER_COUNTRIES: {e}")
+    return {"env": env, "mode": mode, "extra": extra, "countries": [] if mode == "world" else sorted(set(extra) | {"KR"}),
+            "allow": [c for c in re.split(r"[,\s]+", env.get("GEO_ALLOW_CIDRS", "")) if c], "admin": env.get("ADMIN_CIDRS", "").replace(",", " ").split()}
+
+
+def srv_new(cur, mode, extra):
+    return dict(cur, mode=mode, extra=extra, countries=[] if mode == "world" else sorted(set(extra) | {"KR"}))
+
+
+def real_admin(L, admin):
+    """루프백·사설망·링크로컬뿐(L.ALWAYS 에 이미 들어 있는 값)인 ADMIN_CIDRS 는 «비어 있음» 으로 본다 — 밖에서 오는 관리자를 보장하지 못한다."""
+    always = [ipaddress.ip_network(a) for a in L.ALWAYS]
+    for c in admin:
+        try: n = ipaddress.ip_network(c, strict=False)
+        except ValueError: continue
+        if not any(n.version == a.version and n.subnet_of(a) for a in always): return True
+    return False
+
+
+def ssh_port_busy(check_lock):
+    """ssh-port 변경 진행 중이면 사유 문자열(아니면 ''). 락은 읽기만 한다(파일을 만들지 않음)."""
+    if os.path.exists(SSHPORT_STATE): return "진행 중인 변경이 있음"
+    if check_lock:
+        try: fd = os.open(SSHPORT_LOCK, os.O_RDONLY)
+        except OSError: return ""
+        try: fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError: return "다른 ssh-port 작업이 실행 중"
+        finally: os.close(fd)
+    return ""
+
+
+SSH_FD = None
+def hold_ssh_lock():
+    """set server 가 작업 내내 ssh-port 락을 쥔다(그동안 ssh-port apply/confirm 은 «진행 중» 으로 거부된다 — 경합 창 제거)."""
+    global SSH_FD
+    SSH_FD = os.open(SSHPORT_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try: fcntl.flock(SSH_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(SSH_FD); SSH_FD = None; raise Reject("ssh-port 작업이 진행 중입니다 — 끝난 뒤 다시 실행하세요")
+
+
+def drop_ssh_lock():
+    global SSH_FD
+    if SSH_FD is not None: os.close(SSH_FD); SSH_FD = None
+
+
+def rm(path):
+    try: os.unlink(path)
+    except OSError: pass
+
+
+def table_exists(): return run([NFT, "list", "table", "inet", TABLE])[0] == 0
+def timer_active(): return run([SYSTEMCTL, "is-active", "--quiet", ROLLBACK_UNIT + ".timer"])[0] == 0
+def stop_timer(): run([SYSTEMCTL, "stop", ROLLBACK_UNIT + ".timer"])
+def stop_timer_and_service(): run([SYSTEMCTL, "stop", ROLLBACK_UNIT + ".timer", ROLLBACK_UNIT + ".service"])   # confirm 용(이미 시작된 롤백 서비스도 멈춘다). 롤백 자신은 쓰지 않는다
+
+
+def who_ip():
+    """현재 세션의 접속 IP — who -m(없으면 loginuid 의 사용자로 who 를 훑어 IP 가 하나뿐일 때). 못 구하면 None."""
+    pat = re.compile(r"\(([0-9A-Fa-f:.]+)\)")
+    rc, out = run([WHO, "-m"], 15)
+    m = pat.search(out) if rc == 0 else None
+    if m: return m.group(1)
+    try:
+        import pwd
+        uid = int(open("/proc/self/loginuid").read())
+        if uid == 0xFFFFFFFF: return None
+        name = pwd.getpwuid(uid).pw_name
+    except (OSError, ValueError, KeyError, ImportError): return None
+    rc, out = run([WHO], 15)
+    ips = {m.group(1) for l in out.splitlines() if l.split()[:1] == [name] for m in [pat.search(l)] if m} if rc == 0 else set()
+    return ips.pop() if len(ips) == 1 else None
+
+
+def srv_client_ip():
+    """→ (ip 또는 None, 거부 사유 또는 None). SSH_CONNECTION 과 who 를 모두 보고 둘이 다르면 거부한다(sudo 가 환경을 지우거나 tmux·su 가 옛 IP 를 남길 수 있다)."""
+    def norm(v):
+        try: return str(ipaddress.ip_address(v)) if v else None
+        except ValueError: return None
+    a, b = norm(client_ip()), norm(who_ip())
+    if a and b and a != b: return None, f"SSH_CONNECTION({a})과 who({b})의 접속 IP 가 달라 안전 여부를 판정할 수 없어 거부합니다 — 접속한 셸 그대로 실행하세요(tmux·su 로 옛 값이 남았을 수 있음)"
+    return a or b, None
+
+
+def ports_in_use(env, docker=True):
+    """(SSH 포트들, 게시 포트들, docker 를 읽었는가). sshd -T 를 못 읽으면 Fail — 보호할 SSH 포트를 모른 채 적용하지 않는다.
+    게시 포트 = docker ps 의 0.0.0.0/[::] tcp 게시(포트 범위 표기는 읽지 못함) ∪ files 모듈의 SFTP 2022."""
+    rc, out = run([SSHD, "-T"], 15)
+    if rc != 0: raise Fail("sshd -T 를 실행하지 못해 보호할 SSH 포트를 알 수 없습니다 — 적용하지 않습니다")
+    ssh = {int(p[1]) for p in (l.split() for l in out.splitlines()) if len(p) == 2 and p[0] == "port" and p[1].isdigit()}
+    if env.get("SSH_PORT", "").isdigit(): ssh.add(int(env["SSH_PORT"]))
+    if not docker: return sorted(ssh), [], True
+    fwd = {SFTP_PORT} if "files" in env.get("MODULES", "").replace(",", " ").split() else set()
+    rc, out = run([DOCKER, "ps", "--format", "{{.Ports}}"], 15)
+    if rc == 0: fwd |= {int(p) for p in re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->\d+/tcp", out)}
+    return sorted(ssh), sorted(fwd), rc == 0
+
+
+def nft_set(name, typ, items, merge):
+    s = f"\tset {name} {{\n\t\ttype {typ}; flags interval;" + (" auto-merge;" if merge else "") + "\n"
+    if items:
+        s += "\t\telements = { " + ",\n\t\t\t".join(", ".join(items[i:i + 6]) for i in range(0, len(items), 6)) + " }\n"
+    return s + "\t}\n"
+
+
+def nft_chain(name, hook, match, ports):
+    m = match.replace("%P", "{ " + ", ".join(map(str, ports)) + " }")
+    L = [f"\tchain {name} {{", f"\t\ttype filter hook {hook} priority -5; policy accept;", "\t\tct state established,related accept"]
+    L += [f"\t\t{m} {s} accept" for s in ("ip saddr @geo4", "ip saddr @allow4", "ip6 saddr @geo6", "ip6 saddr @allow6")]
+    return "\n".join(L + [f"\t\t{m} drop", "\t}"]) + "\n"          # 닫는 중괄호는 «새 줄»(같은 줄이면 문법 오류)
+
+
+def render_nft(mode, countries, ssh, fwd, sets):
+    """집합 4개(geo4·allow4·geo6·allow6 원소 문자열 목록)와 보호 포트 → nft 텍스트. 헤더 주석(mode·countries·input·forward)을 parse_nft 가 다시 읽는다."""
+    t = [f"# {PFX}-geo 가 만든 파일 — 직접 수정 금지(site.env 의 GEO_SERVER_* 와 {PFX}-geo set server 로 바꾼다)\n"
+         f"# mode={mode} countries={countries} input={','.join(map(str, ssh))} forward={','.join(map(str, fwd))}\n",
+         f"add table inet {TABLE}\ndelete table inet {TABLE}\ntable inet {TABLE} {{\n",
+         nft_set("geo4", "ipv4_addr", sets["geo4"], True), nft_set("allow4", "ipv4_addr", sets["allow4"], False),
+         nft_set("geo6", "ipv6_addr", sets["geo6"], True), nft_set("allow6", "ipv6_addr", sets["allow6"], False),
+         nft_chain("input", "input", "tcp dport %P", ssh)]
+    if fwd: t.append(nft_chain("forward", "forward", "ct status dnat ct original protocol tcp ct original proto-dst %P", fwd))
+    t.append("}\n")
+    return "".join(t)
+
+
+def parse_nft(text):
+    """확정본/대기본 파일 → {mode, countries, input, forward, sets}. 읽을 수 없으면 None."""
+    m = re.search(r"^# mode=(\S+) countries=(\S*) input=(\S*) forward=(\S*)$", text or "", re.M)
+    if not m: return None
+    sets = {}
+    for n in ("geo4", "allow4", "geo6", "allow6"):
+        b = re.search(r"\tset %s \{\n.*?\n\t\}\n" % n, text, re.S)
+        if not b: return None
+        e = re.search(r"elements = \{(.*?)\}", b.group(0), re.S)
+        sets[n] = re.findall(r"[0-9A-Fa-f:.]+/\d+", e.group(1)) if e else []
+    ints = lambda x: [int(v) for v in x.split(",") if v]
+    return {"mode": m.group(1), "countries": m.group(2), "input": ints(m.group(3)), "forward": ints(m.group(4)), "sets": sets}
+
+
+def build_nft(L, cfg, ssh, fwd):
+    """site.env·목록으로 새 규칙을 계산 → (텍스트, 원소 수, 허용 대역 전체, parts). 목록이 없거나 어느 국가가 비면 Reject(빈 geo 집합 = 모두 차단이 되지 않게)."""
+    if manifest() is None: raise Reject("국가 대역 목록이 없습니다 — sudo @@PFX@@-geo refresh [--from-dir DIR] 로 먼저 받으세요")
+    geo = []
+    for cc in cfg["countries"]:
+        n = country_nets(cc)
+        if not n: raise Reject(f"국가 {cc} 의 대역이 목록에 없습니다 — 코드를 확인하거나 목록을 갱신하세요")
+        geo += n
+    g = {v: [str(n) for n in sorted(ipaddress.collapse_addresses([x for x in geo if x.version == v]))] for v in (4, 6)}
+    allow = L.allowed_nets([], cfg["admin"], cfg["allow"]); a = {4: [n for n in allow if ":" not in n], 6: [n for n in allow if ":" in n]}
+    sets = {"geo4": g[4], "allow4": a[4], "geo6": g[6], "allow6": a[6]}
+    text = render_nft(cfg["mode"], ",".join(cfg["countries"]), ssh, fwd, sets)
+    return text, {k: len(v) for k, v in sets.items()}, g[4] + g[6] + a[4] + a[6], {"sets": sets, "input": ssh, "forward": fwd}
+
+
+def covers(new, old):
+    """새 집합(geo∪allow)이 옛 집합의 모든 대역을 포함하는가(v4·v6 따로)."""
+    for ks in (("geo4", "allow4"), ("geo6", "allow6")):
+        nn = sorted(ipaddress.collapse_addresses([ipaddress.ip_network(x) for k in ks for x in new[k]]))
+        keys = [int(n.network_address) for n in nn]
+        for k in ks:
+            for x in old[k]:
+                o = ipaddress.ip_network(x); i = bisect.bisect_right(keys, int(o.network_address)) - 1
+                if i < 0 or not o.subnet_of(nn[i]): return False
+    return True
+
+
+def srv_widening(info, cur):
+    """새 규칙이 «현재 확정본» 보다 넓거나 같은가 — 새 허용 집합이 현재 집합을 완전히 포함하고 보호 포트가 늘지 않을 때만. 확정본·표가 없으면 아니다."""
+    old = parse_nft(read_text(NFT_FILE)) if cur["mode"] != "world" and table_exists() else None
+    p = info["parts"]
+    return bool(old and p and covers(p["sets"], old["sets"]) and set(p["input"]) <= set(old["input"]) and set(p["forward"]) <= set(old["forward"]))
+
+
+def srv_load(text, path):
+    """path 에 쓰고 문법 검사 → 적재(표 교체는 한 트랜잭션). 실패하면 path 를 이전 상태로 되돌린다(커널 표는 그대로)."""
+    prev = read_text(path); write_atomic(path, text)
+    def undo():
+        if prev is None: rm(path)
+        else: write_atomic(path, prev)
+    rc, out = run([NFT, "-c", "-f", path])
+    if rc != 0: undo(); raise Fail("nft 문법 검사 실패 — 적재하지 않고 이전 상태로 되돌렸습니다: " + (out.strip().splitlines() or [""])[-1][:120])
+    rc, out = run([NFT, "-f", path], 60)
+    if rc != 0: undo(); raise Fail("nft 적재 실패 — 이전 상태로 되돌렸습니다: " + (out.strip().splitlines() or [""])[-1][:120])
+
+
+def srv_state():
+    t = read_text(SRV_STATE)
+    if t is None: return None
+    try: st = json.loads(t); assert isinstance(st, dict) and "mode" in st; return st
+    except (ValueError, AssertionError): raise Fail("geo-server/pending.json 이 손상되었습니다 — 표는 그대로 둡니다. 콘솔에서 내용을 확인한 뒤 파일을 지우고 sudo @@PFX@@-geo rollback server 를 실행하세요")
+
+
+def srv_teardown():
+    if table_exists():
+        rc, out = run([NFT, "delete", "table", "inet", TABLE])
+        if rc != 0: raise Fail("nft delete table 실패: " + (out.strip().splitlines() or [""])[-1][:100])
+    run([SYSTEMCTL, "disable", BOOT_UNIT]); rm(NFT_FILE)
+
+
+def srv_eval(L, cur, new, console_ok, check_lock=True):
+    """검사만 한다(아무것도 바꾸지 않음) → (거부 사유 목록, 정보)."""
+    errs, info = [], {"client_ip": None, "client_allowed": None, "list_missing": False, "text": None, "elements": None, "ports": None, "parts": None}
+    if os.path.exists(SRV_STATE): errs.append("확정 대기 중인 적용이 있습니다 — confirm server 또는 rollback server 를 먼저 실행하세요")
+    if new["mode"] == "world": return errs, info
+    busy = ssh_port_busy(check_lock)
+    if busy: errs.append(f"ssh-port 변경이 진행 중입니다({busy}) — 끝난 뒤 다시 실행하세요")
+    if not real_admin(L, cur["admin"]) and not console_ok:
+        errs.append("ADMIN_CIDRS 가 비어 있습니다(루프백·사설망뿐) — site.env 에 외부 관리자 대역을 넣거나, 콘솔 접근을 확보했다면 --console-ok 로 명시하세요")
+    ip, why = srv_client_ip()
+    if why: errs.append(why)
+    elif ip is None: errs.append("현재 접속 IP 를 알 수 없어(SSH_CONNECTION·who 모두 없음) 안전 여부를 판정 불가 — 거부합니다(SSH 로 접속한 셸에서 실행하세요. sudo 는 --preserve-env=SSH_CONNECTION)")
+    info["client_ip"] = ip
+    ssh, fwd, dock = ports_in_use(cur["env"]); info["ports"] = {"input": ssh, "forward": fwd, "docker_read": dock}
+    try: text, cnt, allowed, parts = build_nft(L, new, ssh, fwd)
+    except Reject as e:
+        errs.append(str(e)); info["list_missing"] = manifest() is None; return errs, info
+    info["text"], info["elements"], info["parts"] = text, cnt, parts
+    if ip:
+        a = ipaddress.ip_address(ip); info["client_allowed"] = any(a in ipaddress.ip_network(n) for n in allowed)
+        if not info["client_allowed"]: errs.append(f"현재 접속 IP {ip} 가 새 허용 집합에 없어 거부합니다 — 적용하면 이 접속이 끊깁니다")
+    return errs, info
+
+
+def srv_plan(L, cur, new, tmo, console_ok, js):
+    errs, info = srv_eval(L, cur, new, console_ok)
+    narrowing = new["mode"] != "world" and not srv_widening(info, cur)
+    out = {"ok": not errs, "plan": True, "from": cur["mode"], "to": new["mode"], "countries": new["countries"], "narrowing": narrowing, "timeout": tmo,
+           "client_ip": info["client_ip"], "client_allowed": info["client_allowed"], "list_missing": info["list_missing"], "errors": errs,
+           "blocked_ports": {k: (info["ports"] or {}).get(k, []) for k in ("input", "forward")}, "docker_read": (info["ports"] or {}).get("docker_read"), "elements": info["elements"]}
+    if js: print(json.dumps(out, ensure_ascii=False)); return 0 if not errs else 2
+    print(f"계획: 서버 전체 {cur['mode']} → {new['mode']}" + (f" (국가 {','.join(new['countries'])})" if new["countries"] else "") +
+          (f" — 좁히는 방향: 적용 뒤 {tmo}초 안에 confirm server 가 없으면 자동 롤백" if narrowing else " — 넓히는 방향/제한 없음: 즉시 반영·확정 불필요"))
+    if new["mode"] != "world" and info["ports"]:
+        p = info["ports"]
+        print("  막히는 포트(허용 대역 밖에서 오는 연결): SSH(input) tcp " + ", ".join(map(str, p["input"])) + " · 게시 포트(forward) tcp " + (", ".join(map(str, p["forward"])) or "없음"))
+        if not p["docker_read"]: print("  주의: docker 게시 포트를 읽지 못해(docker ps 실패) 킷이 아는 포트만 보호합니다")
+        print("  주의: UDP 포트(예: SMB QUIC)와 포트 범위 게시는 이 규칙이 다루지 않습니다")
+    if info["client_ip"]: print(f"  현재 접속 IP {info['client_ip']}: " + ("허용" if info["client_allowed"] else ("차단됨(주의)" if info["client_allowed"] is False else "판정 불가")))
+    for e in errs: print("거부 사유: " + e)
+    return 0 if not errs else 2
+
+
+def srv_set(L, mode, extra, tmo, console_ok, plan, js):
+    cur = srv_config(L); new = srv_new(cur, mode, extra)
+    if plan: return srv_plan(L, cur, new, tmo, console_ok, js)
+    if os.path.exists(SRV_STATE): raise Reject("확정 대기 중인 적용이 있습니다 — confirm server 또는 rollback server 를 먼저 실행하세요")   # 락·sshd·docker 보다 먼저(락 없이)
+    acquire(SRV_LOCK)
+    try:
+        if mode != "world": hold_ssh_lock()
+        errs, info = srv_eval(L, cur, new, console_ok, check_lock=False)
+        if errs: raise Reject("; ".join(errs))
+        upd = {"GEO_SERVER_MODE": "" if mode == "world" else mode, "GEO_SERVER_COUNTRIES": ",".join(extra) if mode == "kr+" else ""}
+        if mode == "world":
+            old = write_env_keys(upd)
+            try: srv_teardown()
+            except Fail: write_atomic(SITE_ENV, old, os.stat(SITE_ENV).st_mode & 0o777); raise
+            say(js, {"ok": True, "message": "서버 전체 접속 지역 제한을 해제했습니다"}, "서버 전체 접속 지역 제한을 해제했습니다(표 삭제·부팅 유닛 비활성)"); return 0
+        if srv_widening(info, cur):                          # 넓히는 방향: 즉시 반영(확정본에 바로)
+            old = write_env_keys(upd)
+            try:
+                if run([SYSTEMCTL, "enable", BOOT_UNIT])[0] != 0: raise Fail("부팅 유닛 enable 실패 — 변경하지 않았습니다")
+                srv_load(info["text"], NFT_FILE)
+            except Fail: write_atomic(SITE_ENV, old, os.stat(SITE_ENV).st_mode & 0o777); raise
+            say(js, {"ok": True, "message": "반영했습니다"}, f"서버 전체 접속 지역을 {mode} 로 반영했습니다(허용 범위가 넓어지거나 같아 즉시 반영, 확정 불필요)"); return 0
+        # 좁히는 방향: 상태 → 롤백 타이머를 «먼저» → 문법 검사 → «대기 파일» 적재(확정본은 confirm 때까지 불변)
+        write_atomic(SRV_STATE, json.dumps({"mode": mode, "extra": extra, "deadline": time.time() + tmo}, ensure_ascii=False), 0o600)
+        run([SYSTEMCTL, "reset-failed", ROLLBACK_UNIT + ".service", ROLLBACK_UNIT + ".timer"])     # 이전 실패 흔적이 있으면 같은 이름의 transient 유닛을 못 만든다
+        rc, out = run([SYSTEMD_RUN, "--quiet", f"--unit={ROLLBACK_UNIT}", f"--on-active={tmo}s", "--timer-property=AccuracySec=1s", f"--description={PFX}-geo server auto rollback", SELF, "rollback", "server", "--auto"])
+        if rc != 0:
+            rm(SRV_STATE); raise Fail("롤백 타이머를 만들지 못했습니다 — 적용하지 않습니다")
+        try: srv_load(info["text"], PEND_NFT)
+        except Fail:
+            stop_timer(); rm(SRV_STATE); raise
+    finally: drop_ssh_lock(); release()
+    msg = f"적용했습니다(서버 전체 {mode}). 이 접속과 별개로 새 SSH 접속이 되는지 확인한 뒤 {tmo}초 안에: sudo {PFX}-geo confirm server"
+    say(js, {"ok": True, "pending": True, "timeout": tmo, "message": msg}, msg + "\n(확인이 없으면 자동으로 이전 상태로 돌아갑니다)"); return 0
+
+
+def srv_confirm(js):
+    """geo-lib 를 쓰지 않는다(키트 갱신 중 lib 가 깨져도 확정·롤백은 돈다)."""
+    acquire(SRV_LOCK)
+    try:
+        st = srv_state()
+        if not st: raise Fail("확정할 적용이 없습니다(시간이 지나 자동으로 되돌렸을 수 있습니다 — status 확인)")
+        if not timer_active(): raise Fail("롤백 타이머가 없습니다 — rollback server 로 정리한 뒤 다시 적용하세요")
+        if not table_exists() or not os.path.exists(PEND_NFT): raise Fail("nft 표 또는 대기 파일이 없습니다 — rollback server 로 정리한 뒤 다시 적용하세요")
+        if run([SYSTEMCTL, "enable", BOOT_UNIT])[0] != 0: raise Fail("부팅 유닛 enable 실패 — 타이머는 그대로 두므로 곧 이전 상태로 돌아갑니다")
+        old = write_env_keys({"GEO_SERVER_MODE": st["mode"], "GEO_SERVER_COUNTRIES": ",".join(st.get("extra", [])) if st["mode"] == "kr+" else ""})
+        try: os.replace(PEND_NFT, NFT_FILE)                  # 확정본 원자 교체 — 부팅 유닛은 이제 이 규칙을 올린다
+        except OSError as e:
+            write_atomic(SITE_ENV, old, os.stat(SITE_ENV).st_mode & 0o777); raise Fail(f"확정본으로 교체하지 못했습니다({e}) — 타이머는 그대로 둡니다")
+        stop_timer_and_service(); rm(SRV_STATE)
+    finally: release()
+    say(js, {"ok": True, "message": "확정했습니다"}, "확정했습니다. 롤백 타이머를 해제하고 새 규칙을 확정본으로 바꿨으며 부팅 유닛이 이 규칙을 올립니다."); return 0
+
+
+def srv_rollback(auto, js):
+    """geo-lib 를 쓰지 않는다. --auto(타이머)는 대기 상태가 없으면 아무것도 하지 않는다(이미 confirm 됨) — 확정된 규칙을 지우지 않는다."""
+    acquire(SRV_LOCK, AUTO_LOCK_WAIT if auto else 60)
+    try:
+        st = srv_state()
+        if auto and not st: say(js, {"ok": True, "skipped": True}, "대기 중인 적용이 없습니다(이미 확정됨) — 할 일 없음"); return 0
+        stop_timer(); rm(PEND_NFT)
+        if st:                                               # 확정 대기 취소 → 직전 «확정» 상태로
+            if os.path.exists(NFT_FILE):
+                rc, out = run([NFT, "-f", NFT_FILE], 60)
+                if rc != 0: srv_teardown(); msg = "직전 확정본을 적재하지 못해 표를 삭제했습니다(제한 없음)"
+                else: msg = "직전 확정 상태로 되돌렸습니다"
+            else: srv_teardown(); msg = "서버 전체 제한을 해제했습니다(표 삭제·부팅 유닛 비활성)"
+            rm(SRV_STATE)
+        else:
+            srv_teardown(); write_env_keys({"GEO_SERVER_MODE": "", "GEO_SERVER_COUNTRIES": ""}); msg = "서버 전체 제한을 해제했습니다(표 삭제·부팅 유닛 비활성)"
+    finally: release()
+    msg += " — 자동 롤백" if auto else ""
+    say(js, {"ok": True, "message": msg}, msg); return 0
+
+
+def srv_apply(L, js):
+    """보호 포트(SSH)만 현재 값으로 바꿔 다시 적재한다 — 허용 집합·게시 포트는 «직전 확정본» 그대로(새 집합 반영은 set server 의 확정 흐름만)."""
+    cur = srv_config(L)
+    if cur["mode"] == "world": say(js, {"ok": True, "skipped": True}, "서버 전체 제한 없음(world) — 할 일 없음"); return 0
+    if os.path.exists(SRV_STATE): raise Reject("확정 대기 중인 적용이 있습니다 — confirm server 또는 rollback server 를 먼저 실행하세요")
+    if ssh_port_busy(False): raise Reject("ssh-port 변경이 진행 중입니다 — 끝난 뒤 다시 실행하세요")     # 락은 보지 않는다(ssh-port 가 자기 락을 쥔 채 부른다)
+    acquire(SRV_LOCK)
+    try:
+        old = parse_nft(read_text(NFT_FILE))
+        if old is None or not table_exists(): raise Reject("확정본 또는 nft 표가 없습니다 — sudo @@PFX@@-geo set server <모드> 로 적용하세요(재생성은 확정된 표가 있을 때만)")
+        ssh, _, _ = ports_in_use(cur["env"], docker=False)
+        srv_load(render_nft(old["mode"], old["countries"], ssh, old["forward"], old["sets"]), NFT_FILE)
+    finally: release()
+    say(js, {"ok": True, "message": "보호 포트를 다시 적용했습니다"}, "서버 전체 규칙의 보호 포트를 현재 SSH 포트로 다시 적재했습니다(허용 집합은 확정본 그대로)"); return 0
+
+
+def srv_ip_after(L, allow):
+    """예외 목록을 allow 로 바꾼 뒤 B(켜져 있다면)의 허용 집합에 지금 접속 IP 가 남는가 → True/False/None(B 꺼짐·판정 불가)."""
+    try:
+        c = srv_config(L)
+        if c["mode"] == "world": return None
+        ip, why = srv_client_ip()
+        if not ip: return None
+        nets = [n for cc in c["countries"] for n in country_nets(cc)]
+        a = ipaddress.ip_address(ip)
+        return any(a in ipaddress.ip_network(n) for n in L.allowed_nets(nets, c["admin"], allow))
+    except (Fail, OSError, ValueError): return None
+
+
+def srv_status(L, m, age):
+    """status 의 server 항목과 경고. 표·타이머·ssh-port 상태는 읽기만 한다. world 이고 대기도 없으면 경고하지 않는다."""
+    c = srv_config(L); st = srv_state(); pend = st is not None; timer = timer_active(); probs = []
+    d = {"mode": c["mode"], "countries": c["countries"], "table_exists": table_exists(), "nft_file_exists": os.path.exists(NFT_FILE), "pending_file_exists": os.path.exists(PEND_NFT),
+         "unit_enabled": run([SYSTEMCTL, "is-enabled", "--quiet", BOOT_UNIT])[0] == 0, "pending": pend, "timer_pending": timer,
+         "ssh_port_conflict": bool(ssh_port_busy(True)), "protected_ports": None, "elements": None, "in_sync": None, "server_allow_pending": None}
+    if c["mode"] == "world" and not pend: return d, probs
+    t = srv_new(c, st["mode"], st.get("extra", [])) if pend else c
+    try:
+        ssh, fwd, dock = ports_in_use(c["env"]); d["protected_ports"] = {"input": ssh, "forward": fwd, "docker_read": dock}
+        text, d["elements"], _, parts = build_nft(L, t, ssh, fwd)
+        f = parse_nft(read_text(NFT_FILE))
+        if c["mode"] != "world" and not pend:
+            d["in_sync"] = bool(f and f["input"] == ssh)       # 보호 포트(SSH)가 확정본과 같은가 — 다르면 apply server
+            d["server_allow_pending"] = not (f and f["sets"] == parts["sets"] and f["forward"] == fwd)   # 허용 집합·게시 포트는 set server 로만 반영
+            if not d["in_sync"]: probs.append("서버 전체: nft 확정본의 SSH 보호 포트가 현재 설정과 다릅니다(sudo @@PFX@@-geo apply server)")
+            if d["server_allow_pending"]: probs.append(f"서버 전체: 허용 집합·게시 포트가 확정본과 다릅니다(예외 목록·ADMIN_CIDRS·대역 목록·docker 변경) — 자동 반영하지 않으며 다음 sudo @@PFX@@-geo set server {c['mode']} (확정 흐름) 때 반영됩니다")
+    except Fail as e: probs.append("서버 전체: " + str(e))
+    except Reject as e:
+        probs.append("서버 전체: " + str(e))
+        if c["mode"] != "world" and not pend: d["server_allow_pending"] = True       # 새 규칙을 만들 수 없으면 확정본과 같다고 말할 수 없다
+    if c["mode"] != "world" and age is not None and age > STALE_DAYS: probs.append(f"서버 전체: 대역 목록이 {age}일 지났습니다(sudo @@PFX@@-geo refresh)")
+    if c["mode"] != "world" and not d["table_exists"] and not pend: probs.append(f"서버 전체 모드({c['mode']})인데 nft 표가 없습니다(재부팅 뒤 유닛이 안 올라왔거나 nftables.service 가 지웠을 수 있음 — sudo @@PFX@@-geo set server {c['mode']} 로 다시 적용)")
+    if pend and timer: probs.append("서버 전체 적용이 확정 대기 중입니다 — 새 접속을 확인한 뒤 sudo @@PFX@@-geo confirm server")
+    if pend and not timer: probs.append("서버 전체: 확정 대기 상태인데 롤백 타이머가 없습니다(재부팅 등) — sudo @@PFX@@-geo rollback server")
+    return d, probs
+
+
+def main(argv):
+    def usage():
+        print(f"사용: {PFX}-geo status [--json] | plan|set web|server <world|kr|kr+> [--countries JP,US] [--plan] [--timeout N] [--console-ok] | allow|unallow <CIDR> [--plan] | exempt|unexempt <회원ID> | refresh [--from-dir DIR] [--plan] [--auto] | apply [server] | confirm server | rollback server [--auto]", file=sys.stderr); return 2
+    if not argv: return usage()
+    cmd, rest = argv[0], argv[1:]
+    js = "--json" in rest; plan = "--plan" in rest or cmd == "plan"; auto = "--auto" in rest
+    rest = [a for a in rest if a not in ("--json", "--plan", "--auto")]
+    from_dir = None
+    if "--from-dir" in rest:
+        i = rest.index("--from-dir")
+        if cmd != "refresh" or i + 1 >= len(rest): return usage()
+        from_dir = rest[i + 1]; del rest[i:i + 2]
+    if auto and cmd not in ("refresh", "rollback"): return usage()
+    tmo, console_ok = 120, False
+    if "--console-ok" in rest:
+        if cmd not in ("set", "plan"): return usage()
+        console_ok = True; rest.remove("--console-ok")
+    if "--timeout" in rest:
+        i = rest.index("--timeout")
+        if cmd not in ("set", "plan") or i + 1 >= len(rest): return usage()
+        if not re.fullmatch(r"\d{1,4}", rest[i + 1]) or not 30 <= int(rest[i + 1]) <= 900: print("실패: --timeout 은 30~900(초)", file=sys.stderr); return 2
+        tmo = int(rest[i + 1]); del rest[i:i + 2]
+    shape = {"status": 0, "apply": 0, "refresh": 0, "allow": 1, "unallow": 1, "exempt": 1, "unexempt": 1, "confirm": 1, "rollback": 1}
+    if cmd in shape and len(rest) != shape[cmd] and not (cmd == "apply" and rest == ["server"]): return usage()
+    if cmd in ("confirm", "rollback") and rest != ["server"]: return usage()
+    if cmd not in shape and cmd not in ("set", "plan"): return usage()
+    if os.geteuid() != 0: print("실패: root 로 실행해야 합니다", file=sys.stderr); return 2
+    try:
+        if cmd in ("confirm", "rollback"):                  # geo-lib 를 읽지 않는다(키트 갱신 중 lib 가 깨져도 확정·롤백은 돈다)
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            return srv_confirm(js) if cmd == "confirm" else srv_rollback(auto, js)
+        L = load_lib()
+        if cmd == "status": return do_status(L, js)
+        if cmd in ("set", "plan") and rest and rest[0] == "server":
+            mode, extra = parse_mode(L, rest, "server"); signal.signal(signal.SIGHUP, signal.SIG_IGN); return srv_set(L, mode, extra, tmo, console_ok, plan, js)
+        if cmd == "apply" and rest == ["server"]:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN); return srv_apply(L, js)       # 접속이 끊겨도 변경이 중간에 죽지 않게
+        if cmd in ("set", "plan"):
+            mode, extra = parse_mode(L, rest); return set_mode(L, mode, extra, plan, js)
+        if cmd in ("allow", "unallow"): return do_list(L, cmd, rest[0], plan, js)
+        if cmd in ("exempt", "unexempt"): return do_exempt(L, cmd, rest[0], js)
+        cfg = config(L)
+        if cmd == "refresh":
+            if auto and cfg["mode"] == "world" and srv_config(L)["mode"] == "world": say(js, {"ok": True, "skipped": True}, "제한 없음(world) — 갱신하지 않습니다"); return 0
+            info = do_refresh(L, from_dir, plan)
+            if plan: say(js, dict(info, ok=True, plan=True), f"계획: 새 목록 {info['total']}개(직전 {info['previous_total']}개, 국가 {info['countries']}) — 거부 기준 통과"); return 0
+            if cfg["mode"] != "world":
+                try: apply_snippet(build_snippet(L, cfg))
+                except (Fail, Reject) as e: print(f"실패: 목록은 갱신했지만 스니펫을 다시 만들지 못했습니다: {e}", file=sys.stderr); return 1
+            say(js, dict(info, ok=True), f"갱신했습니다: 대역 {info['total']}개(직전 {info['previous_total']}개), 국가 {info['countries']}개"); return 0
+        acquire()                                   # apply
+        try: changed = apply_snippet(build_snippet(L, cfg))
+        finally: release()
+        say(js, {"ok": True, "reloaded": changed}, "스니펫을 site.env 대로 반영했습니다" if changed else "이미 일치합니다"); return 0
+    except Reject as e:
+        say(js, {"ok": False, "error": str(e)}, "거부: " + str(e)) if js else print("거부: " + str(e), file=sys.stderr); return 2
+    except Fail as e:
+        say(js, {"ok": False, "error": str(e)}, "실패: " + str(e)) if js else print("실패: " + str(e), file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

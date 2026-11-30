@@ -36,6 +36,26 @@ sudo <접두어>-member-update-all
 - 회차 전용 검증: `releases/<버전>.checks`(실행 권한, 인자로 RC 이미지 태그). 킷이 `releases/1.2.0.checks` 를 기대값 예시로 싣습니다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고칩니다.
 - `releases/` 는 설치 때 빈 디렉터리로 만들어지고, `promote` 가 `<버전>.manifest` 를 남깁니다. `promote` 는 `releases/<버전>.changes`(이번 회차 변경 내용, 자유 텍스트)를 manifest 에 넣으므로 **`rc` 가 끝난 뒤 사람이 먼저 적어 둡니다** — 없으면 `promote`(`--plan` 제외)가 멈춥니다.
 
+## 웹 관리 화면에서 하기 («Golden» 탭)
+
+CLI 가 정본이고, 웹은 같은 명령(`<접두어>-golden`, `<접두어>-member-update-all`, `<접두어>-maintenance`)을 root 도우미를 통해 부를 뿐입니다. 새 로직은 없습니다.
+
+| 하는 일 | 웹 동작 | 인증·조건 |
+|---|---|---|
+| 현황·업스트림 대조 | `golden check --json` | 읽기 |
+| 회원 갱신 준비 | `member-update-all --json`(집계만, 회원 이름 없음) | 읽기 |
+| RC 시작 | `golden rc <버전> --yes` 백그라운드 | 재확인(TOTP 120초·1회) · 정비 락 idle · 디스크 여유 60GiB 이상 · 진행 중 Golden 작업 없음 |
+| 진행 보기 | `golden progress <버전>` | 읽기 |
+| 승격 계획 | `golden promote <버전> --plan` | 읽기. 성공(변경 내용 파일 포함)하면 30분간 승격 허용 |
+| 승격 | `golden promote <버전>` 백그라운드 | 재확인 · 버전 재입력 · 직전 계획 성공 · 정비 락 idle |
+| 회원 갱신 | `member-update-all` 백그라운드 | 재확인 · 확인 문구 «회원 갱신» · `--json` 이 READY(작업 중인 tmux 0)일 때만 |
+
+- 버전은 `X.Y.Z` 숫자만 받습니다. BLOCKED·REVIEW 이면 거부하며 강제 옵션은 없습니다.
+- RC·승격·갱신은 백그라운드 작업이라 **브라우저를 닫아도 계속 돕니다.** 다시 열면 Golden 탭의 작업 표에서 로그로 들어갑니다. 같은 종류 작업을 동시에 시작할 수 없습니다. 도우미(서비스)를 다시 시작하면 진행 중 작업과 기록이 사라집니다.
+- 회원 이름·대화 제목은 화면·감사 로그에 나오지 않습니다(집계만). 작업 로그는 회원 ID 를 `<회원>` 으로 가리고, 회원 갱신 로그는 허용된 줄만 보여 줍니다. 감사에는 작업 이름과 버전만 남습니다.
+- 웹 RC 는 `--with/--without` 을 받지 않습니다(★major 는 채택하지 않음). 그런 경우 서버에서 CLI 로 하세요. Golden 소스 편집과 변경 내용 파일(`releases/<버전>.changes`) 작성은 웹이 하지 않습니다.
+- 도우미 옵션: `--golden`, `--golden-disk-path`(기본 /var/lib/docker), `--golden-min-free-gb`(기본 60).
+
 ## 롤백
 
 포인터만 되돌리면 됩니다(이전 이미지는 지우지 않은 상태여야 합니다).

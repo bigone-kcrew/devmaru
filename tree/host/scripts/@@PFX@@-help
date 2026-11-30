@@ -45,8 +45,8 @@ GOLDEN IMAGE
       백업(restic)에서 복원(기본 plan)
   sudo @@PFX@@-migrate export|import [--plan]
       다른 서버로 옮기는 암호 묶음 만들기·가져오기
-  sudo @@PFX@@-firewall plan|apply|status|confirm|rollback
-      방화벽 기본 구성(confirm 이 없으면 자동 롤백)
+  sudo @@PFX@@-firewall plan|apply|status|confirm|rollback|off
+      방화벽 기본 구성(confirm 이 없으면 자동 롤백; 확정 뒤 끄기는 off)
   sudo @@PFX@@-agent-key add|remove|expire|status  /  @@PFX@@-agent-setup status|remove  /  @@PFX@@-agent-audit [--tail N]
       AI 에이전트 전용 계정(agent 모듈) 키·상태·감사 로그
 
