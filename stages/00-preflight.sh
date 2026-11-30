@@ -8,7 +8,7 @@ echo "== 사전 점검"
 . /etc/os-release
 if [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 26.04 ]; then pass "Ubuntu 26.04"; else warn "Ubuntu 26.04 에서만 검증됨(현재 ${PRETTY_NAME:-?})"; fi
 if grep -qi microsoft /proc/version 2>/dev/null || [ -n "${WSL_DISTRO_NAME:-}" ]; then warn "WSL 로 보입니다 — WSL2 는 실험적 지원입니다(windows/install-windows.ps1 로 Windows 쪽을 준비했는지, docs/INSTALL.md 확인). 운영 서버는 Ubuntu 서버나 VM 을 권장합니다"; fi
-[ "$(uname -m)" = x86_64 ] && pass "x86_64" || fail "x86_64 만 지원합니다"
+case "$(uname -m)" in x86_64) pass "x86_64";; aarch64|arm64) warn "arm64 — 시험하지 않았습니다(Golden 이미지는 arm64 로 받도록 준비됐지만 실제 빌드·실행은 확인 전). 문제가 생기면 알려 주세요";; *) fail "x86_64(또는 arm64) 만 지원합니다";; esac
 mem=$(awk '/MemTotal/{print int($2/1024/1024)}' /proc/meminfo); cpus=$(nproc)
 [ "$mem" -ge 7 ] && pass "메모리 ${mem}GB" || fail "메모리 ${mem}GB — 최소 8GB 필요(Golden 빌드·서비스)"
 [ "$mem" -ge 16 ] || warn "메모리 ${mem}GB — 회원 여러 명이면 16GB 이상 권장"

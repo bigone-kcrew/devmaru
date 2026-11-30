@@ -787,7 +787,7 @@ def remote_preflight(host, cfg):
     k = kv_lines(r.out); notes = []
     def lvl(ok, okmsg, badmsg, warn=False):
         notes.append(("성공" if ok else ("경고" if warn else "실패"), okmsg if ok else badmsg))
-    lvl(k.get("arch") == "x86_64", "x86_64", "x86_64 만 지원합니다(현재 %s)" % k.get("arch"))
+    lvl(k.get("arch") == "x86_64", "x86_64", "x86_64 에서만 검증됨(현재 %s)" % k.get("arch"), warn=k.get("arch") in ("aarch64", "arm64"))
     lvl(k.get("os") == "ubuntu 26.04", "Ubuntu 26.04", "Ubuntu 26.04 에서만 검증됨(현재 %s)" % k.get("os"), warn=True)
     mem = int(k.get("mem_gb") or 0); lvl(mem >= 7, "메모리 %dGB" % mem, "메모리 %dGB — 최소 8GB 필요" % mem)
     disk = int(k.get("disk_gb") or 0); lvl(disk >= 30, "/srv 여유 %dGB" % disk, "/srv 여유 %dGB — 최소 30GB 필요" % disk)

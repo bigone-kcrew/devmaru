@@ -52,6 +52,7 @@ say "agent-browser (Apache-2.0)"
 AB=1cc19526f3641c8543d55aa6700e7c55b37ac356
 mkdir -p upstream/agent-browser/skill
 dl https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-x64 upstream/agent-browser/agent-browser-linux-x64-v0.43.0 8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612
+dl https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-arm64 upstream/agent-browser/agent-browser-linux-arm64-v0.43.0 34be55c2b92d8d199fb9d1d62a905ee5b6ac5b1f3e8c24e5b20597f370d905e5
 gh_tar vercel-labs/agent-browser $AB "$T/ab.tgz"
 mkdir -p "$T/ab"; tar -xzf "$T/ab.tgz" -C "$T/ab" --strip-components=1
 tar -czf upstream/agent-browser/agent-browser-skill-data-0.43.0.tar.gz -C "$T/ab" skill-data

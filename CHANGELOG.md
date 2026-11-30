@@ -8,6 +8,17 @@
 
 ---
 
+## 1.8.2 — 2026-11-30 — arm64 준비(미시험)
+
+### ✨ 새로 생긴 것
+- **arm64 (Apple Silicon·Ubuntu arm64) 준비**: Golden 이미지가 gh · glab · Antigravity · agent-browser 를 빌드하는 머신의 아키텍처에 맞게 받습니다(x64 로 고정돼 있었음). arm64 자산의 sha256 은 직접 내려받아 확인했습니다. x86_64 는 값·동작이 그대로입니다.
+
+### ⚠️ 알아 둘 것
+- **arm64 는 시험하지 않았습니다.** 설치기는 arm64 에서 경고를 내고 `DEVMARU_FORCE=1` 이 있어야 진행합니다. 실제 arm64 빌드·selftest·canary 는 아직 해 보지 못했습니다.
+- `golden-rc` 로 Antigravity 를 올리면 arm64 용 `ANTIGRAVITY_URL_ARM64`·`ANTIGRAVITY_SHA256_ARM64` 는 자동으로 올라가지 않습니다(빌드의 버전 검사에서 실패하므로 조용히 어긋나지는 않음).
+
+---
+
 ## 1.8.1 — 2026-11-30 — 초기 비밀번호 만료·재발급 · 백업 보관 정책
 
 ### ✨ 새로 생긴 것

@@ -157,8 +157,10 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
 # 인증은 회원이 직접 한다(HTTPS + 개인 액세스 토큰: glab auth login --stdin). 토큰은 회원 홈에 저장된다.
 ARG GLAB_VERSION=1.130.0
 ARG GLAB_SHA256=ce06313b2075af25180cd195ab3496d42bc5857c85a1c12ba996838dfe9d822c
-RUN curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_amd64.tar.gz" -o /tmp/glab.tgz \
-    && echo "${GLAB_SHA256}  /tmp/glab.tgz" | sha256sum -c - \
+ARG GLAB_SHA256_ARM64=062d53acb0f2cbcc79a014600df1aa0fb440bb3a08a5d4900d3b49b553b22767
+RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S="${GLAB_SHA256_ARM64}"; \
+    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${A}.tar.gz" -o /tmp/glab.tgz \
+    && echo "${S}  /tmp/glab.tgz" | sha256sum -c - \
     && tar -xzf /tmp/glab.tgz -C /tmp bin/glab \
     && install -m 0755 /tmp/bin/glab /usr/local/bin/glab \
     && rm -rf /tmp/glab.tgz /tmp/bin \
@@ -167,11 +169,13 @@ RUN curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/do
 # GitHub CLI (gh) — Ubuntu 패키지(2.46.0)는 보안 권고가 다수 지난 낡은 버전이라 상류 릴리스 tarball 을 핀·체크섬으로 받는다(0.5.0).
 ARG GH_VERSION=2.104.0
 ARG GH_SHA256=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
-RUN curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" -o /tmp/gh.tgz \
-    && echo "${GH_SHA256}  /tmp/gh.tgz" | sha256sum -c - \
-    && tar -xzf /tmp/gh.tgz -C /tmp "gh_${GH_VERSION}_linux_amd64/bin/gh" \
-    && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
-    && rm -rf /tmp/gh.tgz "/tmp/gh_${GH_VERSION}_linux_amd64" \
+ARG GH_SHA256_ARM64=cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3
+RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="${GH_SHA256_ARM64}"; \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${A}.tar.gz" -o /tmp/gh.tgz \
+    && echo "${S}  /tmp/gh.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/gh.tgz -C /tmp "gh_${GH_VERSION}_linux_${A}/bin/gh" \
+    && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${A}/bin/gh" /usr/local/bin/gh \
+    && rm -rf /tmp/gh.tgz "/tmp/gh_${GH_VERSION}_linux_${A}" \
     && test "$(gh --version | head -1 | awk '{print $3}')" = "${GH_VERSION}"
 
 # uv
@@ -239,10 +243,15 @@ ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 ARG ANTIGRAVITY_VERSION=1.5.9
 ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.9/agy_cli_linux_x64.tar.gz
 ARG ANTIGRAVITY_SHA256=8b1f5e56779f2434a0af36f1b715a8392a084de550f8c68bc79821f95fabf3fa
+# arm64 는 아래 두 ARG 를 쓴다. @@PFX@@-golden-rc 는 위 amd64 3개만 올리므로, rc 로 Antigravity 를 올리면 arm64 값을 직접 갱신해야 한다(안 하면 빌드의 버전 검사에서 실패한다).
+ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.9/agy_cli_linux_arm64.tar.gz
+ARG ANTIGRAVITY_SHA256_ARM64=3a18c238c7ee6661e43df7e824a7d4c1bed78aeeda09430921a0f1dbfe825bca
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL "${ANTIGRAVITY_URL}" -o "${tmp}/agy.tar.gz"; \
-    echo "${ANTIGRAVITY_SHA256}  ${tmp}/agy.tar.gz" | sha256sum -c -; \
+    u="${ANTIGRAVITY_URL}"; s="${ANTIGRAVITY_SHA256}"; \
+    if [ "$(dpkg --print-architecture)" = arm64 ]; then u="${ANTIGRAVITY_URL_ARM64}"; s="${ANTIGRAVITY_SHA256_ARM64}"; fi; \
+    curl -fsSL "${u}" -o "${tmp}/agy.tar.gz"; \
+    echo "${s}  ${tmp}/agy.tar.gz" | sha256sum -c -; \
     tar -xzf "${tmp}/agy.tar.gz" -C "${tmp}"; \
     test -x "${tmp}/antigravity"; \
     install -m 0755 "${tmp}/antigravity" /usr/local/bin/agy; \
@@ -421,7 +430,8 @@ RUN for skill in \
 # Reuse the existing Playwright Chromium under PLAYWRIGHT_BROWSERS_PATH.
 # Do not run `agent-browser install` in the Golden Image or at member startup.
 
-COPY upstream/agent-browser/agent-browser-linux-x64-v0.43.0 /tmp/agent-browser
+COPY upstream/agent-browser/agent-browser-linux-x64-v0.43.0 /tmp/agent-browser-amd64
+COPY upstream/agent-browser/agent-browser-linux-arm64-v0.43.0 /tmp/agent-browser-arm64
 COPY upstream/agent-browser/agent-browser-skill-data-0.43.0.tar.gz /tmp/agent-browser-skill-data.tar.gz
 COPY upstream/agent-browser/skill/SKILL.md /opt/@@PFX@@/skills/agent-browser/SKILL.md
 COPY upstream/agent-browser/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/agent-browser/@@PFX_UP@@-UPSTREAM.txt
@@ -430,9 +440,12 @@ ENV AGENT_BROWSER_SKILLS_DIR=/opt/@@PFX@@/agent-browser/skill-data
 
 ARG AGENT_BROWSER_VERSION=0.43.0
 ARG AGENT_BROWSER_SHA256=8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612
+ARG AGENT_BROWSER_SHA256_ARM64=34be55c2b92d8d199fb9d1d62a905ee5b6ac5b1f3e8c24e5b20597f370d905e5
 ARG AGENT_BROWSER_SKILL_DATA_SHA256=12f35fe3253762741a43be5bd203708c42c3b9df92b0032cd504e651540c1b14
 RUN test ! -e /usr/local/bin/agent-browser \
-    && echo "${AGENT_BROWSER_SHA256}  /tmp/agent-browser" | sha256sum -c - \
+    && A="$(dpkg --print-architecture)" && cp "/tmp/agent-browser-${A}" /tmp/agent-browser \
+    && S="${AGENT_BROWSER_SHA256}" && { [ "$A" != arm64 ] || S="${AGENT_BROWSER_SHA256_ARM64}"; } \
+    && echo "${S}  /tmp/agent-browser" | sha256sum -c - \
     && true \
     && install -m 0755 /tmp/agent-browser /usr/local/bin/agent-browser \
     && mkdir -p /opt/@@PFX@@/agent-browser \
@@ -445,7 +458,7 @@ RUN test ! -e /usr/local/bin/agent-browser \
     && agent-browser skills get core >/tmp/agent-browser-core.txt \
     && test -s /tmp/agent-browser-core.txt \
     && rm -f \
-         /tmp/agent-browser \
+         /tmp/agent-browser /tmp/agent-browser-amd64 /tmp/agent-browser-arm64 \
          /tmp/agent-browser-skill-data.tar.gz \
          /tmp/agent-browser-core.txt
 
