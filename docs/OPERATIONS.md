@@ -82,7 +82,7 @@ sudo <접두어>-member-password reset <ID>               # 비밀번호 재발�
 sudo <접두어>-member-password expire                   # 만료 점검(일일 타이머가 부름 — 수동 실행도 같은 결과·멱등)
 ```
 
-- **설정:** `/etc/<접두어>/site.env` 의 `INITIAL_PASSWORD_DAYS`(기본 7, **0 = 끔**, 허용 0·1~90 — 잘못된 값은 경고하고 기본값을 씁니다). 고친 뒤 다음 점검부터 적용됩니다. **값은 site.env 에 두고 `<접두어>-update` 로 갱신하세요**(설치기를 `--config site.env` 로 돌려 값이 유지됩니다). **처음 설치 때 쓴 별도 설정 파일(cfg)로 설치기를 다시 돌리면 cfg 의 값이 우선해 site.env 에 직접 넣은 값이 사라집니다** — 그렇게 할 땐 cfg 에도 같은 값을 쓰세요. 이 주의는 `INITIAL_PASSWORD_DAYS`·`BACKUP_RETENTION_DAYS` 등 site.env 에 직접 적는 설정 전부에 해당합니다.
+- **설정:** `/etc/<접두어>/site.env` 의 `INITIAL_PASSWORD_DAYS`(기본 7, **0 = 끔**, 허용 0·1~90 — 잘못된 값은 경고하고 기본값을 씁니다). 고친 뒤 다음 점검부터 적용됩니다. **값은 site.env 에 두고 `<접두어>-update` 로 갱신하세요**(설치기를 `--config site.env` 로 돌려도 이 키들은 유지됩니다 — 1.8.2 까지는 `INITIAL_PASSWORD_DAYS` 만 유지되고 `BACKUP_RETENTION_DAYS` 는 지워졌습니다). **처음 설치 때 쓴 별도 설정 파일(cfg)로 설치기를 다시 돌리면 cfg 의 값이 우선해 site.env 에 직접 넣은 값이 사라집니다** — 그렇게 할 땐 cfg 에도 같은 값을 쓰세요. 이 주의는 설치기가 아는 키(`INITIAL_PASSWORD_DAYS` 등)에 해당합니다. `GEO_*`·`BACKUP_RETENTION_DAYS` 처럼 설치기가 모르는 키는 cfg 로 돌려도 기존 site.env 의 줄이 남습니다.
 - **첫 로그인 안내(PAM):** `<접두어>-first-login-notice` 스크립트에 기한 문구를 넣었지만 **이 스크립트는 현재 sshd·profile 에 연결돼 있지 않아 로그인 화면에 나오지 않습니다**(ROADMAP 후속). 기한은 **1회 열람 링크 화면**·웹 관리 화면의 등록 완료/비밀번호 표시 화면·[회원 시작 안내](MEMBER-GUIDE.md)로 알립니다.
 - **점검:** `<접두어>-member-password-expire.timer` 가 매일 새벽(약 03:40) 돕니다(설치 85 단계가 켭니다 — `systemctl list-timers '<접두어>-member-password-expire*'`). 기한은 «회원 생성 시각 또는 마지막 재발급 시각» 으로부터 계산하며, 기한이 되는 정각에 만료입니다. **관리자 계정·에이전트 계정·정지/삭제 중 회원·이미 비밀번호를 바꾼 회원은 제외**하고, 잠금 사유·시각은 `/var/lib/<접두어>/member-password.json` 에 기록됩니다.
 - **이 기능을 켜기 전에 만든 회원:** 기준 시각을 알 수 없으므로 **처음 점검한 시각(기능 시작)부터 N일**로 시작합니다. 한꺼번에 잠기지 않으며, 옛 회원이 아직 초기 비밀번호를 쓰고 있어도 기능을 켠 뒤 N일의 여유가 있습니다.
@@ -150,6 +150,12 @@ sudo <접두어>-member-update-all           # 전체 회원을 새 Golden 이�
 ```
 
 - `update` 는 모든 설치 단계를 **다시 실행**합니다(비밀·설정은 유지, Golden 은 버전이 바뀔 때만 다시 빌드).
+- **`site.env` 는 `update` 때 이렇게 다뤄집니다(1.8.3 부터).** 설치기가 파일을 다시 쓰되, 설치 뒤 관리 도구(`<접두어>-geo`·`-backup-retention`·`-netiso`·`-access` 등)나 손으로 적은 **목록 밖 키(`GEO_*`·`BACKUP_RETENTION_DAYS` 등)는 줄 그대로 남깁니다.** 설치기가 아는 키(포트·모듈·`NETISO` 등)는 새 값이 우선합니다. 이름에 `PASSWORD`·`SECRET`·`TOKEN`·`KEY`·`CREDENTIAL` 이 들어가거나 `_URL` 로 끝나는 키는 비밀일 수 있어 **보존하지 않습니다**(`site.env` 에 비밀을 두지 않는 원칙 — 비밀은 `secrets/`). 주석·빈 줄은 보존하지 않습니다.
+- **1.8.0~1.8.2 에서 `update` 한 서버(복구).** 이 버전들은 `update` 때 `GEO_WEB_*`·`GEO_SERVER_*`·`GEO_ALLOW_CIDRS`·`BACKUP_RETENTION_DAYS` 를 `site.env` 에서 **지웠습니다**(접속 지역 제한이 다음 `geo` 조작 때 world 로 풀리고, 백업 보관일이 30일로 돌아갑니다). 확인·복구:
+  1. `sudo grep -E '^(GEO_|BACKUP_RETENTION_DAYS)' /etc/<접두어>/site.env` 로 남아 있는지 봅니다. `sudo <접두어>-geo status`·`sudo <접두어>-backup-retention status` 도 같은 값을 보여 줍니다.
+  2. 사라졌다면 **복원 전에 아무 `geo` 조작도 하지 마세요**(Caddy 스니펫·nft 확정본은 남아 있어 제한은 당장 유지됩니다). 가장 최근 `/etc/<접두어>/site.env.bak.geo-<시각>`(geo 가 바꾸기 전 사본, 최근 5개)과 `site.env.bak.<날짜>`(backup-retention 이 바꾸기 전 사본)를 열어 `GEO_*`·`BACKUP_RETENTION_DAYS` 줄을 찾습니다. 단, 사본은 «그 조작 직전» 값이라 `update` 뒤의 변경은 담기지 않습니다.
+  3. 값을 `sudo <접두어>-geo ...`(예: `geo allow`·`geo status` 로 현재 상태 확인)과 `sudo <접두어>-backup-retention set <일수>` 로 **도구를 통해** 다시 설정하면 가장 안전합니다. 사본이 없으면 `geo status` 의 현재 상태(Caddy 스니펫·nft)를 보고 같은 값으로 다시 지정하세요.
+  4. 보관일은 지워진 채로 백업이 한 번 더 돌면 30일 넘은 스냅샷이 정리될 수 있으니(최소 3개는 남음), 복구 전까지는 `<접두어>-backup-retention set <일수>` 를 먼저 하세요.
 - **실행 중인 회원 컨테이너는 `update` 만으로는 바뀌지 않습니다.** 새 Golden 을 쓰려면 `member-update-all` 이 필요합니다.
 
 > **`member-update-all` 의 원칙**

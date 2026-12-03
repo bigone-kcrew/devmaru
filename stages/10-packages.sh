@@ -6,6 +6,7 @@ echo "== 패키지 설치"
 apt-get -o DPkg::Lock::Timeout=300 update -qq
 apt-get -o DPkg::Lock::Timeout=300 install -y -qq curl ca-certificates gnupg jq zstd rsync git unzip openssl python3 sqlite3 tmux acl iproute2 dnsutils openssh-server debian-keyring debian-archive-keyring apt-transport-https qrencode >/dev/null
 echo "성공: 기본 도구"
+command -v nft >/dev/null 2>&1 || apt-get -o DPkg::Lock::Timeout=300 install -y -qq nftables >/dev/null   # 회원 컨테이너 사이 차단(netiso)·접속 지역 제한(서버 전체)이 쓴다
 if ! command -v docker >/dev/null 2>&1; then
   apt-get install -y -qq docker.io docker-compose-v2 docker-buildx >/dev/null 2>&1 || apt-get install -y -qq docker.io docker-compose-v2 >/dev/null
 fi

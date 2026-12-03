@@ -86,11 +86,15 @@ rm -f "$ONBOARDING_DIR/pairing.png"
 chown root:@@PFX@@ "$ONBOARDING_DIR"
 chmod 750 "$ONBOARDING_DIR"
 
-chown root:@@PFX@@ \
+# 페어링 파일은 접속 비밀 — 기본 root 전용(0600). n8n 전달 채널(컨테이너가 그룹 @@PFX@@ 로 읽음)일 때만 0640 root:@@PFX@@ (@@PFX@@-doctor 가 점검)
+_sv() { sed -n "s/^$1=//p" /etc/@@PFX@@/site.env 2>/dev/null | tail -1 | tr -d "'\"" || true; }
+_oc="$(_sv ONBOARD_CHANNELS)"; [[ -n ${_oc// } ]] || { [[ "$(_sv MAIL_MODE)" == n8n ]] && _oc=n8n; }
+_pg=root; _pm=600; [[ " $_oc " == *" n8n "* ]] && { _pg=@@PFX@@; _pm=640; }
+chown root:"$_pg" \
   "$ONBOARDING_DIR/pairing.json" \
   "$ONBOARDING_DIR/pairing-url.txt"
 
-chmod 640 \
+chmod "$_pm" \
   "$ONBOARDING_DIR/pairing.json" \
   "$ONBOARDING_DIR/pairing-url.txt"
 

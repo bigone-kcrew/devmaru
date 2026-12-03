@@ -14,8 +14,9 @@ services:
       - "127.0.0.1:3410:3410"
 
     networks:
-      - @@PFX@@-service-net
-      - @@PFX@@-dev-net
+      @@PFX@@-service-net: {}
+      @@PFX@@-dev-net:
+        ipv4_address: 172.18.255.3   # 고정 IP — @@PFX@@-netiso 허용 목록과 같아야 한다
 
     security_opt:
       - no-new-privileges:true

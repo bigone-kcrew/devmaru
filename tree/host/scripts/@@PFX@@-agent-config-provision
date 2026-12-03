@@ -52,18 +52,24 @@ if [[ -e "$AGENT_CONFIG" && ( ! -d "$AGENT_CONFIG" || -L "$AGENT_CONFIG" ) ]]; t
   exit 1
 fi
 
-mkdir -p "$AGENT_CONFIG"
-chown "$USERNAME:$AI_GROUP" "$AGENT_CONFIG"
-chmod 2750 "$AGENT_CONFIG"
+[[ -e "$AGENT_CONFIG" ]] || mkdir "$AGENT_CONFIG"   # -p 없이: 그 사이 링크가 생기면 아래 fd 검사가 막는다
+exec 9<"$AGENT_CONFIG"
+if [[ "$(readlink /proc/self/fd/9)" != "$(realpath -e -- "$USER_ROOT_BASE")/${USERNAME}/agent-config" ]]; then
+  echo "ERROR: agent-config is not at its expected real path (symlink?): $AGENT_CONFIG"
+  exit 1
+fi
+ACFD=/proc/self/fd/9
+chown "$USERNAME:$AI_GROUP" "$ACFD"
+chmod 2750 "$ACFD"
 
 setfacl \
   -m u::rwx,u:1000:rwx,u:"$USERNAME":rwx,g::r-x,m::rwx,o::--- \
   -m d:u::rwx,d:u:1000:rwx,d:u:"$USERNAME":rwx,d:g::r-x,d:m::rwx,d:o::--- \
-  "$AGENT_CONFIG"
+  "$ACFD"
 
 for file in CLAUDE.md AGENTS.md; do
   src="${DEFAULTS_DIR}/${file}"
-  dst="${AGENT_CONFIG}/${file}"
+  dst="${ACFD}/${file}"
 
   if [[ -L "$dst" ]]; then
     echo "ERROR: refusing existing symlink: $dst"
@@ -79,11 +85,9 @@ for file in CLAUDE.md AGENTS.md; do
     continue
   fi
 
-  install -o "$USERNAME" -g "$AI_GROUP" -m 0640 "$src" "$dst"
-
-  setfacl \
-    -m u::rw-,u:1000:rw-,u:"$USERNAME":rw-,g::r--,m::rw-,o::--- \
-    "$dst"
+  /usr/bin/python3 -I /opt/@@PFX@@/scripts/@@PFX@@-safedir.py putfile "$USER_ROOT" "$USERNAME" "$AI_GROUP" 0640 \
+    u::rw-,u:1000:rw-,u:"$USERNAME":rw-,g::r--,m::rw-,o::--- \
+    "agent-config/${file}" "$src"
 
   echo "CREATE $file"
 done

@@ -215,10 +215,9 @@ fi
 # 비워 주던 성질을 그대로 유지한다 -- 바인드로 옮기면서 그것까지 잃지 않는다.
 if [[ "${DEV_TMP_ON_HDD:-1}" == "1" ]]; then
   rm -rf "${USER_TMP}"
-  mkdir "${USER_TMP}"   # -p 없이: 그 사이 심링크가 생기면 실패한다
+  mkdir -m 1777 "${USER_TMP}"   # -p 없이: 그 사이 심링크가 생기면 실패한다
   safe_dir "${USER_TMP}" || { echo "ERROR: tmp 가 심볼릭 링크로 바뀌었다: ${USER_TMP}"; exit 1; }
-  chown -h "${USER_UID}:${USER_GID}" "${USER_TMP}"
-  chmod 1777 "${USER_TMP}"
+  chown -h "${USER_UID}:${USER_GID}" "${USER_TMP}"   # chmod 는 링크를 따라가므로 mkdir -m 1777 로 대신한다
   TMP_MOUNT="-v ${USER_TMP}:/tmp"
 else
   TMP_MOUNT=""

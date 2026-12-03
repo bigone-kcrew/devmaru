@@ -1,4 +1,5 @@
 # 도커 네트워크 — 형식: 이름|서브넷. 접두어는 렌더링 때 대입된다. 서버 LAN 과 겹치면 서브넷을 바꾼다(설치기가 겹침을 검사한다).
+# 주의: dev-net·db-clients 의 x.x.255.0/24 는 공용 도구(kordoc·markitdown·crawl4ai·postgres) 고정 IP 자리다 — 서브넷을 바꾸면 compose 고정 IP 와 netiso 허용 목록(<접두어>-netiso.default)도 함께 바꿔야 한다(안 맞으면 <접두어>-netiso apply 가 거부한다).
 @@PFX@@-service-net|172.19.0.0/16
 @@PFX@@-dev-net|172.18.0.0/16
 @@PFX@@-internal-net|172.25.0.0/16

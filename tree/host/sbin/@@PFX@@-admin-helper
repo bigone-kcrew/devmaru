@@ -38,7 +38,7 @@ PORT_RE = re.compile(r"[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]
 TMO_RE = re.compile(r"[3-9][0-9]|[1-8][0-9]{2}|900")                  # ssh-port apply --timeout 30..900
 LIM_FIELDS = ("memory", "swap", "cpus")
 FW_STATES = ("active", "inactive", "pending", "missing", "unknown")
-DL_TTL, DL_MAX = 3600, 64             # 내려받기 허가 유효 시간(초) · 세션당 허가 수 상한
+DL_TTL, DL_MAX = 600, 64              # 내려받기 허가 유효 시간(초: 이어받기 허용 창, 1회 소모 아님) · 세션당 허가 수 상한
 LC_STATES, LC_SUSPEND = ("active", "suspended", "pending_delete", "deleted", "unknown"), ("active", "suspended", "partial")
 LC_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.+Z-]{0,32})?")
 REASON_MAX = 200
@@ -598,13 +598,18 @@ class Core:
             done = sorted((j for j in self.jobs.values() if j["finished"] is not None), key=lambda j: j["finished"])
             for j in done[:max(0, len(done) - JOB_KEEP)] + [j for j in done if now - j["finished"] > JOB_KEEP_SECS]: self.jobs.pop(j["id"], None)
 
-    def op_member_add(self, ctx, a):
+    def gate_member_add(self, a):
+        """입력 형식 검사 — step-up 을 소비하기 전에 돈다(입력 오류로 30초 코드를 낭비하지 않게)."""
         c, id_, email = self.common, a["id"], a["email"]
         if not c.valid_web_id(id_): raise OpError("bad_id")
         try: trusted_file(self.cfg.reserved_ids); reserved = c.load_reserved(self.cfg.reserved_ids)    # 목록이 없으면 닫힘
         except Exception: raise OpError("tool_missing")
         if c.is_reserved(id_, reserved, ""): raise OpError("reserved_id")      # 포털 라벨은 member-add 자신이 다시 검사한다
         if not c.valid_email(email) or email.startswith("-"): raise OpError("bad_email")      # 옵션처럼 보이는 값 거부
+
+    def op_member_add(self, ctx, a):
+        id_, email = a["id"], a["email"]
+        self.gate_member_add(a)
         try: trusted_file(self.cfg.member_add, need_exec=True)
         except FileNotFoundError: raise OpError("tool_missing")
         except PermissionError: raise OpError("tool_failed")
@@ -1783,15 +1788,15 @@ def register_builtin(ops):
     ops["session.check"] = OpSpec(lambda c, x, a: c.op_check(x, a), event=None)
     ops["stepup"] = OpSpec(lambda c, x, a: c.op_stepup(x, a), {"code": Arg(str, TOTP_RE)}, event=None)
     ops["member.list"] = OpSpec(lambda c, x, a: c.op_member_list(x, a), event="view")
-    # 비밀 아닌 값만 감사에 남기므로 email 은 secret=True(감사 제외). 형식 검사는 핸들러가 admin_common 규칙으로 한다. step-up 없음(설계서 §E)
-    ops["member.add"] = OpSpec(lambda c, x, a: c.op_member_add(x, a), {"id": Arg(str), "email": Arg(str, secret=True)})
+    # 비밀 아닌 값만 감사에 남기므로 email 은 secret=True(감사 제외). 형식 검사는 핸들러가 admin_common 규칙으로 한다. 초기 비밀번호를 내주는 job 을 만들므로 step-up(보안 검토 M1)
+    ops["member.add"] = OpSpec(lambda c, x, a: c.op_member_add(x, a), {"id": Arg(str), "email": Arg(str, secret=True)}, stepup=True, check=lambda c, a: c.gate_member_add(a))
     ops["member.detail"] = OpSpec(lambda c, x, a: c.op_member_detail(x, a), {"id": Arg(str)}, event="view")
-    # 안내 링크·봉인·페어링: 설계서 §E 표에서 step-up «아니오». 필요하면 OpSpec(stepup=True) 한 줄(웹은 stepup_required 안내를 이미 보여 준다)
+    # 안내 링크 발급(초기 비밀번호+페어링 URL)·페어링 갱신(페어링 파일 권한 복원)은 step-up(보안 검토 M1). 상태·폐기·봉인은 비밀을 내주지 않으므로 step-up 없음
     ops["member.link.status"] = OpSpec(lambda c, x, a: c.op_member_tool(x, a, c.cfg.member_link, ["status", "{id}"], True), {"id": Arg(str)}, event="view")
     ops["member.link.revoke"] = OpSpec(lambda c, x, a: c.op_member_tool(x, a, c.cfg.member_link, ["revoke", "{id}"], True), {"id": Arg(str)})
-    ops["member.link.issue"] = OpSpec(lambda c, x, a: c.op_link_issue(x, a), {"id": Arg(str)}, event=None)
+    ops["member.link.issue"] = OpSpec(lambda c, x, a: c.op_link_issue(x, a), {"id": Arg(str)}, event=None, stepup=True)
     ops["member.seal"] = OpSpec(lambda c, x, a: c.op_member_tool(x, a, c.cfg.onboarding_seal, ["{id}"], True), {"id": Arg(str)})
-    ops["member.pair.refresh"] = OpSpec(lambda c, x, a: c.op_member_tool(x, a, c.cfg.pair_create, ["{id}"], False), {"id": Arg(str)})
+    ops["member.pair.refresh"] = OpSpec(lambda c, x, a: c.op_member_tool(x, a, c.cfg.pair_create, ["{id}"], False), {"id": Arg(str)}, stepup=True)
     # 수명주기(설계서 §E): 정지는 step-up 없음, 재개·삭제 요청·취소·최종은 step-up(최종은 확인 ID 도). 도구 경로는 실제 파일(심볼릭 링크 불가)
     G = lambda tool, lc=None, st=(), due=False: (lambda c, a: c.gate(a, getattr(c.cfg, tool), lc, st, due))
     L = lambda op, kind, tool, tail: (lambda c, x, a: c.op_life(x, a, op, kind, getattr(c.cfg, tool), tail))

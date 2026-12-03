@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+# @@PFX@@-netiso — 회원 컨테이너 사이 통신 차단(F2). nftables bridge 계열 별도 표 @@PFX@@_netiso 하나만 다룬다(도커·ufw·geo 표는 건드리지 않는다).
+#   @@PFX@@-netiso plan [--json]     렌더 결과·검사·경고 출력(아무것도 바꾸지 않음)
+#   @@PFX@@-netiso precheck [--json] 서비스 재생성(40 단계) 전 사전 검사: 기본 목록의 고정 IP 가 실제 망 서브넷 안인지·다른 컨테이너가 쓰는 중이 아닌지(rc 0 통과 · 2 거부)
+#   @@PFX@@-netiso apply [--json]    검사 → /etc/@@PFX@@/netiso.nft 생성 → nft -c -f → nft -f → 부팅 유닛 enable · site.env NETISO=on
+#   @@PFX@@-netiso off [--json]      표 삭제 + 유닛 disable + site.env NETISO=off(업데이트가 다시 켜지 않게) — 회원 사이 통신이 1.8.2 상태로 돌아간다
+#   @@PFX@@-netiso status [--json]   표·파일·priority·유닛·문제 목록(읽기 전용)
+# 같은 서브넷(<접두어>-dev-net·db-clients) 안 IPv4 를 막고, 허용 목록(공용 도구 고정 IP·포트)과 ct established 만 통과시킨다. 호스트↔컨테이너·인터넷·게이트웨이는 bridge forward 훅을 지나지 않아 영향이 없다.
+# 허용 목록 = /opt/@@PFX@@/scripts/@@PFX@@-netiso.default(킷이 덮어씀) + /etc/@@PFX@@/netiso.list(관리자 추가분).
+# 실패 방식: 표가 없으면 «열린 상태»(fail-open)라 doctor 가 실패로 표시한다. apply 가 실패하면 이전 파일·표를 그대로 둔다(원자 적재).
+# 종료 코드: 0 성공 · 1 실패(이전 상태 유지) · 2 사용법·검증 거부(아무 것도 바꾸지 않음)
+# 시험용 환경변수(기본값이 운영 경로): NETISO_ETC·NETISO_DOCKER·NETISO_NFT·NETISO_SYSTEMCTL·NETISO_LIB·NETISO_DEFAULT·NETISO_LOCK·NETISO_NETS·NETISO_NOROOT=1(root 확인 생략)
+import fcntl, importlib.util, json, os, re, subprocess, sys
+
+PFX = "@@PFX@@"
+E = os.environ
+ETC = E.get("NETISO_ETC", f"/etc/{PFX}")
+DOCKER, NFT, SYSTEMCTL = E.get("NETISO_DOCKER", "/usr/bin/docker"), E.get("NETISO_NFT", "/usr/sbin/nft"), E.get("NETISO_SYSTEMCTL", "/usr/bin/systemctl")
+LIB = E.get("NETISO_LIB", f"/opt/{PFX}/scripts/{PFX}-netiso-lib.py")
+DEFAULT = E.get("NETISO_DEFAULT", f"/opt/{PFX}/scripts/{PFX}-netiso.default")
+LOCK = E.get("NETISO_LOCK", f"/run/{PFX}-netiso.lock")
+NETS = E.get("NETISO_NETS", f"{PFX}-dev-net db-clients").split()
+NFT_FILE, EXTRA, SITE = f"{ETC}/netiso.nft", f"{ETC}/netiso.list", f"{ETC}/site.env"
+TABLE, UNIT = f"{PFX}_netiso", f"{PFX}-netiso.service"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+
+
+class Fail(Exception): pass
+class Reject(Exception): pass          # 검증 거부 — 아무 것도 바꾸지 않았다(rc 2)
+
+
+def run(argv):
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd="/", timeout=60)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired: return 124, "시간 초과"
+    except OSError as e: return 127, e.strerror or "실행 실패"
+
+
+def last(out): return (out.strip().splitlines() or [""])[-1][:120]
+def read(p):
+    try: return open(p, encoding="utf-8").read()
+    except OSError: return None
+def say(js, obj, text): print(json.dumps(obj, ensure_ascii=False) if js else text)
+
+
+def load_lib():
+    if not os.path.exists(LIB): raise Fail(f"라이브러리를 찾을 수 없습니다: {LIB}")
+    spec = importlib.util.spec_from_file_location("netiso_lib", LIB); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+def write_atomic(p, text, mode=0o644):
+    tmp = p + ".new"
+    with open(tmp, "w", encoding="utf-8") as f: f.write(text)
+    os.chmod(tmp, mode); os.replace(tmp, p)
+
+
+def site_get(key):
+    for l in (read(SITE) or "").splitlines():
+        if l.startswith(key + "="): v = l.split("=", 1)[1].strip().strip("'\"")
+        else: continue
+        return v
+    return ""
+
+
+def site_set(key, val):
+    old = read(SITE)
+    if old is None: return
+    lines = [l for l in old.splitlines() if not l.startswith(key + "=")] + [f"{key}={val}"]
+    write_atomic(SITE, "\n".join(lines) + "\n", os.stat(SITE).st_mode & 0o777)
+
+
+def nets_info():
+    """(IPv4 서브넷 [(망, CIDR)], IPv6 켠 망 [이름], 없는 망 [이름])."""
+    subs, v6, missing = [], [], []
+    for n in NETS:
+        rc, out = run([DOCKER, "network", "inspect", "-f", "{{.EnableIPv6}}|{{range .IPAM.Config}}{{.Subnet}} {{end}}", n])
+        if rc != 0: missing.append(n); continue
+        v6f, _, cidrs = out.strip().partition("|")
+        if v6f == "true": v6.append(n)
+        subs += [(n, c) for c in cidrs.split() if ":" not in c]
+    return subs, v6, missing
+
+
+def occupied(rows, subs):
+    """목록의 고정 IP 를 «다른 이름의» 컨테이너가 쓰고 있는 경우 [(IP, 컨테이너, 서비스 이름)]."""
+    out = []
+    for n, _ in subs:
+        rc, o = run([DOCKER, "network", "inspect", "-f", "{{range .Containers}}{{.Name}}={{.IPv4Address}} {{end}}", n])
+        for tok in o.split() if rc == 0 else []:
+            cn, _, a = tok.partition("="); a = a.split("/")[0]
+            out += [(ip, cn, name) for name, ip, _, _ in rows if a == ip and cn != name]
+    return out
+
+
+def build(L, use_extra=True):
+    """검사 + 렌더. (text, rows, subs, 경고 목록). 검사 실패는 Reject. use_extra=False 면 관리자 추가 목록은 읽지 않는다(사전 검사용)."""
+    subs, v6, missing = nets_info()
+    warns = [f"망 {n} 이 없어 건너뜁니다" for n in missing]
+    if v6: raise Reject(f"IPv6 를 켠 망({', '.join(v6)})은 지원하지 않습니다 — 이 규칙은 IPv4 만 막아 IPv6 로 우회됩니다")
+    if not subs: raise Reject("대상 도커 망(" + ", ".join(NETS) + ")이 없습니다")
+    rows, errs = [], []
+    for p in ((DEFAULT, EXTRA) if use_extra else (DEFAULT,)):
+        t = read(p)
+        if t is None:
+            if p == DEFAULT: raise Reject(f"기본 허용 목록이 없습니다: {p}")
+            continue
+        r, e = L.parse_list(t); rows += r; errs += [f"{os.path.basename(p)}: {x}" for x in e]
+    if missing:   # 없는 망(예: postgres 모듈이 없어 db-clients 가 없는 설치)의 서비스 줄은 건너뛴다 — 서브넷 밖 오류로 거부하지 않는다
+        keep = [r for r in rows if not L.check_rows([r], subs)]
+        warns += [f"{r[0]} 줄은 대상 망이 없어 건너뜁니다" for r in rows if r not in keep]; rows = keep
+    errs += L.check_rows(rows, subs)
+    if errs: raise Reject("; ".join(errs))
+    # 경고(적용은 막지 않는다): 실행 중인 서비스 IP 가 목록과 다르면 그 서비스만 회원에게 막힌다(fail-closed) · 목록 IP 를 다른 컨테이너가 쓰는 중
+    for name, ip, _, _ in rows:
+        rc, out = run([DOCKER, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name])
+        if rc == 0 and ip not in out.split(): warns.append(f"{name} 의 현재 IP({out.strip() or '없음'})가 목록({ip})과 다릅니다 — 회원이 이 서비스에 닿지 못합니다(compose up -d 로 고정 IP 로 다시 만드세요)")
+    warns += [f"{ip} 를 컨테이너 {cn} 이(가) 쓰고 있습니다({name} 자리)" for ip, cn, name in occupied(rows, subs)]
+    return L.render(PFX, rows, subs), rows, subs, sorted(set(warns))
+
+
+def do_plan(js):
+    L = load_lib(); text, rows, subs, warns = build(L)
+    say(js, {"ok": True, "plan": True, "nets": subs, "services": rows, "warnings": warns, "rules": text},
+        "계획(아무것도 바꾸지 않음): 막는 서브넷 " + ", ".join(f"{n} {c}" for n, c in subs) + f" · 허용 서비스 {len(rows)}개\n" + "".join(f"  허용 {n} {ip}:{p}" + (f" (출발 {s} 만)" if s else "") + "\n" for n, ip, p, s in rows)
+        + "".join(f"경고: {w}\n" for w in warns) + "--- 렌더 결과 ---\n" + text)
+    return 0
+
+
+def do_precheck(js):
+    """40 단계(compose 재생성) 전 검사. 맞지 않으면 Reject(rc 2) — 호출한 쪽은 고정 IP 서비스를 재생성하지 않고 netiso 를 건너뛴다(업데이트 중 DB 정지 방지)."""
+    L = load_lib(); _, rows, subs, _ = build(L, use_extra=False)
+    bad = [f"{ip} 를 컨테이너 {cn} 이(가) 쓰고 있습니다({name} 자리)" for ip, cn, name in occupied(rows, subs)]
+    if bad: raise Reject("; ".join(bad))
+    say(js, {"ok": True, "services": len(rows)}, f"사전 검사 통과: 고정 IP {len(rows)}개가 망 서브넷 안이고 비어 있습니다")
+    return 0
+
+
+def do_apply(js):
+    L = load_lib(); text, rows, subs, warns = build(L)
+    prev = read(NFT_FILE)
+    write_atomic(NFT_FILE + ".chk", text)
+    rc, out = run([NFT, "-c", "-f", NFT_FILE + ".chk"]); os.unlink(NFT_FILE + ".chk")
+    if rc != 0: raise Fail("nft 문법 검사 실패 — 적재하지 않았습니다(이전 상태 유지): " + last(out))
+    write_atomic(NFT_FILE, text)
+    rc, out = run([NFT, "-f", NFT_FILE])                # add+delete+table 한 묶음이라 원자적 — 실패하면 이전 표가 그대로다
+    if rc != 0:
+        if prev is None: os.unlink(NFT_FILE)
+        else: write_atomic(NFT_FILE, prev)
+        raise Fail("nft 적재 실패 — 이전 상태로 되돌렸습니다: " + last(out))
+    rc, out = run([SYSTEMCTL, "enable", UNIT])
+    if rc != 0: warns.append("부팅 유닛을 켜지 못했습니다(재부팅 뒤 규칙이 사라집니다): " + last(out))
+    site_set("NETISO", "on")
+    say(js, {"ok": True, "warnings": warns, "services": len(rows)}, f"적용했습니다: 같은 서브넷 회원 컨테이너 사이 통신 차단 · 허용 서비스 {len(rows)}개" + "".join(f"\n경고: {w}" for w in warns))
+    return 0
+
+
+def do_off(js):
+    rc, out = run([NFT, "delete", "table", "bridge", TABLE])
+    if rc != 0 and "No such file" not in out: raise Fail("nft delete table 실패: " + last(out))
+    run([SYSTEMCTL, "disable", UNIT]); site_set("NETISO", "off")
+    say(js, {"ok": True, "mode": "off"}, "껐습니다: 표를 지우고 부팅 유닛을 해제했습니다(NETISO=off — 업데이트가 다시 켜지 않습니다). 다시 켜기: sudo " + PFX + "-netiso apply")
+    return 0
+
+
+def do_status(js):
+    mode = site_get("NETISO") or "on"
+    rc, listing = run([NFT, "list", "table", "bridge", TABLE]); exists = rc == 0
+    fe = os.path.exists(NFT_FILE); probs, sync, prio, drops = [], None, None, 0
+    if exists:
+        L = load_lib(); prio, drops = L.parse_live(listing)
+    if mode == "off":
+        if exists: probs.append("NETISO=off 인데 표가 남아 있습니다(sudo " + PFX + "-netiso off)")
+    else:
+        try:
+            L = load_lib(); text, _, _, warns = build(L); sync = read(NFT_FILE) == text; probs += warns
+            if fe and not sync: probs.append(f"{NFT_FILE} 가 현재 설정과 다릅니다(sudo {PFX}-netiso apply)")
+        except Reject as e: probs.append("설정 오류: " + str(e))
+        if not exists: probs.append(f"nft 표가 없습니다 — 회원 컨테이너 사이 통신이 열려 있습니다(sudo {PFX}-netiso apply)")
+        if exists and not prio: probs.append("규칙 훅이 priority filter 가 아닙니다 — br_netfilter 가 로드되면 차단이 우회됩니다(sudo " + PFX + "-netiso apply)")
+        if not fe: probs.append(f"{NFT_FILE} 가 없습니다 — 재부팅 뒤 규칙이 사라집니다(sudo {PFX}-netiso apply)")
+        if run([SYSTEMCTL, "is-enabled", UNIT])[0] != 0: probs.append(f"{UNIT} 가 켜져 있지 않습니다 — 재부팅 뒤 규칙이 사라집니다")
+    if run([SYSTEMCTL, "is-enabled", "nftables.service"])[0] == 0: probs.append("nftables.service 가 켜져 있습니다 — 시작할 때 flush ruleset 으로 모든 nft 표(이 표 포함)가 지워질 수 있습니다")
+    d = {"ok": not probs, "mode": mode, "table_exists": exists, "file_exists": fe, "in_sync": sync, "priority_ok": prio, "drop_packets": drops, "problems": probs}
+    say(js, d, f"회원 컨테이너 사이 차단: {mode} · nft 표 {'있음' if exists else '없음'}" + (f" · 막은 패킷 {drops}" if exists else "") + "".join(f"\n경고: {p}" for p in probs))
+    return 0
+
+
+def main(argv):
+    usage = lambda: print(f"사용: {PFX}-netiso plan|apply|off|status|precheck [--json]", file=sys.stderr) or 2
+    js = "--json" in argv; rest = [a for a in argv if a != "--json"]
+    if len(rest) != 1 or rest[0] not in ("plan", "apply", "off", "status", "precheck"): return usage()
+    if E.get("NETISO_NOROOT") != "1" and os.geteuid() != 0: print("실패: root 로 실행해야 합니다", file=sys.stderr); return 2
+    cmd = rest[0]
+    try:
+        if cmd == "precheck": return do_precheck(js)
+        if cmd in ("plan", "status"): return do_plan(js) if cmd == "plan" else do_status(js)
+        fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+        try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError: raise Fail("다른 netiso 작업이 진행 중입니다")
+        return do_apply(js) if cmd == "apply" else do_off(js)
+    except Reject as e: say(js, {"ok": False, "error": str(e)}, "거부: " + str(e)) if js else print("거부: " + str(e), file=sys.stderr); return 2
+    except Fail as e: say(js, {"ok": False, "error": str(e)}, "실패: " + str(e)) if js else print("실패: " + str(e), file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

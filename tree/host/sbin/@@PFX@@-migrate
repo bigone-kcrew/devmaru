@@ -76,6 +76,8 @@ if [ "$MODE" = export ]; then
   echo "   현재 크기: users $(du -sh "$S/users" 2>/dev/null | cut -f1) · shared $(du -sh "$S/shared" 2>/dev/null | cut -f1)"
   echo "   sudo rsync -aHAX --numeric-ids --info=progress2 <옛서버>:$S/users/ $S/users/"
   echo "   sudo rsync -aHAX --numeric-ids --info=progress2 <옛서버>:$S/shared/ $S/shared/"
+  echo "   ※ 보안: 위 rsync 는 $S/users 등 최상위 폴더의 모드(옛 서버가 1.8.2 이하면 그룹 쓰기 2775)까지 가져옵니다. rsync 를 마칠 때마다 아래를 실행하세요:"
+  echo "   sudo install -d -o root -g $PFX -m 2755 $S $S/users $S/public $S/services && sudo install -d -o root -g $PFX -m 3775 $S/shared && sudo $PFX-access apply --all"
   echo "4) 회원 리눅스 계정·컨테이너는 묶음으로 되살리지 않습니다(회원 목록: 묶음 안 accounts/). 새 서버에서 sudo $PFX-member-add 로 만든 뒤 db 범위를 다시 복원하세요."
   exit 0
 fi
@@ -115,5 +117,5 @@ fi
 [ "$DO" = apply ] && A+=(--yes)
 "/usr/local/sbin/$PFX-restore" "${A[@]}"; rc=$?
 if [ "$DO" = plan ]; then echo; echo "안내: 계획만 표시했습니다. 적용: sudo $PFX-migrate import $FILE --passfile <암호파일> --apply"
-else echo; echo "남은 일: 회원 workspace 는 rsync 로(export 안내), 회원 계정은 sudo $PFX-member-add 로 만든 뒤 이 import 를 다시 --apply 하면 회원 DB 도 복원됩니다."; fi
+else echo; echo "남은 일: 회원 workspace 는 rsync 로(export 안내 — 끝나면 안내된 모드 교정 명령(install -d … · $PFX-access apply --all)을 꼭 실행), 회원 계정은 sudo $PFX-member-add 로 만든 뒤 이 import 를 다시 --apply 하면 회원 DB 도 복원됩니다."; fi
 exit "$rc"

@@ -130,6 +130,10 @@ echo "[2/7] Adding user to $AI_GROUP..."
 usermod -aG "$AI_GROUP" "$USERNAME"
 
 echo "[3/7] Creating persistent workspace..."
+if [[ -L "$USER_ROOT" || -L "$WORKSPACE" ]]; then
+  echo "ERROR: existing user data path is a symlink (refusing): $USER_ROOT"
+  exit 1
+fi
 mkdir -p "$USER_ROOT" "$WORKSPACE"
 
 echo "[4/7] Applying ownership and permissions..."
@@ -149,7 +153,7 @@ echo "[5.5/7] Provisioning agent defaults..."
 /opt/@@PFX@@/scripts/@@PFX@@-agent-config-provision "$USERNAME"
 
 # Prepare the nested bind-mount target inside the persistent HOME.
-install -d -o "$USERNAME" -g "$USERNAME" -m 0750   "$USER_HOME/.@@PFX@@"   "$USER_HOME/.@@PFX@@/agent-config"
+/usr/bin/python3 -I /opt/@@PFX@@/scripts/@@PFX@@-safedir.py mkdirs "$USER_HOME" "$USERNAME" 0750 .@@PFX@@ .@@PFX@@/agent-config
 
 echo "[6/7] Resolving UID/GID..."
 

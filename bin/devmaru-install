@@ -287,12 +287,31 @@ def make_env(v, skip_dns):
                SKIP_DNS="1" if skip_dns else "0", DEVMARU_MODULES=v["MODULES"])
     return env, site
 
+SITE_SECRET_RE = re.compile(r"(PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL)|_URL$")   # 비밀로 보이는 키는 보존하지 않는다(원래 정책: site.env 에 비밀을 두지 않는다)
+
+def site_extra_lines(site, known):
+    """기존 site.env 에서 목록 밖 키의 줄을 그대로 돌려준다 — 설치 뒤 <접두어>-geo·-backup-retention·-netiso·-access 등이 쓴 값(GEO_*·BACKUP_RETENTION_DAYS …)을
+    <접두어>-update(설치기 재실행)가 지우지 않게 한다. 주석·빈 줄은 새로 쓴 머리말과 중복되므로 버린다. 같은 키가 여러 번이면 마지막 줄만."""
+    extra = {}
+    try:
+        for line in open(site, encoding="utf-8"):
+            k, sep, _ = line.partition("=")
+            k = k.strip()
+            if sep and re.fullmatch(r"[A-Z][A-Z0-9_]*", k) and k not in known and not SITE_SECRET_RE.search(k): extra[k] = line.rstrip("\n")
+    except OSError: pass
+    return list(extra.values())
+
 def write_site(v, site):
     os.makedirs(os.path.dirname(site), exist_ok=True)
+    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS
+    extra = site_extra_lines(site, set(keys))   # 쓰기 전에 읽는다(open(..., "w") 가 비우기 전에)
     with open(site, "w") as f:
         f.write(f"# {v['BRAND']} 설치 설정 — devmaru-install 이 만들었다. 비밀은 여기 없다.\n")
-        for k in [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS:
+        for k in keys:
             if k in v: f.write(f"{k}={shlex.quote(str(v[k]))}\n")
+        if extra:
+            f.write("# 설치 뒤 관리 도구(geo·backup-retention·netiso 등)가 기록한 값 — 업데이트 때 그대로 둔다\n")
+            for l in extra: f.write(l + "\n")
     os.chmod(site, 0o644)
 
 def run_stage(stage, env, log, emit):

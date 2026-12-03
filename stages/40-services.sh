@@ -13,11 +13,20 @@ wait_ctr(){ # <컨테이너> <초>
 echo "== 서비스 기동"
 echo "  > postgres 이미지 빌드(pgvector · pg_bigm 컴파일, 몇 분 걸림)"
 docker build -q -t "$PFX-postgres:18-pgvector087-bigm" "$O/images/postgres" >/dev/null && pass "이미지 $PFX-postgres:18-pgvector087-bigm" || { fail "postgres 이미지 빌드 실패"; echo "결과: 실패"; exit 1; }
+# 1.8.3 I1: 공용 도구는 compose 에 고정 IP 가 들어 있다. 그 IP 가 실제 망 서브넷 밖이거나 이미 다른 컨테이너가 쓰면 compose up 이 실패해 «이미 떠 있던 서비스가 내려간 채» 끝난다(업데이트 중 DB 정지).
+# 사전 검사가 거부(rc 2)하면 이미 있는 고정 IP 서비스는 재생성하지 않고 경고 + netiso 미적용(85 단계가 마커를 보고 건너뜀)으로 계속한다(fail-open). 검사 자체가 안 되면(rc 1·도구 없음) 예전처럼 진행한다.
+NETISO_MARK="${INSTALL_STATE:-/var/lib/$PFX/install}/netiso-skip"; rm -f "$NETISO_MARK"; netiso_pre=0
+if [ -x "/usr/local/sbin/$PFX-netiso" ]; then
+  pre=$("/usr/local/sbin/$PFX-netiso" precheck 2>&1); [ $? = 2 ] && { netiso_pre=2; echo "경고: 고정 IP 사전 검사 거부 — $pre"; echo "경고: 이미 있는 고정 IP 서비스는 이번에 재생성하지 않고 회원 컨테이너 사이 차단도 켜지 않습니다(서브넷·IP 를 고친 뒤 compose up -d · sudo $PFX-netiso apply)"; mkdir -p "$(dirname "$NETISO_MARK")"; : > "$NETISO_MARK"; }
+fi
 while IFS='|' read -r name kind dir ctr secs req deps desc; do
   case "$name" in ''|\#*) continue;; esac
   [ "$kind" = compose ] || continue
   has "$name" || continue
   ctr=${ctr//@@PFX@@/$PFX}
+  if [ "$netiso_pre" = 2 ] && grep -q ipv4_address "$O/compose/$dir/compose.yml" 2>/dev/null && docker inspect "$ctr" >/dev/null 2>&1; then
+    echo "경고: $name 은 고정 IP 검사에 걸려 재생성하지 않습니다(현재 컨테이너 유지)"; continue
+  fi
   echo "  > $name 기동($desc)"
   if ( cd "$O/compose/$dir" && docker compose up -d --build 2>&1 | tail -3 ); then :; fi
   if wait_ctr "$ctr" "$secs"; then pass "$name ($ctr)"; else fail "$name 이 $secs 초 안에 올라오지 않음 — docker logs $ctr"; [ "$req" = 1 ] && { echo "결과: 실패"; exit 1; }; fi

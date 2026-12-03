@@ -39,6 +39,22 @@ except Exception: print("error")' 2>/dev/null)
     *) while IFS= read -r gl; do case $gl in mode=*) pass "접속 지역 제한(웹) ${gl#mode=}";; smode=*) pass "접속 지역 제한(서버 전체) ${gl#smode=}"; case ${gl#smode=} in world) ;; *) systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부팅 때 규칙 전체를 지워 geo 표가 사라질 수 있습니다(확정본 유닛 순서 확인 또는 nftables.service 끄기)";; esac;; problem=*) wrn "접속 지역: ${gl#problem=}";; esac; done <<< "$gm";;
   esac
 fi
+# 회원 컨테이너 사이 차단(F2): 표가 없으면 «조용히 열린 상태(fail-open)» 라 실패로 본다(꺼 둔 NETISO=off 는 경고)
+if [ -x "/usr/local/sbin/$PFX-netiso" ]; then
+  nm=$("/usr/local/sbin/$PFX-netiso" status --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); print("mode=" + d["mode"]); print("table=" + str(int(d["table_exists"])))
+    for p in d["problems"]: print("problem=" + p)
+except Exception: print("error")' 2>/dev/null)
+  case $nm in
+    ""|error) wrn "회원 컨테이너 사이 차단 상태를 읽지 못했습니다(sudo $PFX-netiso status)";;
+    *) nmode=$(printf '%s\n' "$nm" | sed -n 's/^mode=//p')
+       if [ "$nmode" = off ]; then wrn "회원 컨테이너 사이 차단이 꺼져 있습니다(NETISO=off) — 회원 컨테이너끼리 모든 포트로 통신할 수 있습니다(sudo $PFX-netiso apply)"
+       elif printf '%s\n' "$nm" | grep -qx 'table=1'; then pass "회원 컨테이너 사이 차단 nft 표 ${PFX}_netiso 있음"
+       else fail "회원 컨테이너 사이 차단 nft 표가 없습니다 — 회원 컨테이너끼리 통신이 열려 있습니다(sudo $PFX-netiso apply)"; fi
+       printf '%s\n' "$nm" | grep '^problem=' | while IFS= read -r nl; do wrn "회원 컨테이너 사이 차단 — ${nl#problem=}"; done;;
+  esac
+fi
 h=$(curl -ks -o /dev/null -m 10 -w '%{http_code}' --resolve "$PORTAL_LABEL.$DOMAIN:443:127.0.0.1" "https://$PORTAL_LABEL.$DOMAIN/" 2>/dev/null || true)
 case "$h" in 200) pass "포털 응답 200";; 000|"") wrn "포털 HTTPS 응답 없음(인증서 발급 전이거나 DNS 가 아직 이 서버를 가리키지 않음)";; *) wrn "포털 응답 $h";; esac
 img=$(sed -n 's/^GOLDEN_IMAGE=//p' /opt/$PFX/config/dev-container.env)
@@ -142,6 +158,54 @@ except Exception: print("error")' 2>/dev/null)
     *) read -r pw_d pw_e pw_i <<<"$pw"; pass "초기 비밀번호 기한 ${pw_d}일 — 만료돼 비밀번호 로그인이 잠긴(또는 곧 잠길) 회원 ${pw_e}명 · 만료 임박(2일 이내) ${pw_i}명(재발급: sudo $PFX-member-password reset <ID>)";;
   esac
 fi
+# >>> root-path-chain (1.8.3 C1) — 회원 그룹이 root 로 실행되는 경로(sudoers NOPASSWD 대상 · sshd ForceCommand)를 바꿔치기할 수 있으면 회원이 root 가 된다.
+# 경로 자신과 모든 상위 폴더가 root 소유이고 그룹·기타 쓰기가 없어야 한다(그룹 쓰기가 있으면 sftp 로 폴더 이름을 바꾸고 같은 이름으로 가짜를 놓을 수 있다).
+# 심볼릭 링크는 링크 자신의 모드(항상 777)를 보지 않고 소유자가 root 인지만 본다. 대신 링크가 놓인 폴더 체인과 realpath 대상·그 상위 체인을 모두 본다.
+# DOCTOR_* 환경변수(ROOT_UID·CHAIN_TOP·SUDOERS·SUDOERS_D·SSHD·SSHD_D)는 시험용(임시 폴더로 흉내) — 기본값이 운영 경로다.
+chain_unsafe(){   # <경로> → 안전하지 않은 첫 항목을 «경로 (소유 uid 모드)» 로 출력하고 1, 안전하면 0
+  local want=${DOCTOR_ROOT_UID:-0} cand d u m p=$1 t i cands=$1
+  for i in 1 2 3 4 5 6 7 8; do   # 링크가 링크를 가리키면 중간 링크가 놓인 폴더 체인도 본다
+    [ -L "$p" ] || break; t=$(readlink -- "$p"); case $t in /*) p=$t;; *) p=$(dirname -- "$p")/$t;; esac; cands+=$'\n'$p
+  done
+  cands+=$'\n'$(readlink -f -- "$1" 2>/dev/null)
+  while IFS= read -r cand; do
+    [ -n "$cand" ] || continue
+    d=$cand
+    while :; do
+      read -r u m < <(stat -c '%u %a' -- "$d" 2>/dev/null) || { echo "$d (읽을 수 없음)"; return 1; }   # stat 은 링크를 따라가지 않는다
+      if [ "$u" != "$want" ]; then echo "$d (소유 uid $u · 모드 $m)"; return 1; fi
+      if [ ! -L "$d" ] && { [ $(( 0${m: -2:1} & 2 )) -ne 0 ] || [ $(( 0${m: -1} & 2 )) -ne 0 ]; }; then echo "$d (소유 uid $u · 모드 $m)"; return 1; fi
+      case $d in "${DOCTOR_CHAIN_TOP:-/}"|/) break;; esac
+      d=$(dirname -- "$d")
+    done
+  done <<<"$cands"
+  return 0
+}
+root_exec_paths(){   # sudoers 의 NOPASSWD 대상 명령 경로와 sshd ForceCommand 경로를 한 줄씩
+  local sd=${DOCTOR_SUDOERS_D:-/etc/sudoers.d} dd=${DOCTOR_SSHD_D:-/etc/ssh/sshd_config.d}
+  grep -hE '^[[:space:]]*[^#[:space:]].*NOPASSWD:' "${DOCTOR_SUDOERS:-/etc/sudoers}" "$sd"/* 2>/dev/null | sed 's/.*NOPASSWD:[[:space:]]*//' | tr ',' '\n' | awk '{print $1}' | grep '^/'
+  grep -hiE '^[[:space:]]*ForceCommand[[:space:]]' "${DOCTOR_SSHD:-/etc/ssh/sshd_config}" "$dd"/*.conf 2>/dev/null | awk '{print $2}' | grep '^/'
+}
+# <<< root-path-chain
+n=0; badp=0
+while IFS= read -r rp; do
+  n=$((n+1)); [ -e "$rp" ] || { wrn "root 실행 경로 $rp 가 없습니다(sudoers·sshd 설정이 가리키는 파일)"; continue; }
+  w=$(chain_unsafe "$rp") || { fail "회원 그룹이 바꿀 수 있는 root 실행 경로: $rp — $w (root 소유·그룹/기타 쓰기 불가여야 함 — 20 단계를 다시 실행하면 고쳐집니다)"; badp=1; }
+done < <(root_exec_paths | sort -u)
+if [ "$n" = 0 ]; then wrn "sudoers·sshd ForceCommand 의 root 실행 경로를 찾지 못했습니다(점검 못 함)"
+elif [ "$badp" = 0 ]; then pass "root 로 실행되는 경로 ${n}개의 상위 폴더까지 root 소유·그룹/기타 쓰기 불가(회원이 바꿔치기 불가)"; fi
+# 폴더 모드(1.8.3): 그룹·기타 쓰기가 남아 있으면 경고 — 이관 rsync 가 옛 2775 를 되살리는 등. shared(회원 공용 쓰기)는 예외. 고치기: 20 단계 다시 실행(<접두어>-update) 또는 docs/RECOVERY.md 의 모드 교정 명령
+wd=""; for d in "/opt/$PFX" "/srv/$PFX" "/srv/$PFX/users" "/srv/$PFX/public" "/srv/$PFX/services"; do
+  m=$(stat -c %a "$d" 2>/dev/null) || continue; [ $(( 0${m: -2:1} & 2 )) -ne 0 ] || [ $(( 0${m: -1} & 2 )) -ne 0 ] && wd="$wd $d($m)"
+done
+[ -z "$wd" ] && pass "/opt·/srv 최상위 폴더에 그룹/기타 쓰기 없음" || wrn "그룹/기타 쓰기가 남은 폴더:$wd — 회원이 남의 폴더 이름을 바꿀 수 있습니다(<접두어>-update 로 20 단계를 다시 실행하거나 docs/RECOVERY.md 의 모드 교정 명령)"
+u1=$(getent passwd 1000 | cut -d: -f1); [ -n "$u1" ] && [ -d "/srv/$PFX/users/$u1" ] && wrn "호스트 uid 1000 이 회원($u1)입니다 — 파일 서비스(SFTPGo, uid 1000)가 이 회원 권한으로 전원 데이터에 접근합니다(회원 uid 를 바꾸거나 새로 만들어야 합니다)"
+# 페어링 파일(영구 접속 URL): n8n 채널이 아니면 root:root 0600 이어야 한다(그룹 $PFX 가 읽으면 회원끼리 서로의 링크를 읽을 수 있다) — 고치기: <접두어>-onboard-deliver deliver 가 조이거나 pair-refresh 를 다시 실행
+oc=${ONBOARD_CHANNELS:-}; [ -n "${oc// }" ] || { [ "${MAIL_MODE:-}" = n8n ] && oc=n8n; }
+case " $oc " in *" n8n "*) ;; *)
+  pf=$(find "/srv/$PFX/onboarding" -mindepth 2 -maxdepth 2 -type f -name 'pairing*' \( -perm /077 -o ! -uid "${DOCTOR_ROOT_UID:-0}" \) 2>/dev/null | wc -l)
+  [ "$pf" = 0 ] && pass "페어링 파일 권한(root 전용)" || wrn "페어링 파일 ${pf}개가 root 전용(0600 root:root)이 아닙니다 — 회원이 서로의 접속 링크를 읽을 수 있습니다: sudo find /srv/$PFX/onboarding -mindepth 2 -maxdepth 2 -type f -name 'pairing*' -exec chown root:root {} + -exec chmod 600 {} +";;
+esac
 free=$(df --output=avail -BG /srv | tail -1 | tr -dc 0-9); [ "$free" -ge 20 ] && pass "/srv 여유 ${free}GB" || wrn "/srv 여유 ${free}GB"
 [ "$JSON" = 1 ] && emit_json
 [ "$bad" = 0 ] && echo "결과: 통과 (경고 $warn)" || { echo "결과: 실패"; exit 1; }

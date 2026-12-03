@@ -35,8 +35,9 @@ services:
       - "3400"
 
     networks:
-      - @@PFX@@-service-net
-      - @@PFX@@-dev-net
+      @@PFX@@-service-net: {}
+      @@PFX@@-dev-net:
+        ipv4_address: 172.18.255.2   # 고정 IP — @@PFX@@-netiso 허용 목록과 같아야 한다
 
     healthcheck:
       test:

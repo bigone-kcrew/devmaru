@@ -1,0 +1,17 @@
+[Unit]
+Description=@@BRAND@@ 회원 컨테이너 사이 차단(nftables bridge 표) — /etc/@@PFX@@/netiso.nft 는 @@PFX@@-netiso 가 만든 생성물이라 직접 수정 금지
+Documentation=man:nft(8)
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target docker.service
+Wants=network-pre.target
+ConditionPathExists=/etc/@@PFX@@/netiso.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/@@PFX@@/netiso.nft
+ExecStop=-/usr/sbin/nft delete table bridge @@PFX@@_netiso
+
+[Install]
+WantedBy=multi-user.target

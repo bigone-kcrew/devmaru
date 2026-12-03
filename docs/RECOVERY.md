@@ -66,6 +66,14 @@ sudo <접두어>-migrate import 묶음.mig --passfile /root/migrate.pass --apply
   sudo rsync -aHAX --numeric-ids --info=progress2 <옛서버>:/srv/<접두어>/shared/ /srv/<접두어>/shared/
   ```
 
+  **보안:** 위 rsync 는 `users` 등 최상위 폴더의 모드까지 옛 서버 것으로 되돌립니다(옛 서버가 1.8.2 이하면 그룹 쓰기가 있는 2775). rsync 를 마칠 때마다 모드를 다시 맞추세요. 안 하면 회원이 다른 회원의 폴더 이름을 바꿀 수 있고 `doctor` 가 경고합니다.
+
+  ```bash
+  sudo install -d -o root -g <접두어> -m 2755 /srv/<접두어> /srv/<접두어>/users /srv/<접두어>/public /srv/<접두어>/services
+  sudo install -d -o root -g <접두어> -m 3775 /srv/<접두어>/shared
+  sudo <접두어>-access apply --all
+  ```
+
   먼저 서비스를 켠 채 한 번 옮겨 두고, 이관 당일 서비스를 멈춘 뒤 같은 명령을 다시 실행하면 바뀐 것만 옮겨집니다.
 - **회원 계정:** 리눅스 계정·컨테이너는 묶음으로 되살리지 않습니다. 새 서버에서 `sudo <접두어>-member-add <ID>` 로 만든 뒤 `import --apply` 를 다시 실행하면 그 회원 DB 가 복원됩니다. 회원 uid/gid 가 옛 서버와 같아야 rsync 한 파일의 소유권이 맞으므로, 묶음 안 `accounts/passwd.txt` 와 비교하세요.
 - 최종 이관 때는 export 전에 쓰기가 많은 서비스(n8n·SFTPGo)를 멈추면 덤프가 한 시점으로 맞습니다.

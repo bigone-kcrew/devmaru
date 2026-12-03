@@ -195,6 +195,12 @@ sudo bash mig-images.sh send --apply   # 이미지(바뀐 것이 있으면)
 3. 이미지: `bash mig-images.sh load ~migrate/<접두어>-images-stage/images-<시각>.tar.zst --apply` — 전부 «일치» 또는 «일치(config)».
 4. SSH 호스트 키를 옮겼다면 권한 확인(`chmod 600 /etc/ssh/ssh_host_*_key`) 후 **열린 세션을 유지한 채** `sudo systemctl restart ssh`, 새 창에서 접속 시험([함정 7](#7-ssh-호스트-키와-접속-경로)).
 5. 방화벽: 규칙의 NIC 이름을 신 서버에 맞게 고치고 **자동 해제되는 시한 시험**부터([함정 9](#9-방화벽-규칙의-nic-이름)).
+5-1. **폴더 모드 교정(보안):** `mig-rsync.sh` 의 `users` 그룹은 `/srv/<접두어>/users` 최상위 폴더의 모드까지 구 서버 것으로 덮습니다(구 서버가 1.8.2 이하면 그룹 쓰기 2775 — 회원이 남의 폴더 이름을 바꿀 수 있음). 동기화를 마친 뒤 신 서버에서 매번 실행합니다. `doctor` 가 남은 것을 경고합니다.
+   ```bash
+   sudo install -d -o root -g <접두어> -m 2755 /srv/<접두어> /srv/<접두어>/users /srv/<접두어>/public /srv/<접두어>/services
+   sudo install -d -o root -g <접두어> -m 3775 /srv/<접두어>/shared
+   sudo <접두어>-access apply --all
+   ```
 6. `sudo bash mig-inventory.sh snapshot` 을 다시 떠서 구 서버 목록과 비교 — 준비 4단계에서 «옮긴다» 로 정한 항목이 다 들어왔는지.
 
 ### 서비스 기동 + 내부 시험 (신 서버 · 아직 이관용 IP · 공개 트래픽 없음)

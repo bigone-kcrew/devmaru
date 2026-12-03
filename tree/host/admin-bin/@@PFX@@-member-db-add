@@ -66,7 +66,8 @@ else
   echo "OK    $CONTAINER → $NET"
 fi
 if ! docker inspect "$PG_CONTAINER" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | grep -qw "$NET"; then
-  run docker network connect "$NET" "$PG_CONTAINER"
+  if [ "$NET" = db-clients ]; then run docker network connect --ip 172.24.255.10 "$NET" "$PG_CONTAINER"   # 고정 IP(@@PFX@@-netiso 허용 목록)
+  else run docker network connect "$NET" "$PG_CONTAINER"; fi
   echo "OK    $PG_CONTAINER → $NET (최초 1회)"
 fi
 

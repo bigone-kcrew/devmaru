@@ -315,12 +315,12 @@ def dl_section(token, mid, archives):
     """아카이브 구성요소별 «내려받기»(step-up 코드 칸이 있는 확인 상자). 구성요소 이름은 형식 검증을 통과한 것만."""
     out = ""
     for n, a in enumerate(x for x in archives or [] if x.get("member") == mid and isinstance(x.get("archive"), str) and ARCH_RE.fullmatch(x["archive"])):
-        forms = "".join(life_form(token, mid, "archive-dl", "내려받기 " + c, "이 파일을 내려받습니다. 코드를 확인하면 바로 시작되며, 1시간 안에는 같은 주소로 이어받을 수 있습니다.",
+        forms = "".join(life_form(token, mid, "archive-dl", "내려받기 " + c, "이 파일을 내려받습니다. 코드를 확인하면 바로 시작되며, 10분 안에는 같은 주소로 이어받을 수 있습니다.",
                                   f'<input type="hidden" name="archive" value="{E(a["archive"])}"><input type="hidden" name="file" value="{E(c)}">', btn="secondary", uid=f"{n}-{k}")
                         for k, c in enumerate(a.get("components") or []) if isinstance(c, str) and DL_FILE.fullmatch(c))
         if forms: out += f'<p class="mono">{E(a["archive"])}</p><div class="actions">{forms}</div>'
     if not out: return ""
-    return ('<h2>아카이브 내려받기</h2>' + out + '<p class="hint">파일마다 새 인증 코드가 필요합니다. 허가는 이 로그인 세션에서 1시간 유효하고(로그아웃하면 사라짐) 암호화하지 않은 원본 파일입니다 — 서버 밖으로 나가면 안전하게 보관하세요.</p>')
+    return ('<h2>아카이브 내려받기</h2>' + out + '<p class="hint">파일마다 새 인증 코드가 필요합니다. 허가는 이 로그인 세션에서 10분 유효하고(로그아웃하면 사라짐) 암호화하지 않은 원본 파일입니다 — 서버 밖으로 나가면 안전하게 보관하세요.</p>')
 
 def life_section(token, mid, m, rec, archives):
     """정지·재개·삭제 버튼. 상태에 따라 보이는 것이 다르다(버튼이 보여도 도우미가 상태를 다시 검사한다)."""
@@ -408,8 +408,8 @@ def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None
         if rec.get("last_error"): kv.append(("마지막 오류", E(rec["last_error"])))
     kv += [("초기 비밀번호 기한", pw_badge(pw, mid, True)), ("온보딩 파일", onboarding_badges(m)[0]), ("초기 비밀번호", onboarding_badges(m)[1])]
     dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
-    acts = "".join((act_form(token, mid, "link-issue", "안내 링크 발급"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
-                    act_form(token, mid, "seal", "봉인", True), act_form(token, mid, "pair-refresh", "페어링 갱신", True)))
+    acts = "".join((life_form(token, mid, "link-issue", "안내 링크 발급", "초기 비밀번호와 페어링 링크가 담긴 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기).", btn="secondary"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
+                    act_form(token, mid, "seal", "봉인", True), life_form(token, mid, "pair-refresh", "페어링 갱신", "같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않습니다).", btn="secondary")))
     lifebox = life_section(token, mid, m, rec, archives) if life is not None else msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류).")
     return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{pw_section(token, mid, pw)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
             '<p class="hint">안내 링크: 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기, 링크는 한 번만 표시). 봉인: 온보딩 폴더의 페어링 파일과 링크를 지웁니다. '
@@ -645,6 +645,8 @@ def new_body(token, note="", id_="", email=""):
             '<p class="hint">영문 소문자로 시작, 소문자·숫자만 2~32자(하이픈·밑줄 불가). 입력 검사는 편의 기능이고 서버가 최종 검사합니다.</p>'
             f'<label for="e">이메일</label><input id="e" name="email" type="email" required maxlength="254" value="{E(email)}">'
             '<p class="hint">초기 안내가 이 주소로 전달됩니다. 등록에는 수십 초에서 몇 분이 걸립니다.</p>'
+            '<label for="c">인증 코드</label><input id="c" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code">'
+            '<p class="hint">인증 앱의 새 6자리 코드(방금 로그인에 쓴 코드는 다음 코드가 나올 때까지 쓸 수 없습니다)</p>'
             '<button type="submit" class="mt">등록 시작</button></form>')
 
 GV_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
@@ -1075,7 +1077,7 @@ ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unkno
             "not_found": "작업을 찾을 수 없습니다(끝난 지 오래되었거나 서버가 다시 시작되었습니다).", "no_secret": "표시할 비밀이 없습니다. 이미 확인했거나 10분이 지났습니다. 다시 볼 수 없습니다.",
             "no_member": "해당 회원을 찾을 수 없습니다.", "bad_id": "회원 ID 형식이 올바르지 않습니다.", "link_failed": "안내 링크를 만들지 못했습니다.",
             "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
-            "no_archive": "그런 아카이브 또는 구성요소가 없습니다.", "no_grant": "내려받기 허가가 없거나 1시간이 지났습니다. 회원 상세 화면에서 인증 코드로 다시 허가를 받으세요.",
+            "no_archive": "그런 아카이브 또는 구성요소가 없습니다.", "no_grant": "내려받기 허가가 없거나 10분이 지났습니다. 회원 상세 화면에서 인증 코드로 다시 허가를 받으세요.",
             "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다. 검증을 먼저 실행하세요.",
             "below_usage": "새 메모리 한도가 현재 사용량보다 낮습니다.", "rejected": "도구가 요청을 거부했습니다. 아무것도 바꾸지 않았습니다.", "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다.",
             "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID).", "no_site": "웹 공개 블록이 없는 ID 입니다.", "no_app": "그런 앱이 없습니다(목록이 바뀌었을 수 있습니다).",
@@ -1304,6 +1306,13 @@ class H(BaseHTTPRequestHandler):
         if act in LIFE_ACTS: return self.life_act(ip, via, form, mid, act, sid)
         if act in LIMIT_ACTS: return self.limits_act(ip, via, form, mid, act, sid)
         if act in SITE_ACTS or act in DB_ACTS: return self.svc_act(ip, via, form, mid, act, sid)
+        if act in ("link-issue", "pair-refresh"):      # 비밀·페어링 파일을 다루는 op 는 같은 폼의 코드로 step-up(보안 검토 M1)
+            code = form.get("code", "")
+            if not TOTP_RE.fullmatch(code): return self.member_get(ip, via, None, mid, msg("인증 코드는 6자리 숫자입니다.", True), 400)
+            r = helper("stepup", ip, via, sid, {"code": code})
+            if not r["ok"]:
+                if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+                return self.member_get(ip, via, None, mid, msg(err_text(r), True), 401 if r.get("error") == "stepup_failed" else 400)
         r = helper(ACTS[act], ip, via, sid, {"id": mid}); t = csrf_for(sid); res = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else {}
         if act == "link-issue" and JOB_ID.fullmatch(str(res.get("job", ""))):
             log("안내 링크 발급"); return self.redirect("/jobs/" + res["job"])      # 링크는 job.secret 한 번 표시 경로로만 보인다(이 응답·로그에는 없다)
@@ -1894,6 +1903,12 @@ class H(BaseHTTPRequestHandler):
         if not csrf_ok(sid, form.get("csrf", "")): return self.simple(403, "거부됨", "화면이 오래되었습니다. 새로 열어 다시 하세요.")
         id_, email = form.get("id", ""), form.get("email", "")
         if not ID_RE.fullmatch(id_): return self.new_get(ip, via, None, msg(id_reason(id_), True), id_, email, 400)    # 서버가 최종 검사하되, 이유는 웹이 설명한다
+        code = form.get("code", "")
+        if not TOTP_RE.fullmatch(code): return self.new_get(ip, via, None, msg("인증 코드는 6자리 숫자입니다.", True), id_, email, 400)
+        r = helper("stepup", ip, via, sid, {"code": code})      # member.add 는 초기 비밀번호를 내주므로 step-up(코드는 로그·화면에 남기지 않는다)
+        if not r["ok"]:
+            if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+            return self.new_get(ip, via, None, msg(err_text(r), True), id_, email, 401 if r.get("error") == "stepup_failed" else 400)
         r = helper("member.add", ip, via, sid, {"id": id_, "email": email})
         if r["ok"] and isinstance(r.get("result"), dict) and JOB_ID.fullmatch(str(r["result"].get("job", ""))):
             log(f"회원 등록 시작 ip={ip}"); return self.redirect("/jobs/" + r["result"]["job"])

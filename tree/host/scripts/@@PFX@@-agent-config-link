@@ -36,9 +36,10 @@ if [[ ! -d "$SOURCE_DIR" || -L "$SOURCE_DIR" ]]; then
   exit 1
 fi
 
-install -d -o "$USERNAME" -g "$USERNAME" -m 0700 \
-  "$USER_HOME/.claude" \
-  "$USER_HOME/.codex"
+# 회원 홈 안은 링크를 따라가지 않는 도우미로 만든다 — root install 은 ~/.claude 가 링크일 때 링크 대상의 소유자·모드를 바꾼다(setpriv 는 웹 도우미에 CAP_SETUID 가 없어 못 쓴다 — A7)
+safedir() { /usr/bin/python3 -I /opt/@@PFX@@/scripts/@@PFX@@-safedir.py "$@"; }
+
+safedir mkdirs "$USER_HOME" "$USERNAME" 0700 .claude .codex
 
 link_one() {
   local label="$1"
@@ -62,8 +63,7 @@ link_one() {
     return 0
   fi
 
-  ln -s "$desired" "$target"
-  chown -h "$USERNAME:$USERNAME" "$target"
+  safedir symlink "$USER_HOME" "$USERNAME" "${target#"$USER_HOME"/}" "$desired"
 
   echo "CREATE $label"
 }
@@ -81,8 +81,8 @@ link_one \
 # Antigravity (agy): global rules are read from ~/.gemini/config/AGENTS.md. A failure here must not block container updates.
 GEMINI_DIR="$USER_HOME/.gemini"
 if [[ ! -L "$GEMINI_DIR" ]]; then
-  [[ -d "$GEMINI_DIR" ]] || install -d -o "$USERNAME" -g "$USERNAME" -m 0755 "$GEMINI_DIR"
-  [[ -d "$GEMINI_DIR/config" ]] || install -d -o "$USERNAME" -g "$USERNAME" -m 0700 "$GEMINI_DIR/config"
+  [[ -d "$GEMINI_DIR" ]] || safedir mkdirs "$USER_HOME" "$USERNAME" 0755 .gemini
+  [[ -d "$GEMINI_DIR/config" ]] || safedir mkdirs "$USER_HOME" "$USERNAME" 0700 .gemini/config
   link_one \
     "Antigravity global instructions" \
     "$GEMINI_DIR/config/AGENTS.md" \

@@ -327,6 +327,7 @@ echo "Linux accounts, home directories and workspaces will be preserved."
 echo
 
 UPDATED=0
+FAILED_MEMBERS=()   # 준비 단계에서 건너뛴 회원
 
 for USERNAME in "${OUTDATED_USERS[@]}"; do
   CONTAINER_NAME="dev-${USERNAME}"
@@ -355,16 +356,22 @@ echo "[0/5] Prepare agent configuration..."
 
 if ! /opt/@@PFX@@/scripts/@@PFX@@-agent-config-provision "$USERNAME"; then
   echo "ERROR: agent config provisioning failed for $USERNAME"
-  echo "Existing container has not been removed."
-  exit 1
+  echo "WARNING: $USERNAME skipped (agent-config provisioning); existing container was not touched"
+  FAILED_MEMBERS+=("$USERNAME")
+  continue
 fi
 
-install -d   -o "$USERNAME"   -g "$USERNAME"   -m 0750   "/home/$USERNAME/.@@PFX@@"   "/home/$USERNAME/.@@PFX@@/agent-config"
+if ! /usr/bin/python3 -I /opt/@@PFX@@/scripts/@@PFX@@-safedir.py mkdirs "/home/$USERNAME" "$USERNAME" 0750 .@@PFX@@ .@@PFX@@/agent-config; then
+  echo "WARNING: $USERNAME skipped (~/.@@PFX@@ is not writable by the member (symlink or wrong owner?)); existing container was not touched"
+  FAILED_MEMBERS+=("$USERNAME")
+  continue
+fi
 
 if ! /opt/@@PFX@@/scripts/@@PFX@@-agent-config-link "$USERNAME"; then
   echo "ERROR: agent config link preparation failed for $USERNAME"
-  echo "Existing container has not been removed."
-  exit 1
+  echo "WARNING: $USERNAME skipped (agent-config link); existing container was not touched"
+  FAILED_MEMBERS+=("$USERNAME")
+  continue
 fi
 
 echo "OK"
@@ -513,3 +520,9 @@ echo
 echo "Linux accounts: preserved"
 echo "Home data:      preserved"
 echo "Workspaces:     preserved"
+
+if [[ ${#FAILED_MEMBERS[@]} -gt 0 ]]; then
+  echo
+  echo "FAILED members (skipped, existing containers untouched): ${FAILED_MEMBERS[*]}"
+  exit 1
+fi

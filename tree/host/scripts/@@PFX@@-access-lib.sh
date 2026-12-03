@@ -21,6 +21,21 @@ acc_load() {
 acc_run() { if [[ ${ACC_PLAN:-0} = 1 ]]; then echo "  [계획] $*"; else "$@"; fi; }
 acc_X() { echo "${1%x}X"; }          # rwx → rwX, r-x → r-X, --- → ---
 
+# 보안(1.8.3 B1): 회원이 sftp 로 바꿀 수 있는 경로(workspace·프로젝트 폴더 등)는 심볼릭 링크일 수 있다. root 가 도는 setfacl 은 인자가 링크면 그 대상에 ACL 을 건다
+# (setfacl -P 는 -R 일 때만 효과가 있어 쓸 수 없다) → 링크면 건너뛰고 경고한다. find 의 -type d/f 는 링크를 이미 빼 준다.
+# 보안(1.8.3 X3): 검사(-L)와 setfacl 사이에 회원이 폴더를 링크로 바꿔치는 경합을 막으려고, 회원이 바꿀 수 있는 경로에 대한 root 의 setfacl 은 전부 acc_facl(→ @@PFX@@-fdacl.py)을 거친다.
+# 신뢰 폴더(anchor)에서 한 단계씩 O_NOFOLLOW 로 연 fd 를 /proc/self/fd/N 로 넘기므로, 연 뒤의 교체는 영향이 없고 링크면 건너뛴다. acc_nolink 는 빠른 사전 경고로 남겨 둔다.
+ACC_FDACL=${ACC_FDACL:-$(dirname "${BASH_SOURCE[0]}")/@@PFX@@-fdacl.py}
+acc_facl() {  # <anchor> <경로> <one|tree|children> <인자…>   (경로는 anchor 이거나 그 아래)
+  local anchor=$1 p=$2 mode=$3 rel rc; shift 3
+  rel=${p#"$anchor"}; rel=${rel#/}
+  if [[ ${ACC_PLAN:-0} = 1 ]]; then echo "  [계획] setfacl($mode) $* $p"; return 0; fi
+  ${ACC_FACL_PREFIX:-} python3 -I "$ACC_FDACL" "$anchor" "$rel" "$mode" "$@"; rc=$?
+  [[ $rc = 3 ]] && return 0   # 링크라 건너뜀(도우미가 경고를 냈다)
+  return $rc
+}
+acc_nolink() { if [[ -L $1 ]]; then echo "  경고: 심볼릭 링크라 건너뜀(보안): $1" >&2; return 1; fi; }
+
 acc_members() {   # 계정이 있는 회원 ID 목록
   local d u
   for d in "$ACC_USERS"/*/; do u=${d%/}; u=${u##*/}; id "$u" >/dev/null 2>&1 && echo "$u"; done
@@ -30,40 +45,45 @@ acc_members() {   # 계정이 있는 회원 ID 목록
 acc_members_map() {
   local m="$ACC_SHARED/.access" u
   [[ ${ACC_PLAN:-0} = 1 ]] && { echo "  [계획] $m/members.map 갱신"; return 0; }
+  acc_nolink "$m" || return 0
   install -d -o root -g root -m 0755 "$m"
   { for u in $(acc_members); do echo "$u $(id -u "$u")"; done; [[ -n ${ACC_ADMIN_UID:-} ]] && echo "@admin $ACC_ADMIN_UID"; true; } > "$m/members.map.new" && chmod 0644 "$m/members.map.new" && mv -f "$m/members.map.new" "$m/members.map"
 }
 
 # 프로젝트 폴더(작업공간·공유 최상위 아래 한 단계)에 그룹 권한을 적용. kind=personal|shared (관리자 쓰기 ACL 은 shared 에만)
 acc_projects() {  # <상위폴더> <그룹권한> <default 그룹권한> <kind>
-  local dir=$1 g=$2 dg=$3 kind=$4 c adm=""
+  local dir=$1 g=$2 dg=$3 kind=$4 c adm="" anc
+  anc=$ACC_USERS; [[ $kind = shared ]] && anc=$dir   # personal: users 아래(회원이 바꿀 수 있는 모든 단계를 O_NOFOLLOW) · shared: 루트 소유 sticky 폴더(workspaces) 자체가 신뢰 기준
   [[ $kind = shared && -n ${ACC_ADMIN_UID:-} ]] && adm=",u:$ACC_ADMIN_UID:rwx,d:u:$ACC_ADMIN_UID:rwx"
   [[ -d $dir ]] || return 0
   while IFS= read -r c; do
     if [[ $kind = shared && -e $c/.@@PFX@@-access ]]; then echo "  건너뜀(프로젝트별 정책): ${c##*/}"; continue; fi
-    acc_run setfacl -m "g::$g,d:g::$dg$adm,m::rwx,d:m::rwx" "$c"
+    acc_nolink "$c" || continue
+    acc_facl "$anc" "$c" one -m "g::$g,d:g::$dg$adm,m::rwx,d:m::rwx"
   done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d)
 }
 
 # 전체 재귀(--full): .private 와 프로젝트별 정책 파일은 건드리지 않는다. 무거우므로 낮은 우선순위로 실행
 acc_tree() {  # <폴더> <그룹권한> <default 그룹권한> <kind>
-  local dir=$1 g=$2 dg=$3 kind=$4 gx admd="" admf=""
+  local dir=$1 g=$2 dg=$3 kind=$4 gx admd="" admf="" anc
   gx=$(acc_X "$g")
   [[ $kind = shared && -n ${ACC_ADMIN_UID:-} ]] && { admd=",u:$ACC_ADMIN_UID:rwx,d:u:$ACC_ADMIN_UID:rwx"; admf=",u:$ACC_ADMIN_UID:rwX"; }
   [[ -d $dir ]] || return 0
-  acc_run ionice -c3 nice -n 19 find "$dir" \( -name .private -o -name ".@@PFX@@-access" \) -prune -o -type d -exec setfacl -m "g::$g,d:g::$dg$admd" {} +
-  acc_run ionice -c3 nice -n 19 find "$dir" \( -name .private -o -name ".@@PFX@@-access" \) -prune -o -type f -exec setfacl -m "g::$gx$admf" {} +
+  anc=$ACC_USERS; [[ $kind = shared ]] && anc=$dir
+  # 폴더·일반 파일만(링크·특수 파일 제외), .private 와 프로젝트별 정책 파일은 건너뜀 — 낮은 우선순위(ionice·nice)로
+  ACC_FACL_PREFIX="ionice -c3 nice -n 19" acc_facl "$anc" "$dir" tree "g::$g,d:g::$dg$admd" "g::$gx$admf" .private ".@@PFX@@-access"
 }
 
 # 회원 한 명: users/<id>(루트)와 workspace 의 접근 ACL 을 정책에 맞춘다
 acc_member() {  # <회원> [full=0|1]
   local u=$1 full=${2:-0} root="$ACC_USERS/$1" ws="$ACC_USERS/$1/workspace" top dtop g dg
   [[ -d $root && -d $ws ]] || { echo "  건너뜀: $u (폴더 없음)"; return 0; }
+  acc_nolink "$root" && acc_nolink "$ws" || return 0
   if [[ $WORKSPACE_OTHERS = read ]]; then top='--x'; dtop='---'; g='r-x'; dg='r-x'; else top='---'; dtop='r-x'; g='---'; dg='---'; fi
-  acc_run setfacl -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$top,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dtop,d:m::rwx,d:o::---" "$root"
-  acc_run setfacl -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$g,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dg,d:m::rwx,d:o::---" "$ws"
+  acc_facl "$ACC_USERS" "$root" one -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$top,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dtop,d:m::rwx,d:o::---"
+  acc_facl "$ACC_USERS" "$ws" one -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$g,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dg,d:m::rwx,d:o::---"
   # 읽기 허용 시에도 workspace 밖(agent-config·tmp 등)은 닫아 둔다(최상위만)
-  [[ $WORKSPACE_OTHERS = read ]] && acc_run find "$root" -mindepth 1 -maxdepth 1 ! -name workspace -exec setfacl -m g::--- {} +
+  [[ $WORKSPACE_OTHERS = read ]] && acc_facl "$ACC_USERS" "$root" children g::--- workspace
   acc_projects "$ws" "$g" "$dg" personal
   [[ $full = 1 ]] && acc_tree "$ws" "$g" "$dg" personal
   return 0

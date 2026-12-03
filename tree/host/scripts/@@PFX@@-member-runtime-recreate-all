@@ -229,6 +229,7 @@ echo " @@BRAND@@ Runtime Recreate"
 echo "=============================================="
 
 UPDATED=0
+FAILED_MEMBERS=()   # 준비 단계에서 건너뛴 회원
 
 for USERNAME in "${MEMBERS[@]}"; do
   CONTAINER_NAME="dev-${USERNAME}"
@@ -241,16 +242,13 @@ for USERNAME in "${MEMBERS[@]}"; do
   echo
   echo "[0/5] Prepare agent configuration..."
 
-  /opt/@@PFX@@/scripts/@@PFX@@-agent-config-provision "$USERNAME"
-
-  install -d \
-    -o "$USERNAME" \
-    -g "$USERNAME" \
-    -m 0750 \
-    "/home/$USERNAME/.@@PFX@@" \
-    "/home/$USERNAME/.@@PFX@@/agent-config"
-
-  /opt/@@PFX@@/scripts/@@PFX@@-agent-config-link "$USERNAME"
+  if ! /opt/@@PFX@@/scripts/@@PFX@@-agent-config-provision "$USERNAME" \
+    || ! /usr/bin/python3 -I /opt/@@PFX@@/scripts/@@PFX@@-safedir.py mkdirs "/home/$USERNAME" "$USERNAME" 0750 .@@PFX@@ .@@PFX@@/agent-config \
+    || ! /opt/@@PFX@@/scripts/@@PFX@@-agent-config-link "$USERNAME"; then
+    echo "WARNING: $USERNAME skipped (agent-config preparation failed); existing container was not touched"
+    FAILED_MEMBERS+=("$USERNAME")
+    continue
+  fi
 
   echo "OK"
 
@@ -372,3 +370,9 @@ echo
 echo "Linux accounts: preserved"
 echo "Home data:      preserved"
 echo "Workspaces:     preserved"
+
+if [[ ${#FAILED_MEMBERS[@]} -gt 0 ]]; then
+  echo
+  echo "FAILED members (skipped, existing containers untouched): ${FAILED_MEMBERS[*]}"
+  exit 1
+fi

@@ -114,6 +114,10 @@ flowchart LR
 
 ---
 
+## 웹 관리 도우미의 권한 제약 (CAP_SETUID 없음)
+
+웹 관리 도우미(systemd 유닛, `User=root`·`NoNewPrivileges`·`Protect*`)가 실제로 갖는 capability 에는 **CAP_SETUID 가 없다**(VM 실측; 최소 권한 원칙상 돌려주지 않는다). 따라서 도우미가 job 으로 부르는 도구(`member-add`·`user-add`·`agent-config-*`·`member-update-all`·`member-runtime-recreate-all` 등)에서 **uid 를 바꾸는 명령(`setpriv --reuid`·`runuser`·`su`·`sudo -u`)을 쓰지 마세요** — `setresuid failed: Operation not permitted` 로 실패하고, 같은 도구가 root 셸(CLI)에서는 정상이라 늦게 발견됩니다. 회원 홈 안의 폴더·링크·파일을 링크 공격 없이 만들어야 하면 `<접두어>-safedir.py`(한 단계씩 `O_NOFOLLOW` 로 열고 fd 로 `mkdirat`·`fchown`·`fchmod`·`symlinkat`)나 `<접두어>-fdacl.py` 를 쓰세요. `docker exec <컨테이너> setpriv …` 는 컨테이너 안에서 도므로 무관합니다. `kit/tests/safedir_test.sh` 의 정적 검사가 허용 목록 밖의 호스트 uid 전환 명령을 막습니다.
+
 ## 알려진 한계
 
 - Ubuntu 26.04 x86_64 에서만 시험했습니다. arm64 는 Golden 이미지의 바이너리 핀을 아키텍처별로 고르도록 준비만 했고(1.8.2) 실제 빌드·실행은 시험하지 않았습니다.

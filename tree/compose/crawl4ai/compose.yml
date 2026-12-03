@@ -16,7 +16,8 @@ services:
       TZ: @@TZ@@
 
     networks:
-      - @@PFX@@-dev-net
+      @@PFX@@-dev-net:
+        ipv4_address: 172.18.255.4   # 고정 IP — @@PFX@@-netiso 허용 목록(출발지는 crawl4ai-api 만)과 같아야 한다
 
     shm_size: "1gb"
 
@@ -72,7 +73,8 @@ services:
       - "127.0.0.1:3431:3431"
 
     networks:
-      - @@PFX@@-dev-net
+      @@PFX@@-dev-net:
+        ipv4_address: 172.18.255.5   # 고정 IP — @@PFX@@-netiso 허용 목록과 같아야 한다
 
     cap_drop:
       - ALL
