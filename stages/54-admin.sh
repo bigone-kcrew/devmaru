@@ -80,7 +80,6 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
 ExecStart=/usr/bin/python3 -I /usr/local/sbin/$PFX-admin-helper --allow-uid $WUID --admin-user $ADMIN_USER --socket-group $WU --audit-group adm --reserved-ids /opt/$PFX/scripts/$PFX-reserved-ids
 Restart=on-failure
 RestartSec=3
