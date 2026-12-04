@@ -1,0 +1,27 @@
+# @@PFX@@-crawlguard 설정 — 키=값(# 주석). 바꾼 뒤 `sudo @@PFX@@-crawlguard apply`(nft·Caddy 반영) — 한도·허용 계정은 judge 가 매번 다시 읽는다.
+# 이 파일은 «기본값 사본» 이다 — 설치(57 단계)가 /etc/@@PFX@@/crawlguard/crawlguard.conf 가 없을 때만 복사한다(있으면 보존).
+CG_MODE=monitor                  # monitor(기록만) | enforce — mode 명령으로 바꾼다(직접 고치지 말 것)
+# --- 한도(IP 당, 허용 목록 제외) — «중간» ---
+CG_CONN_MAX=40                   # 동시 연결(nft ct count)
+CG_NEWCONN_RATE=20/second        # 신규 연결률(nft limit rate) — 사람·H2 는 이보다 훨씬 적다
+CG_NEWCONN_BURST=60
+CG_REQ_PER_MIN=300
+CG_REQ_PER_HOUR=6000
+CG_BYTES_PER_HOUR=1073741824     # 1GiB
+CG_SCAN_UNIQUE_60S=30            # 60초 안에 403/404 를 받은 고유 경로 수
+CG_SCAN_PATH_HITS=5              # 60초 안에 «서로 다른» 스캐너 경로(.env·wp-login 등)를 이 수 이상 요청하면 nft 차단 대상. 1~4회는 차단하지 않는다(enforce 에서 Caddy 403·로그만) — 공용 IP(통신사 NAT) 오탐 방지
+# --- 자동 차단 ---
+CG_BAN_STAGES=600,3600,21600,86400   # 10m → 1h → 6h → 24h (재위반 시 단계 증가). 속도·시간당 첫 위반=10m, 열거·스캐너 첫 판정=1h(2단계)부터
+CG_OFFENSE_MEMORY=604800         # 위반 기록을 기억하는 기간(7일): 이 안에 다시 걸리면 다음 단계, 지나면 단계 초기화
+CG_MIN_MONITOR_HOURS=72          # enforce 전환 전 monitor 최소 시간
+CG_SCAN_ACTION=403               # enforce 때 스캐너 경로 응답 403 | 404
+# --- 동적 면제: 이 계정의 성공한 SSH 로그인 IP 를 TTL 동안 허용 집합에 (기본 관리자 계정만 — 회원은 외부인일 수 있어 면제하지 않는다) ---
+CG_EXEMPT_USERS="@@ADMIN_USER@@"
+CG_LEARN_TTL=86400
+# --- 포트·로그 ---
+CG_PORTS="80 443"
+CG_ACCESS_LOG=/var/log/caddy/access.log
+CG_BADBOT_UA="tlm-audit|l9scan|zgrab($|[^a-z])|censys|nuclei($|[^a-z])|masscan($|[^a-z])|wp-safe-scanner|cms-checker|palo.alto|odin($|[^a-z])"   # 자기소개형 스캐너(AI 학습 크롤러는 robots 로만). 모든 항목 앞에 «문자·숫자 아닌 문자/시작» 경계가 자동으로 붙는다
+# --- robots.txt / 검색 노출 ---
+CG_ROBOTS=1                      # 1: 모든 호스트의 /robots.txt 에 AI 학습 크롤러 Disallow(+ /ops/ /start/ /webhook/ /oauth/) 응답 — 앱·사이트가 직접 둔 robots.txt 보다 우선한다. 원치 않으면 0 으로 두고 apply
+CG_NOINDEX_PATHS="/api /api/* /webhook/*"   # 색인 허용 앱(/etc/@@PFX@@/apps/index-allow.list)에서도 noindex 를 붙이는 경로

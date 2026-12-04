@@ -1,4 +1,4 @@
-ARG UV_VERSION=0.13.8
+ARG UV_VERSION=0.13.12
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uvbin
 
@@ -51,6 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     git \
     openssh-client \
+    openssh-sftp-server \
     tmux \
     less \
     locales \
@@ -124,13 +125,13 @@ WORKDIR /workspace
 # Pin the exact NodeSource Debian package used by the Golden Image.
 # setup_24.x only configures the NodeSource 24.x repository; apt must not
 # silently advance the runtime during a later rebuild.
-ARG NODE_VERSION=24.22.3
-ARG NODEJS_DEB_VERSION=24.22.3-1nodesource1
+# [0.6.1-struct] B7: Node 버전은 아래 deb 버전에서 파생한다(ARG NODE_VERSION 없음). 확인은 ${NODEJS_DEB_VERSION%%-*}.
+ARG NODEJS_DEB_VERSION=24.23.0-1nodesource1
 
 RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends "nodejs=${NODEJS_DEB_VERSION}" \
     && test "$(dpkg-query -W -f='${Version}' nodejs)" = "${NODEJS_DEB_VERSION}" \
-    && test "$(node --version)" = "v${NODE_VERSION}" \
+    && test "$(node --version)" = "v${NODEJS_DEB_VERSION%%-*}" \
     && rm -rf /var/lib/apt/lists/*
 
 # pnpm via Corepack
@@ -139,7 +140,7 @@ ENV COREPACK_HOME=/opt/corepack \
     COREPACK_DEFAULT_TO_LATEST=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-ARG PNPM_VERSION=12.21.0
+ARG PNPM_VERSION=12.26.0
 RUN mkdir -p "${COREPACK_HOME}" \
 && corepack enable \
 && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
@@ -148,16 +149,16 @@ RUN mkdir -p "${COREPACK_HOME}" \
 
 # Bun
 ENV BUN_INSTALL=/opt/bun
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.4.5
 RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
     && ln -s /opt/bun/bin/bun /usr/local/bin/bun \
     && ln -s /opt/bun/bin/bunx /usr/local/bin/bunx
 
 # GitLab CLI (glab) — gitlab.aigov.go.kr 등 회원이 쓰는 GitLab 용. 릴리스 tarball 을 핀·체크섬으로 받는다.
 # 인증은 회원이 직접 한다(HTTPS + 개인 액세스 토큰: glab auth login --stdin). 토큰은 회원 홈에 저장된다.
-ARG GLAB_VERSION=1.130.0
-ARG GLAB_SHA256=ce06313b2075af25180cd195ab3496d42bc5857c85a1c12ba996838dfe9d822c
-ARG GLAB_SHA256_ARM64=062d53acb0f2cbcc79a014600df1aa0fb440bb3a08a5d4900d3b49b553b22767
+ARG GLAB_VERSION=1.135.0
+ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
+ARG GLAB_SHA256_ARM64=00420e2354523f5e587e45ee3b396a545d4cca3ab9f1c04b35b2ef5117c271e9
 RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S="${GLAB_SHA256_ARM64}"; \
     curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${A}.tar.gz" -o /tmp/glab.tgz \
     && echo "${S}  /tmp/glab.tgz" | sha256sum -c - \
@@ -167,9 +168,9 @@ RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S
     && test "$(glab --version | head -1 | awk '{print $2}')" = "${GLAB_VERSION}"
 
 # GitHub CLI (gh) — Ubuntu 패키지(2.46.0)는 보안 권고가 다수 지난 낡은 버전이라 상류 릴리스 tarball 을 핀·체크섬으로 받는다(0.5.0).
-ARG GH_VERSION=2.104.0
-ARG GH_SHA256=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
-ARG GH_SHA256_ARM64=cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3
+ARG GH_VERSION=2.106.0
+ARG GH_SHA256=a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+ARG GH_SHA256_ARM64=5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
 RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="${GH_SHA256_ARM64}"; \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${A}.tar.gz" -o /tmp/gh.tgz \
     && echo "${S}  /tmp/gh.tgz" | sha256sum -c - \
@@ -185,9 +186,9 @@ COPY --from=uvbin /uv /uvx /usr/local/bin/
 # The Optional Skills themselves are not bundled in the Golden Image.
 
 ARG PYTHON_PPTX_VERSION=1.0.2
-ARG LXML_VERSION=6.1.3
+ARG LXML_VERSION=6.2.1
 ARG PILLOW_VERSION=13.0.0
-ARG XLSXWRITER_VERSION=3.3.1
+ARG XLSXWRITER_VERSION=3.3.5
 ARG TYPING_EXTENSIONS_VERSION=4.16.0
 
 RUN uv pip install --system --break-system-packages --no-cache \
@@ -202,7 +203,7 @@ RUN uv pip install --system --break-system-packages --no-cache \
 # Browser runtime
 # --------------------------------------------------------------------
 
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_VERSION=1.65.2
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_GC=1
@@ -218,34 +219,34 @@ RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
 
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
-ARG CLAUDE_CODE_VERSION=2.1.326
+ARG CLAUDE_CODE_VERSION=2.1.336
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
-ARG CODEX_VERSION=0.169.0
+ARG CODEX_VERSION=0.173.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
-ARG PASEO_VERSION=0.16.0
+ARG PASEO_VERSION=0.19.1
 RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
 
-ARG VERCEL_VERSION=65.16.0
+ARG VERCEL_VERSION=68.6.0
 RUN npm install -g vercel@${VERCEL_VERSION} \
     && rm -rf /root/.npm
 
 # Google Antigravity CLI
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-ARG ANTIGRAVITY_VERSION=1.5.9
-ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.9/agy_cli_linux_x64.tar.gz
-ARG ANTIGRAVITY_SHA256=8b1f5e56779f2434a0af36f1b715a8392a084de550f8c68bc79821f95fabf3fa
+ARG ANTIGRAVITY_VERSION=1.5.23
+ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.23/agy_cli_linux_x64.tar.gz
+ARG ANTIGRAVITY_SHA256=c393f8dbcfc97c1b240b7475500ae18779e84036169b388fabd13f19e29f955c
 # arm64 는 아래 두 ARG 를 쓴다. @@PFX@@-golden-rc 는 위 amd64 3개만 올리므로, rc 로 Antigravity 를 올리면 arm64 값을 직접 갱신해야 한다(안 하면 빌드의 버전 검사에서 실패한다).
-ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.9/agy_cli_linux_arm64.tar.gz
-ARG ANTIGRAVITY_SHA256_ARM64=3a18c238c7ee6661e43df7e824a7d4c1bed78aeeda09430921a0f1dbfe825bca
+ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.23/agy_cli_linux_arm64.tar.gz
+ARG ANTIGRAVITY_SHA256_ARM64=ddfafac9ff4370d5d47b62ce941c54489c2baa3d9dfce941807abe98102e9bd9
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
     u="${ANTIGRAVITY_URL}"; s="${ANTIGRAVITY_SHA256}"; \
@@ -338,25 +339,25 @@ RUN test -f /opt/@@PFX@@/skills/@@PFX@@-publish/SKILL.md \
 
 
 # Archify canonical Skill + runtime bundle
-COPY upstream/archify/archify-v3.2.0.zip /tmp/archify-v3.2.0.zip
+COPY upstream/archify/archify.zip /tmp/archify.zip
 COPY upstream/archify/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/archify/@@PFX_UP@@-UPSTREAM.txt
 
 ENV ARCHIFY_UPDATE_CHECK_DISABLED=1
 
-ARG ARCHIFY_VERSION=3.2.0
-ARG ARCHIFY_ZIP_SHA256=70e210265c59f24dcbdf2a502ff671104b5454e7ee7d3554aecd86bad32384f5
+ARG ARCHIFY_VERSION=3.3.4
+ARG ARCHIFY_ZIP_SHA256=5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99
 RUN test ! -e /opt/@@PFX@@/skills/archify \
-    && echo "${ARCHIFY_ZIP_SHA256}  /tmp/archify-v3.2.0.zip" | sha256sum -c - \
-    && unzip -q /tmp/archify-v3.2.0.zip -d /opt/@@PFX@@/skills \
+    && echo "${ARCHIFY_ZIP_SHA256}  /tmp/archify.zip" | sha256sum -c - \
+    && unzip -q /tmp/archify.zip -d /opt/@@PFX@@/skills \
     && test -f /opt/@@PFX@@/skills/archify/SKILL.md \
     && test "$(jq -r '.version' /opt/@@PFX@@/skills/archify/package.json)" = "${ARCHIFY_VERSION}" \
     && cd /opt/@@PFX@@/skills/archify \
     && node bin/archify.mjs doctor >/tmp/archify-doctor.txt \
     && test "$(node scripts/check-update.mjs)" = '{"status":"silent","reason":"disabled"}' \
-    && rm -f /tmp/archify-v3.2.0.zip /tmp/archify-doctor.txt
+    && rm -f /tmp/archify.zip /tmp/archify-doctor.txt
 
 # Effective HTML pinned eight-skill bundle
-COPY upstream/effective-html/effective-html-5ce160a3e76dc1c0f9301f8a1903704ec607636a.tar.gz /tmp/effective-html.tar.gz
+COPY upstream/effective-html/effective-html.tar.gz /tmp/effective-html.tar.gz
 COPY upstream/effective-html/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/effective-html/@@PFX_UP@@-UPSTREAM.txt
 
 ARG EFFECTIVE_HTML_TGZ_SHA256=3c7282f9eab805c04def3d71c41c36d364b10d3427900c3ca53c8e764bb71ad1
@@ -390,10 +391,10 @@ RUN for skill in \
     && rm -f /tmp/effective-html.tar.gz
 
 # UI/UX Pro Max pinned seven-skill bundle
-COPY upstream/ui-ux-pro-max/ui-ux-pro-max-e59ff376a41f7ca47b7541ad5c116495cbade3ee.tar.gz /tmp/ui-ux-pro-max.tar.gz
+COPY upstream/ui-ux-pro-max/ui-ux-pro-max.tar.gz /tmp/ui-ux-pro-max.tar.gz
 COPY upstream/ui-ux-pro-max/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/ui-ux-pro-max/@@PFX_UP@@-UPSTREAM.txt
 
-ARG UI_UX_PRO_MAX_TGZ_SHA256=d1f3f353aa6dd01270967814a02ab706f812dae21b44378a949e495b31938679
+ARG UI_UX_PRO_MAX_TGZ_SHA256=9557b1032f8f2336703b7c44bcba13f0c591bf92a01a9f32a39ef351029cf728
 RUN for skill in \
       banner-design \
       brand \
@@ -430,18 +431,18 @@ RUN for skill in \
 # Reuse the existing Playwright Chromium under PLAYWRIGHT_BROWSERS_PATH.
 # Do not run `agent-browser install` in the Golden Image or at member startup.
 
-COPY upstream/agent-browser/agent-browser-linux-x64-v0.43.0 /tmp/agent-browser-amd64
-COPY upstream/agent-browser/agent-browser-linux-arm64-v0.43.0 /tmp/agent-browser-arm64
-COPY upstream/agent-browser/agent-browser-skill-data-0.43.0.tar.gz /tmp/agent-browser-skill-data.tar.gz
+COPY upstream/agent-browser/agent-browser /tmp/agent-browser-amd64
+COPY upstream/agent-browser/agent-browser-linux-arm64 /tmp/agent-browser-arm64
+COPY upstream/agent-browser/agent-browser-skill-data.tar.gz /tmp/agent-browser-skill-data.tar.gz
 COPY upstream/agent-browser/skill/SKILL.md /opt/@@PFX@@/skills/agent-browser/SKILL.md
 COPY upstream/agent-browser/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/agent-browser/@@PFX_UP@@-UPSTREAM.txt
 
 ENV AGENT_BROWSER_SKILLS_DIR=/opt/@@PFX@@/agent-browser/skill-data
 
-ARG AGENT_BROWSER_VERSION=0.43.0
-ARG AGENT_BROWSER_SHA256=8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612
-ARG AGENT_BROWSER_SHA256_ARM64=34be55c2b92d8d199fb9d1d62a905ee5b6ac5b1f3e8c24e5b20597f370d905e5
-ARG AGENT_BROWSER_SKILL_DATA_SHA256=12f35fe3253762741a43be5bd203708c42c3b9df92b0032cd504e651540c1b14
+ARG AGENT_BROWSER_VERSION=0.45.0
+ARG AGENT_BROWSER_SHA256=5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087
+ARG AGENT_BROWSER_SHA256_ARM64=dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224
+ARG AGENT_BROWSER_SKILL_DATA_SHA256=3fa502eb0d21cd1b531392e63bd42a71790299da08ad22ed0ae1d92980a80d1b
 RUN test ! -e /usr/local/bin/agent-browser \
     && A="$(dpkg --print-architecture)" && cp "/tmp/agent-browser-${A}" /tmp/agent-browser \
     && S="${AGENT_BROWSER_SHA256}" && { [ "$A" != arm64 ] || S="${AGENT_BROWSER_SHA256_ARM64}"; } \
@@ -469,18 +470,18 @@ RUN test "$(ls -1 /opt/@@PFX@@/skills | wc -l)" = "22" \
 
 
 # @@BRAND@@ pinned native plugins
-COPY plugins/superpowers/v7.0.2 /opt/@@PFX@@/plugins/superpowers/v7.0.2
-COPY plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt
-
 ARG SUPERPOWERS_VERSION=7.0.2
 ARG SUPERPOWERS_COMMIT=22f0b463e7a5e579904dd6211a520321035526f7
-RUN test -d /opt/@@PFX@@/plugins/superpowers/v7.0.2/.git \
-    && test "$(git -C /opt/@@PFX@@/plugins/superpowers/v7.0.2 rev-parse HEAD)" = "${SUPERPOWERS_COMMIT}" \
-    && test "$(git -C /opt/@@PFX@@/plugins/superpowers/v7.0.2 describe --tags --exact-match)" = "v${SUPERPOWERS_VERSION}" \
-    && test "$(jq -r '.version' /opt/@@PFX@@/plugins/superpowers/v7.0.2/.claude-plugin/plugin.json)" = "${SUPERPOWERS_VERSION}" \
-    && test "$(jq -r '.version' /opt/@@PFX@@/plugins/superpowers/v7.0.2/.codex-plugin/plugin.json)" = "${SUPERPOWERS_VERSION}" \
-    && test -z "$(git -C /opt/@@PFX@@/plugins/superpowers/v7.0.2 remote)" \
-    && test -z "$(git -C /opt/@@PFX@@/plugins/superpowers/v7.0.2 status --porcelain)" \
+COPY plugins/superpowers/current /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION}
+COPY plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt
+
+RUN test -d /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION}/.git \
+    && test "$(git -C /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION} rev-parse HEAD)" = "${SUPERPOWERS_COMMIT}" \
+    && test "$(git -C /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION} describe --tags --exact-match)" = "v${SUPERPOWERS_VERSION}" \
+    && test "$(jq -r '.version' /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION}/.claude-plugin/plugin.json)" = "${SUPERPOWERS_VERSION}" \
+    && test "$(jq -r '.version' /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION}/.codex-plugin/plugin.json)" = "${SUPERPOWERS_VERSION}" \
+    && test -z "$(git -C /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION} remote)" \
+    && test -z "$(git -C /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION} status --porcelain)" \
     && test -f /opt/@@PFX@@/plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt
 
 ENV SUPERPOWERS_DISABLE_TELEMETRY=true
@@ -629,10 +630,10 @@ RUN if [ "${INSTALL_OFFICE}" = 1 ]; then \
 # 어떤 RUN 에서도 쓰지 않는 출처 commit 핀 — @@PFX@@-golden-check 가 읽으므로 지우지 않는다(AUDIT B6).
 # 값이 바뀌어도 아래 레이어만 다시 만들어지게 맨 끝에 둔다.
 ARG EFFECTIVE_HTML_COMMIT=5ce160a3e76dc1c0f9301f8a1903704ec607636a
-ARG UI_UX_PRO_MAX_COMMIT=e59ff376a41f7ca47b7541ad5c116495cbade3ee
+ARG UI_UX_PRO_MAX_COMMIT=eceaaca451febd5d6928f7edde90809ad20d7831
 # OS 패키지 보안·버그 업데이트(0.5.0). 앞쪽 apt 레이어는 빌드 캐시를 재사용하므로 마지막에 한 번 올린다.
 # nodejs 는 NODEJS_DEB_VERSION 으로 고정한 것이라 hold 해서 건드리지 않는다. OS_UPDATE_DATE 를 릴리스마다 바꾸면 이 레이어만 새로 만들어진다.
-ARG OS_UPDATE_DATE=20261117
+ARG OS_UPDATE_DATE=20261204
 RUN apt-get update \
     && apt-mark hold nodejs \
     && apt-get -y --no-install-recommends upgrade \

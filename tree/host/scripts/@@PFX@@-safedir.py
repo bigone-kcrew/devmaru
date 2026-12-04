@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # @@PFX@@-safedir.py — 회원이 바꿀 수 있는 폴더 안에서 root 가 «링크를 따라가지 않고» 폴더·링크·파일을 만드는 도우미(1.8.3 A7).
 # 왜 있나: 회원 홈 안의 install -d / chown / chmod / setfacl 은 회원이 경로를 심볼릭 링크로 바꿔치면 링크 대상(예: /opt/..)에 적용된다.
-# 이전 수정(A5·A6)은 setpriv·runuser 로 «회원 uid 로 내려가서» 막았지만, **웹 관리 도우미(systemd 유닛, root, NoNewPrivileges·Protect*)에는 CAP_SETUID 가 없어**
-# setpriv --reuid / runuser / su 가 EPERM 으로 실패한다(회원 등록 job 이 깨짐). 그래서 uid 를 바꾸지 않고, 신뢰 폴더(root)에서 한 단계씩
+# 이전 수정(A5·A6)은 setpriv·runuser 로 «회원 uid 로 내려가서» 막았지만, 1.8.3 당시 **웹 관리 도우미(systemd 유닛)에서는** setpriv --reuid / runuser / su 가
+# EPERM 으로 실패했다(회원 등록 job 이 깨짐). 원인은 유닛에 `User=root` 를 명시한 것이 NoNewPrivileges·Protect* 와 겹쳐 CAP_SETUID 가 빠진 것이었고, 1.8.4 에서 그 줄을 지워 해결했다.
+# 이 도우미는 그와 별개로 링크 추종을 막는 방식이라 그대로 쓴다: uid 를 바꾸지 않고, 신뢰 폴더(root)에서 한 단계씩
 # O_NOFOLLOW|O_DIRECTORY 로 열어 내려가며 mkdirat·fchown·fchmod·symlinkat 을 «열린 fd» 로만 한다 — 이름이 다시 풀리지 않으므로 링크가 끼어들 수 없다.
 # 도우미가 부르는 도구에서는 uid 를 바꾸는 명령(setpriv --reuid·runuser·su·sudo -u)을 쓰지 말 것(docker exec <컨테이너> setpriv 는 컨테이너 안이라 무관).
 # 사용:

@@ -149,7 +149,7 @@ find "$PROJECT_DIR" -type d -exec setfacl \
 #  - 허용 목록(AI_WS_ADMIN_USERS, 공백 구분, 기본 @@ADMIN_USER@@)의 user: 항목만 — group: 항목·다른 사용자(caddy·숫자 uid 등)는 상속분까지 지우고 절대 복사하지 않는다
 #  - cp -a 가 최상위 접근 ACL 을 지워 관리자가 못 들어가는 문제를 관리자 항목 재적용으로 해결. 적용·검증에 실패하면 비-0 종료. 공유(--shared)는 그대로
 if [[ $SHARED -eq 0 ]]; then
-  ADM="${AI_WS_ADMIN_USERS:-doob}"
+  ADM="${AI_WS_ADMIN_USERS:-@@ADMIN_USER@@}"
   acl_die() { echo "오류: $* — $PROJECT_DIR 의 ACL 이 의도와 다를 수 있으니 확인/삭제하세요" >&2; exit 1; }
   # getfacl 은 마스크가 좁으면 "default:user:NAME:rwx<TAB>#effective:r-x" 로 찍는다 — ':' 로 잘라 앞 칸만 쓰고 뒤 주석은 무시
   PACL=$(getfacl -p "$ROOT" 2>/dev/null) || acl_die "$ROOT 의 ACL 을 읽지 못했습니다"

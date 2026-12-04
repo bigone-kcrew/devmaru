@@ -27,8 +27,14 @@ RUNNING="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || tr
 [[ "$RUNNING" == "true" ]] || die "$CONTAINER is not running"
 
 CMD=(bash -l); [[ "${1:-}" == "-c" ]] && CMD=(bash -lc "${2:-true}")
+SFTP=0
+if [[ "${1:-}" == "--sftp" ]]; then
+  SFTP=1; CMD=(/usr/lib/openssh/sftp-server)
+  docker exec --user "$MEMBER" "$CONTAINER" test -x /usr/lib/openssh/sftp-server \
+    || { echo "개발환경 갱신이 필요합니다(관리자에게 member-update-all 을 요청하세요) — sftp-server 가 없습니다" >&2; exit 1; }
+fi
 TTY_ARGS=(-i)
-if [[ -t 0 && -t 1 ]]; then
+if [[ $SFTP == 0 && -t 0 && -t 1 ]]; then
   TTY_ARGS=(-it)
 fi
 

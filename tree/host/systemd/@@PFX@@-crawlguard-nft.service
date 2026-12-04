@@ -1,0 +1,16 @@
+[Unit]
+Description=@@BRAND@@ 크롤링 방어 nftables 표 복원(inet @@PFX@@_crawlguard) — 상태 파일에서 만든다
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+ConditionPathExists=/var/lib/@@PFX@@/crawlguard/state.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/@@PFX@@-crawlguard restore
+ExecStop=-/usr/sbin/nft delete table inet @@PFX@@_crawlguard
+
+[Install]
+WantedBy=multi-user.target

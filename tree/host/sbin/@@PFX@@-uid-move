@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# @@PFX@@-uid-move — 호스트 uid 1000 이 «회원» 일 때의 계획(읽기 전용). 1.9.0 은 plan 만 있다(apply·rollback 은 대상 서버가 확인된 뒤의 별도 릴리스).
+#   @@PFX@@-uid-move plan [<회원ID>] [--json]   uid 1000 의 주인·옮길 때의 새 uid 후보·트리별 바꿀 파일 수·실행 중 프로세스·컨테이너 상태를 출력한다. 아무것도 바꾸지 않는다.
+# 배경: 파일 서비스(SFTPGo)는 uid 1000 으로 돌고 회원 폴더 ACL 이 그 uid 에 읽기·쓰기를 준다. 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근한다(doctor 가 경고).
+# 파일 «내용» 은 읽지 않는다(stat 만). 회원 이름은 대상 회원 한 명만 출력한다.
+# 종료 코드: 0 계획 출력(대상 없음 포함) · 2 사용법·root 아님.   시험용 환경변수: UIDMOVE_UID(기본 1000)·UIDMOVE_PASSWD·UIDMOVE_GROUP·UIDMOVE_LOGIN_DEFS·UIDMOVE_ROOT(경로 접두)·UIDMOVE_PROC·UIDMOVE_DOCKER·UIDMOVE_NOROOT=1
+import json, os, re, subprocess, sys, time
+
+PFX = "@@PFX@@"
+E = os.environ
+ROOT = E.get("UIDMOVE_ROOT", "")
+UID = int(E.get("UIDMOVE_UID", "1000"))
+PASSWD, GROUP = E.get("UIDMOVE_PASSWD", "/etc/passwd"), E.get("UIDMOVE_GROUP", "/etc/group")
+LOGIN_DEFS, PROC, DOCKER = E.get("UIDMOVE_LOGIN_DEFS", "/etc/login.defs"), E.get("UIDMOVE_PROC", "/proc"), E.get("UIDMOVE_DOCKER", "/usr/bin/docker")
+P = lambda p: ROOT + p
+USERS, SHARED = P(f"/srv/{PFX}/users"), P(f"/srv/{PFX}/shared")
+
+
+def read(p):
+    try: return open(p, encoding="utf-8", errors="replace").read()
+    except OSError: return ""
+
+
+def passwd_rows():   # [(이름, uid, gid)]
+    out = []
+    for l in read(PASSWD).splitlines():
+        f = l.split(":")
+        if len(f) >= 4 and f[2].isdigit() and f[3].isdigit(): out.append((f[0], int(f[2]), int(f[3])))
+    return out
+
+
+def group_ids(): return {int(l.split(":")[2]) for l in read(GROUP).splitlines() if l.count(":") >= 3 and l.split(":")[2].isdigit()}
+
+
+def site_get(key):
+    for l in read(P(f"/etc/{PFX}/site.env")).splitlines():
+        if l.startswith(key + "="): return l.split("=", 1)[1].strip().strip("'\"")
+    return ""
+
+
+def login_defs(key, default):
+    m = re.search(rf"^\s*{key}\s+(\d+)", read(LOGIN_DEFS), re.M)
+    return int(m.group(1)) if m else default
+
+
+def new_uid_candidate(rows):
+    """useradd 와 같은 범위(UID_MIN~UID_MAX)에서 uid 와 gid 가 «둘 다» 비어 있는 첫 값(1000 은 건너뜀)."""
+    used = {u for _, u, _ in rows} | group_ids() | {g for _, _, g in rows}
+    for n in range(max(login_defs("UID_MIN", 1000), 1001), login_defs("UID_MAX", 60000) + 1):
+        if n not in used: return n
+    return None
+
+
+def count_tree(top, uid):
+    """top 아래(같은 파일시스템만) uid 나 gid 가 uid 인 항목 수 — 링크는 따라가지 않는다. 없으면 None."""
+    if not os.path.isdir(top) or os.path.islink(top): return None
+    dev, n = os.lstat(top).st_dev, 0
+    for dp, dns, fns in os.walk(top, followlinks=False):
+        dns[:] = [d for d in dns if not os.path.ismount(os.path.join(dp, d)) and os.lstat(os.path.join(dp, d)).st_dev == dev]
+        for name in dns + fns:
+            try: st = os.lstat(os.path.join(dp, name))
+            except OSError: continue
+            if st.st_uid == uid or st.st_gid == uid: n += 1
+    try: st = os.lstat(top); n += (st.st_uid == uid or st.st_gid == uid)
+    except OSError: pass
+    return n
+
+
+def procs_with_uid(uid):
+    n = 0
+    try: pids = [d for d in os.listdir(PROC) if d.isdigit()]
+    except OSError: return None
+    for d in pids:
+        m = re.search(r"^Uid:\s+(\d+)\s+(\d+)", read(f"{PROC}/{d}/status"), re.M)
+        if m and uid in (int(m.group(1)), int(m.group(2))): n += 1
+    return n
+
+
+def container_state(member):
+    try: r = subprocess.run([DOCKER, "inspect", "-f", "{{.State.Status}}", f"dev-{member}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired): return "확인 못 함"
+    return r.stdout.decode().strip() if r.returncode == 0 else "없음"
+
+
+def backup_age_hours():
+    try: return round((time.time() - os.stat(P(f"/var/lib/{PFX}/backup-last.status")).st_mtime) / 3600, 1)
+    except OSError: return None
+
+
+def plan(want):
+    rows = passwd_rows(); owner = next((n for n, u, _ in rows if u == UID), None)
+    admin = site_get("ADMIN_USER")
+    if owner is None: kind = "none"
+    elif owner == admin: kind = "admin"
+    elif owner == f"{PFX}-files": kind = "service"
+    elif os.path.isdir(f"{USERS}/{owner}"): kind = "member"
+    else: kind = "other"
+    d = {"uid": UID, "owner_kind": kind, "target": None, "action": "none", "note": ""}
+    if want and want != owner:
+        d["note"] = f"{want} 은(는) uid {UID} 의 주인이 아닙니다(주인: {kind}) — 대상 아님"; return d
+    notes = {"none": f"uid {UID} 을 쓰는 계정이 없습니다 — 할 일 없음(20 단계가 서비스 계정으로 선점합니다)",
+             "admin": f"uid {UID} 은 관리자 계정입니다 — 킷이 그대로 둡니다. 할 일 없음",
+             "service": f"uid {UID} 은 서비스 계정 {PFX}-files 입니다 — 할 일 없음",
+             "other": f"uid {UID} 은 회원이 아닌 계정({owner})입니다 — 계정이 회원이 아닌지 확인하세요. 이 도구의 대상이 아님"}
+    if kind != "member": d["note"] = notes[kind]; return d
+    gid = next(g for n, _, g in rows if n == owner)
+    trees = {"home": P(f"/home/{owner}"), "users": f"{USERS}/{owner}", "nvme": P(f"/srv/{PFX}/nvme/members/{owner}")}
+    d.update(action="plan", target=owner, new_uid=new_uid_candidate(rows), gid_is_uid=(gid == UID),
+             files={k: count_tree(v, UID) for k, v in trees.items()},
+             shared_files=count_tree(SHARED, UID), host_processes=procs_with_uid(UID), container=container_state(owner), backup_age_hours=backup_age_hours(),
+             note="계획만 있습니다 — 1.9.0 에는 apply·rollback 이 없습니다. 이 서버가 대상이면 회원을 새로 만들어 옮기거나(데이터 이전) 다음 릴리스를 기다리세요")
+    return d
+
+
+def main(argv):
+    js = "--json" in argv; a = [x for x in argv if x != "--json"]
+    if not a or a[0] != "plan" or len(a) > 2 or (len(a) == 2 and not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", a[1])):
+        print(f"사용: {PFX}-uid-move plan [<회원ID>] [--json]", file=sys.stderr); return 2
+    if os.geteuid() != 0 and not E.get("UIDMOVE_NOROOT"): print("root 권한이 필요합니다(sudo)", file=sys.stderr); return 2
+    d = plan(a[1] if len(a) == 2 else None)
+    if js: print(json.dumps(d, ensure_ascii=False)); return 0
+    print(f"== {PFX}-uid-move plan (읽기 전용)\nuid {d['uid']}: {d['owner_kind']}" + (f" — {d['note']}" if d["action"] == "none" else ""))
+    if d["action"] == "plan":
+        f = d["files"]; cnt = lambda v: "폴더 없음" if v is None else f"{v}개"
+        print(f"대상 회원: {d['target']}  (옮길 새 uid·gid 후보: {d['new_uid']})\n바꿀 파일 수(uid·gid {d['uid']} 인 항목): /home {cnt(f['home'])} · users {cnt(f['users'])} · nvme/members {cnt(f['nvme'])}"
+              f"\n공용(shared)의 uid {d['uid']} 파일: {cnt(d['shared_files'])} — 옮겨도 바뀌지 않습니다(SFTPGo 업로드와 구분 불가)\n"
+              f"uid {d['uid']} 로 도는 호스트 프로세스: {d['host_processes']}개(컨테이너 안 프로세스 포함)\n컨테이너 dev-{d['target']}: {d['container']}\n"
+              f"최근 백업: {'기록 없음' if d['backup_age_hours'] is None else str(d['backup_age_hours']) + '시간 전'}\n{d['note']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -208,10 +208,40 @@ def member_ports(m):
     return lo, hi
 
 
+_IDX = None
+
+
+def index_allow():
+    """색인 허용 앱 이름 집합 — STATE/index-allow.list(한 줄에 하나, # 주석). 파일이 없거나 읽히지 않으면 빈 집합(= 모든 앱 noindex, 이전 동작)."""
+    global _IDX
+    if _IDX is None:
+        try:
+            with open(os.path.join(STATE, 'index-allow.list'), encoding='utf-8') as f:
+                _IDX = {l.split('#')[0].strip() for l in f if l.split('#')[0].strip()}
+        except OSError:
+            _IDX = set()
+    return _IDX
+
+
+def geo_apps():
+    """site.env 의 GEO_APPS — 0 이면 앱 블록에 웹 지역 제한 스니펫을 넣지 않는다(기본 1)."""
+    try:
+        for l in open(E.get('AI_APP_SITE_ENV', '/etc/@@PFX@@/site.env'), encoding='utf-8'):
+            if l.startswith('GEO_APPS='):
+                return l.split('=', 1)[1].strip().strip('"\'') != '0'
+    except OSError:
+        pass
+    return True
+
+
 def block_text(name, m, ip, port, access, pwhash):
+    idx = name in index_allow()
+    geo = '\timport @@PFX@@_geo\n' if geo_apps() else ''
+    robots = '' if idx else '\t\t\tX-Robots-Tag "noindex, nofollow"\n'
+    imp = '\t\timport crawlguard_index\n' if idx else ''
     auth = f'\t\tbasic_auth {{\n\t\t\tapp {pwhash}\n\t\t}}\n' if access == 'basic' else ''
-    return (f'# @@PFX@@-app-sync: {name} (멤버 {m}) — 자동 생성, 직접 수정하지 말 것\n{name}.{DOMAIN} {{\n\timport access_log\n\timport geo_allow\n\thandle @allowed {{\n'
-            f'\t\trequest_body {{\n\t\t\tmax_size 10MB\n\t\t}}\n\t\theader {{\n\t\t\tX-Robots-Tag "noindex, nofollow"\n\t\t\tX-Content-Type-Options nosniff\n\t\t\t-Server\n\t\t}}\n'
+    return (f'# @@PFX@@-app-sync: {name} (멤버 {m}) — 자동 생성, 직접 수정하지 말 것\n{name}.{DOMAIN} {{\n\timport access_log\n\timport geo_allow\n{geo}\thandle @allowed {{\n'
+            f'\t\trequest_body {{\n\t\t\tmax_size 10MB\n\t\t}}\n\t\theader {{\n{robots}\t\t\tX-Content-Type-Options nosniff\n\t\t\t-Server\n\t\t}}\n{imp}'
             f'{auth}\t\treverse_proxy {ip}:{port}\n\t}}\n\trespond 403\n}}\n')
 
 

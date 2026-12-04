@@ -49,6 +49,8 @@
 | `sudo <접두어>-restore list\|plan` | 백업 복원 계획(읽기 전용) |
 | `sudo <접두어>-firewall plan\|status` | 방화벽 계획·상태(읽기 전용) |
 | `sudo <접두어>-agent-key status` · `<접두어>-agent-setup status` · `<접두어>-agent-audit` | agent 모듈 키·계정 상태, 감사 로그(읽기 전용) |
+| `sudo <접두어>-uid-move plan [<회원ID>] [--json]` | 호스트 uid 1000 이 회원일 때 옮길 대상·새 uid 후보·바꿀 파일 수(읽기 전용, apply 없음) |
+| `sudo <접두어>-crawlguard status [--json]` | 크롤링 방어(선택 모듈 `crawlguard`) 모드·허용·차단·표 상태(모듈이 꺼져 있으면 «꺼짐») |
 | `sudo python3 /opt/devmaru-kit/bin/devmaru-install --plan --config /etc/<접두어>/site.env` | 설치 계획만 표시(변경 없음) |
 | `docker ps -a` · `docker logs <컨테이너> --tail 50` | 컨테이너 상태 · 최근 로그 |
 

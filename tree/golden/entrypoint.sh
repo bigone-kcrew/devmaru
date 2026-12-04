@@ -178,7 +178,7 @@ fi
 
 # @@BRAND@@ Paseo 기본값 — 터미널 프로필과 Antigravity provider 활성.
 #
-# 왜 새 마커인가: 위의 baseline-v1 / agy-acp-v2 마커는 기존 회원에게 이미 있어
+# 왜 새 마커인가: 위의 baseline-v1 등 앞선 마커는 기존 회원에게 이미 있어
 # 그 블록들은 다시 돌지 않는다. 여기에 얹으면 신규 회원에게만 적용된다.
 #
 # 왜 "키가 없을 때만" 인가: 회원이 직접 끈 설정을 되살리지 않기 위해서다.
@@ -309,7 +309,7 @@ fi
 
 # Synchronize the @@BRAND@@ managed Paseo plugin.
 #
-# This runs after the Antigravity ACP v2 migration because Paseo must already
+# This runs after the Paseo config migrations above because Paseo must already
 # be initialized and its daemon/config available. The helper owns the
 # one-time plugin baseline and preserves post-baseline user disable/remove
 # choices.

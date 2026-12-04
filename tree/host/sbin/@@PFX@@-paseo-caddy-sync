@@ -13,11 +13,14 @@ for f in "$CADDY_DIR"/members.d/*.caddy; do
   ip=$(docker inspect -f "{{index .NetworkSettings.Networks \"$NET\" \"IPAddress\"}}" "dev-$m" 2>/dev/null || true)
   [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { if ((CHECK)) || [ -t 2 ]; then echo "건너뜀 $m: dev-$m 이 실행 중이 아니거나 $NET IP 없음" >&2; fi; continue; }   # 타이머(비대화형)에서는 조용히
   cur=$(grep -o 'reverse_proxy [0-9.]*' "$f" | head -1 | cut -d' ' -f2)
-  [[ $cur == "$ip" ]] && continue
+  # 웹 지역 제한 import(GEO_APPS, 기본 1)가 블록과 어긋나도 다시 쓴다
+  ga=$(sed -n 's/^GEO_APPS=//p' "${SITE_ENV:-/etc/@@PFX@@/site.env}" 2>/dev/null | tail -1 | tr -d "\"'"); want=1; [[ $ga == 0 ]] && want=0
+  have=0; grep -q 'import @@PFX@@_geo' "$f" && have=1
+  [[ $cur == "$ip" && $have == "$want" ]] && continue
   n=$((n+1)); echo "$m: $cur -> $ip"
   ((CHECK)) && continue
   # 락을 잡은 뒤 IP 를 다시 확인한다(다른 실행이 이미 고쳤으면 아무것도 안 함)
-  if flock "$LOCK" bash -c 'cur=$(grep -o "reverse_proxy [0-9.]*" "$1" | head -1 | cut -d" " -f2); [[ $cur == "$2" ]] && exit 0; exec "$3" add "$4"' _ "$f" "$ip" "$BIN" "$m" >/dev/null 2>&1; then
+  if flock "$LOCK" bash -c 'cur=$(grep -o "reverse_proxy [0-9.]*" "$1" | head -1 | cut -d" " -f2); [[ $cur == "$2" && $(grep -c "import @@PFX@@_geo" "$1") == "$5" ]] && exit 0; exec "$3" add "$4"' _ "$f" "$ip" "$BIN" "$m" "$want" >/dev/null 2>&1; then
     logger -t @@PFX@@-paseo-caddy-sync "$m: $cur -> $ip"
   else
     echo "실패 $m — 수동: sudo @@PFX@@-paseo-caddy add $m" >&2; rc=1

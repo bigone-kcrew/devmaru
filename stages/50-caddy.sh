@@ -24,6 +24,14 @@ X
 }
 X
 [ -e "$C/$PFX-shared.caddy" ] || : > "$C/$PFX-shared.caddy"
+# 크롤링 방어 조각(선택 모듈 crawlguard, 1.9.0) — Caddyfile 템플릿이 import 한다. 파일이 없으면 «아무것도 안 하는 기본 형태» 를 만든다(내용은 라이브러리의 off_snippet 과 같다 —
+# 모듈을 켜면 57 단계가 $PFX-crawlguard apply 로 채우고, 이미 있는 파일은 여기서 덮어쓰지 않는다). 색인 허용 앱 블록이 import crawlguard_index 를 써도 항상 정의돼 있게 한다.
+[ -e "$C/$PFX-crawlguard.caddy" ] || { python3 - "$O/scripts/$PFX-crawlguard-lib.py" > "$C/$PFX-crawlguard.caddy.new" <<'PY' && mv "$C/$PFX-crawlguard.caddy.new" "$C/$PFX-crawlguard.caddy"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cg_lib", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+sys.stdout.write(m.off_snippet())
+PY
+}
 [ -e "$C/$PFX-link.caddy" ] || : > "$C/$PFX-link.caddy"   # 회원 안내 1회 열람 링크 연결 조각(53 단계가 채운다)
 chown caddy:caddy /var/log/caddy 2>/dev/null || true
 T=$(mktemp)

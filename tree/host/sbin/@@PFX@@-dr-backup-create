@@ -276,14 +276,14 @@ fi
 # ---- 운영자(@@ADMIN_USER@@) 홈: 스크립트·키트·crontab. rclone 설정(Drive 접근)·ssh 개인키·도구 상태는 넣지 않는다
 # (--max-size=5M: patches/ 에 쌓인 agent-browser 바이너리 약 17MB×6, kordoc OCR 모델 약 12.8MB×n 같은 다시 받을 수 있는 빌드 중간물을 뺀다 — 2026-11-04 첫 실행에서 stage 가 286MB 가 된 원인)
 install -d "$STAGE/operator"
-crontab -l -u @@ADMIN_USER@@ > "$STAGE/operator/crontab-doob.txt" 2>/dev/null || true
+crontab -l -u @@ADMIN_USER@@ > "$STAGE/operator/crontab-@@ADMIN_USER@@.txt" 2>/dev/null || true
 rsync -a --max-size=5M \
   --exclude='.cache/' --exclude='.npm/' --exclude='.local/' --exclude='.claude/' \
   --exclude='.codex/' --exclude='.docker/' --exclude='.ssh/' --exclude='.config/' \
   --exclude='.bash_history' --exclude='node_modules/' --exclude='__pycache__/' \
   --exclude='*.log' --exclude='*.jsonl' --exclude='*.tar*' --exclude='*.zst' --exclude='*.gz' \
   --exclude='backups/' --exclude='*.bak*' --exclude='*.pre-*' --exclude='bak_*' \
-  /home/@@ADMIN_USER@@/ "$STAGE/operator/home-doob/"
+  /home/@@ADMIN_USER@@/ "$STAGE/operator/home-@@ADMIN_USER@@/"
 if [ -f /home/@@ADMIN_USER@@/.ssh/authorized_keys ]; then
   install -d "$STAGE/operator/ssh"
   cp -a /home/@@ADMIN_USER@@/.ssh/authorized_keys "$STAGE/operator/ssh/authorized_keys"

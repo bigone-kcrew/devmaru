@@ -191,6 +191,39 @@ ssh -L 8765:127.0.0.1:8765 <사용자>@<서버 주소>
 
 ---
 
+### 3. AI 에이전트에게 설치 맡기기 (선택)
+
+Claude Code 같은 AI 에이전트가 서버 터미널에서 일할 수 있다면, 이 저장소 주소와 아래 요청문을 주고 설치를 맡길 수 있습니다. 설치기는 질문 없이 도는 방식(`--config site.env --yes`)이 있어 에이전트가 쓰기에 알맞습니다.
+
+**사람이 먼저 정해서 알려 줘야 하는 값** (에이전트가 추측하게 두지 마세요)
+
+- 기본 도메인(`DOMAIN`)과 DNS 설정(`도메인`, `portal.도메인` 의 A 레코드)
+- 관리자 리눅스 계정(`ADMIN_USER`, 서버에 이미 있어야 함)과 이메일(`ADMIN_EMAIL`)
+- 접두어(`PFX`, 한 번 정하면 바꾸지 않음), 표시 이름(`BRAND`)
+- 관리 화면 접속 허용 대역(`ADMIN_CIDRS`)과 설치할 선택 서비스(`MODULES`)
+
+**요청문 예시**
+
+```text
+https://github.com/bigone-kcrew/devmaru 의 README 와 docs/INSTALL.md 를 읽고,
+이 서버(Ubuntu 26.04)에 설치해 줘.
+값: DOMAIN=example.org, PFX=myorg, BRAND="My Lab", ADMIN_USER=ubuntu, ADMIN_EMAIL=admin@example.org, ADMIN_CIDRS="203.0.113.5/32"
+순서: ① site.env 를 만들고 ② `--plan` 으로 할 일을 보여 준 뒤 내가 확인하면 ③ `--config site.env --yes` 로 설치 ④ 끝나면 `sudo <접두어>-doctor` 결과를 보고해 줘.
+실패하면 추측으로 고치지 말고 로그와 `--resume` 로 어디서 멈췄는지 알려 줘.
+```
+
+**에이전트가 쓰는 명령**
+
+```bash
+sudo python3 /opt/devmaru-kit/bin/devmaru-install --config site.env --plan   # 바꾸는 것 없이 확인
+sudo python3 /opt/devmaru-kit/bin/devmaru-install --config site.env --yes    # 질문 없이 설치
+sudo python3 /opt/devmaru-kit/bin/devmaru-install --config site.env --yes --resume   # 실패한 단계부터
+```
+
+`/opt/devmaru-kit` 은 «1. 터미널로 설치» 의 `curl … | sudo bash` 가 내려받아 둡니다. 에이전트가 먼저 그 한 줄을 실행하고 질문이 나오면 중단한 뒤 위 명령으로 이어 가도 됩니다. 에이전트에게 **sudo 권한을 주는 것이므로** 신뢰할 수 있는 환경에서만 쓰고, 비밀번호·토큰은 대화에 붙여 넣지 마세요. 설치 끝에 한 번만 표시되는 TOTP QR·복구 코드는 사람이 직접 보관해야 합니다.
+
+> 이 절의 명령 형식은 설치기 옵션(`--config`·`--yes`·`--plan`·`--resume`)을 코드에서 확인한 것입니다. AI 에이전트가 처음부터 끝까지 설치하는 과정을 실제로 돌려 본 시험은 아직 없습니다.
+
 ## 2. 질문에 답하기
 
 Enter 만 누르면 `[대괄호]` 안의 기본값을 씁니다.
@@ -351,6 +384,8 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | 백업 | `sudo <접두어>-backup-run` (backup 모듈을 선택한 경우) |
 | 접속 허용 국가 제한(웹·서버 전체) | `sudo <접두어>-geo plan web kr` 로 미리 보고 `sudo <접두어>-geo set web kr`(또는 웹 관리 화면 «접속 지역»). SSH 포함 서버 전체는 `plan server kr` → `set server kr` → 새 SSH 접속 확인 후 `confirm server`(콘솔 접근 확보 필수). 설치 때는 제한하지 않습니다. → [운영 가이드](OPERATIONS.md#접속-지역-제한) |
 | 첫 설정을 끝냈는지 확인 | `sudo <접두어>-setup-check` (✅ 완료 · ⬜ 할 일 · ⚠ 문제 · ❔ 수동 확인, 읽기 전용) |
+| 크롤링·스캔 방어(선택 모듈 `crawlguard`, 기본 꺼짐) 상태 | `sudo <접두어>-crawlguard status` (읽기 전용) — 켜면 monitor(기록만)로 시작. → [크롤링 방어](CRAWLGUARD.md) |
+| 호스트 uid 1000 이 회원인지 확인 | `sudo <접두어>-uid-move plan` (읽기 전용 계획만, 옮기는 apply 는 없음) |
 
 ---
 

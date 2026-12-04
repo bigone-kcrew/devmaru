@@ -39,8 +39,10 @@ def render(pfx, rows, nets):
     out = [f"add table bridge {t}", f"delete table bridge {t}", f"table bridge {t} {{",
            nset("svc", "ipv4_addr . inet_service", svc), nset("svc_src", "ipv4_addr . ipv4_addr . inet_service", svc_src),
            "\tchain forward {", "\t\ttype filter hook forward priority filter; policy accept;",
-           "\t\tether type != ip accept", "\t\tct state established,related accept",
+           "\t\tether type ip6 drop", "\t\tether type != ip accept", "\t\tct state established,related accept",
            "\t\tip daddr . tcp dport @svc accept", "\t\tip saddr . ip daddr . tcp dport @svc_src accept"]
+    # 1.9.0: IPv6 프레임은 모두 버린다(현재 이 망에 IPv6 흐름이 없다 — 도커 IPv6 끈 망·EnableIPv6 거부로 이미 없지만 그 동작에 기대지 않게 한 줄 더). ARP 는 계속 통과.
+    # 주의: bridge 표라 이 호스트의 «모든» 브리지(LXD·libvirt 포함)에 걸린다 — 킷 전용 서버가 아니면 VM 에서 영향을 확인할 것.
     # 1.8.3 I1: 출발지·목적지를 «둘 다 같은 서브넷» 으로 묶으면 출발지 위조·게이트웨이 헤어핀으로 빠져나간다 → 허용·established 뒤에 saddr 와 daddr 를 따로 막는다.
     # 호스트↔컨테이너·인터넷 흐름은 bridge forward 를 지나지 않으므로 영향이 없다(허용 목록·ct established 는 위에서 이미 통과).
     for n, c in nets: out += [f'\t\tip saddr {c} counter drop comment "{n}"', f'\t\tip daddr {c} counter drop comment "{n}"']

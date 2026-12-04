@@ -15,10 +15,11 @@ had=0; [[ -f $MF ]] && { had=1; cp -p "$MF" "$MF.prev"; }
 undo(){ cp -p "$B" "$F"; if ((had)); then mv -f "$MF.prev" "$MF"; else rm -f "$MF"; fi; echo "실패 — 원복함(백업: $B)" >&2; exit 1; }
 trap 'undo' ERR
 if [[ $act == add ]]; then
+  GEOIMP=""; ga=$(sed -n 's/^GEO_APPS=//p' "${SITE_ENV:-/etc/@@PFX@@/site.env}" 2>/dev/null | tail -1 | tr -d "\"'"); [[ $ga == 0 ]] || GEOIMP="	import @@PFX@@_geo"   # 웹 지역 제한(GEO_APPS=0 이면 제외)
   ip=$(docker inspect -f "{{index .NetworkSettings.Networks \"$NET\" \"IPAddress\"}}" "dev-$m")
   [[ $ip =~ ^[0-9.]+$ ]] || { echo "dev-$m 의 $NET IP 를 못 찾음" >&2; false; }
   [[ -f $CADDY_DIR/geo-allow.caddy ]] || install -m 644 "$HERE/geo-allow.caddy" "$CADDY_DIR/geo-allow.caddy"
-  printf '%s\n' "# @@PFX@@-paseo-caddy: $m (자동 생성 — 직접 수정하지 말 것)" "$m.$BASE {" "	import access_log" "	import geo_allow" "	handle @allowed {" "		reverse_proxy $ip:6767" "	}" "	respond 403" "}" > "$MF.new"
+  printf '%s\n' "# @@PFX@@-paseo-caddy: $m (자동 생성 — 직접 수정하지 말 것)" "$m.$BASE {" "	import access_log" "	import geo_allow" ${GEOIMP:+"$GEOIMP"} "	handle @allowed {" "		reverse_proxy $ip:6767" "	}" "	respond 403" "}" > "$MF.new"
   mv -f "$MF.new" "$MF"; chmod 644 "$MF"
 else
   rm -f "$MF"

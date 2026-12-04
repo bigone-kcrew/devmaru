@@ -82,6 +82,8 @@ sudo <접두어>-migrate import 묶음.mig --passfile /root/migrate.pass --apply
 
 ## 한계와 미검증
 
+- **호스트 uid 1000 이 회원인 서버**: 파일 서비스(SFTPGo, uid 1000)의 ACL 이 그 회원 권한과 같아져 전원 데이터에 접근할 수 있습니다(`doctor` 가 경고). `sudo <접두어>-uid-move plan` 이 대상 회원·옮길 때의 새 uid 후보·바꿀 파일 수를 보여 줍니다(읽기 전용, 1.9.0 에는 apply 없음).
+
 **한계(설계상 하지 않는 것)**
 
 - 복구는 **DR 스냅샷**(`<접두어>-backup-run` 이 만든 것)만 대상입니다. 이미지 보관본(`--images`)은 복원하지 않습니다.

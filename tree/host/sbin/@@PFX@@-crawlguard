@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+# @@PFX@@-crawlguard (root) — 크롤링·스캔 방어(선택 모듈 crawlguard): nft 표 inet @@PFX@@_crawlguard + Caddy 조각 + 로그 판정기(파이썬 표준 라이브러리만). 기본 monitor(기록만).
+#   status [--json]                      모드·허용·차단·마지막 판정/학습 시각·표·Caddy 연결 상태(읽기 전용)
+#   plan [--show] [--json]               apply 가 바꿀 내용(아무것도 바꾸지 않음). --show: 만들 nft·Caddy 전문 출력
+#   apply [--plan]                       nft 표(문법 검사 → 적재) + Caddy 조각(validate → reload, 실패 시 원복)을 현재 설정·상태대로 다시 만든다
+#   restore                              부팅용: 상태에서 nft 표만 복원(Caddy 는 건드리지 않음)
+#   mode monitor|enforce [--plan] [--force]   기본 monitor(로그만). enforce 는 monitor 로 CG_MIN_MONITOR_HOURS(72)시간 이상 지난 뒤(--force 로 우회)
+#   allow add CIDR [메모] | del CIDR | list   고정 허용 목록(/etc/@@PFX@@/crawlguard/allow.txt). 동적 면제(관리자 SSH 로그인 IP)도 list 에 함께 보인다
+#   ban add IP [--for 6h] | del IP | list     수동 차단(nft, 모드와 무관하게 즉시 적용)
+#   unban IP                             차단 해제 + 단계(재위반) 기록 초기화
+#   judge [--dry-run] [--json] [--quiet] 접근 로그 판정. monitor: 기록만 · enforce: nft 차단 집합에 등록(10m→1h→6h→24h)
+#   learn-ips [--dry-run] [--json]       CG_EXEMPT_USERS(기본 관리자 계정)의 성공한 SSH 로그인 IP 를 TTL(기본 24h) 동안 허용 집합에 자동 추가·갱신
+#   caddy-snippet | nft-rules [--mode monitor|enforce]   Caddy 조각 / nft 표 전문 출력(파일·서비스 무변경 — 문법 검사용)
+#   off [--plan]                         끄기: 타이머·부팅 유닛 끄기, nft 표 삭제, Caddy 조각을 «아무것도 안 하는 기본 형태» 로 되돌림(설정·상태·허용 목록은 남김)
+# 종료 코드: 0 성공 · 1 실패(가능한 만큼 원복) · 2 사용법·검증 거부(아무것도 바꾸지 않음)
+# 시험용 환경변수: CG_ROOT(경로 접두) CG_NFT CG_CADDY CG_SYSTEMCTL CG_JOURNALCTL CG_LIB CG_NOW CG_AUTH_LOG(있으면 journal 대신 이 파일만 읽는다)
+import fcntl, importlib.util, ipaddress, json, os, shutil, subprocess, sys, time
+
+PFX = "@@PFX@@"
+ROOT = os.environ.get("CG_ROOT", "")
+P = lambda p: ROOT + p
+LIB = os.environ.get("CG_LIB", f"/opt/{PFX}/scripts/{PFX}-crawlguard-lib.py")
+ETC, VAR = P(f"/etc/{PFX}/crawlguard"), P(f"/var/lib/{PFX}/crawlguard")
+CONF, ALLOW_F, NFT_F = f"{ETC}/crawlguard.conf", f"{ETC}/allow.txt", f"{ETC}/{PFX}_crawlguard.nft"
+STATE_F, JLOG = f"{VAR}/state.json", f"{VAR}/judge.jsonl"
+CADDY_DIR = P("/etc/caddy"); SNIPPET, CADDYFILE = f"{CADDY_DIR}/{PFX}-crawlguard.caddy", f"{CADDY_DIR}/Caddyfile"
+NFT, CADDY = os.environ.get("CG_NFT", "/usr/sbin/nft"), os.environ.get("CG_CADDY", "/usr/bin/caddy")
+SYSTEMCTL, JOURNALCTL = os.environ.get("CG_SYSTEMCTL", "/usr/bin/systemctl"), os.environ.get("CG_JOURNALCTL", "/usr/bin/journalctl")
+SELF_LOCK, CADDY_LOCK = P(f"/run/{PFX}-crawlguard.lock"), P(f"/run/{PFX}-paseo-caddy.lock")   # CADDY_LOCK: app-sync·paseo-caddy 와 같은 락
+NOW = float(os.environ.get("CG_NOW") or time.time())
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+UNITS = (f"{PFX}-crawlguard-judge.timer", f"{PFX}-crawlguard-learn.timer", f"{PFX}-crawlguard-nft.service")
+TABLE = f"{PFX}_crawlguard"
+IMPORT_LINE = f"import /etc/caddy/{PFX}-crawlguard.caddy"
+
+
+class Fail(Exception): pass
+class Reject(Exception): pass        # 검증 거부 — 아무것도 바꾸지 않음(rc 2)
+
+
+def load_lib():
+    if not os.path.exists(LIB): raise Fail(f"라이브러리를 찾을 수 없습니다: {LIB}")
+    spec = importlib.util.spec_from_file_location("cg_lib", LIB); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+try: L = load_lib()
+except Fail as _e: sys.exit(f"실패: {_e}")
+WWW = P(L.WWW_DIR)      # robots.txt 정적 파일(Caddy file_server 가 제공)
+
+
+def run(argv, stdin=None, timeout=120):
+    try:
+        r = subprocess.run(argv, shell=False, env=ENV, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd="/", timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired: return 124, "시간 초과"
+    except OSError as e: return 127, e.strerror or "실행 실패"
+
+
+def read_text(p):
+    try: return open(p, encoding="utf-8").read()
+    except FileNotFoundError: return None
+
+
+def write_atomic(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True); tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text); f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, mode); os.replace(tmp, path)
+
+
+_locks = {}
+def lock(path, wait=60):
+    if path in _locks: return                      # 같은 프로세스에서는 재진입
+    os.makedirs(os.path.dirname(path), exist_ok=True); fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600); end = time.time() + wait
+    while True:
+        try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); _locks[path] = fd; return
+        except OSError:
+            if time.time() >= end: raise Reject(f"다른 작업이 진행 중입니다({os.path.basename(path)}) — 끝난 뒤 다시 실행하세요")
+            time.sleep(1)
+
+
+def say(js, obj, text=None):
+    print(json.dumps(obj, ensure_ascii=False) if js else (text if text is not None else json.dumps(obj, ensure_ascii=False)))
+
+
+# ---------- 설정·상태 ----------
+def load_cfg():
+    try: return L.parse_conf(read_text(CONF))
+    except ValueError as e: raise Fail(f"{CONF}: {e}")
+
+
+def load_allow():
+    try: return L.parse_allow(read_text(ALLOW_F))
+    except ValueError as e: raise Fail(f"{ALLOW_F}: {e}")
+
+
+def load_state():
+    t = read_text(STATE_F)
+    st = {"dyn": {}, "bans": {}, "offenses": {}, "monitor_seen": {}}
+    if t:
+        try: st.update(json.loads(t))
+        except ValueError: raise Fail(f"{STATE_F} 가 손상되었습니다 — 백업에서 복원하거나 지우면 초기화됩니다(차단·동적 면제 기록이 사라짐)")
+    return st
+
+
+def save_state(st): write_atomic(STATE_F, json.dumps(st, ensure_ascii=False, indent=1, sort_keys=True), 0o600)
+
+
+def prune(st, now):
+    st["dyn"] = {k: v for k, v in st["dyn"].items() if v["exp"] > now}
+    st["bans"] = {k: v for k, v in st["bans"].items() if v["until"] > now}
+    st["offenses"] = {k: v for k, v in st["offenses"].items() if v["until"] > now or now - v["last"] < 604800}
+
+
+# ---------- nft ----------
+def table_state():
+    rc, out = run([NFT, "list", "table", "inet", TABLE])
+    if rc == 0: return True
+    return None if "ermission" in out or "Operation not permitted" in out or rc == 127 else False
+
+
+def nft_text(cfg, st, now):
+    return L.gen_nft(cfg, [c for c, _ in load_allow()], st["dyn"], st["bans"], now)
+
+
+def nft_check(text):
+    tmp = NFT_F + ".new"; write_atomic(tmp, text)
+    rc, out = run([NFT, "-c", "-f", tmp])
+    if rc != 0: os.unlink(tmp); raise Fail(f"nft 문법 검사 실패(적용 안 함): {out.strip()[:300]}")
+    return tmp
+
+
+def nft_apply(text):
+    """문법 검사(nft -c -f) → 적재(nft -f, 원자 교체). 실패하면 기존 표가 그대로다."""
+    tmp = nft_check(text)
+    rc, out = run([NFT, "-f", tmp])
+    if rc != 0: os.unlink(tmp); raise Fail(f"nft 적재 실패: {out.strip()[:300]}")
+    os.replace(tmp, NFT_F)
+
+
+def nft_elem(op, name, ip, timeout=None):
+    el = f"{ip} timeout {int(timeout)}s" if timeout and op == "add" else ip
+    return run([NFT, op, "element", "inet", TABLE, name, "{", el, "}"])[0] == 0
+
+
+def nft_setname(kind, ip): return f"{kind}{6 if ':' in ip else 4}"
+
+
+# ---------- Caddy ----------
+def caddy_validate():
+    rc, out = run([CADDY, "validate", "--config", CADDYFILE, "--adapter", "caddyfile"], timeout=120)
+    return rc == 0, out.strip()[-400:]
+
+
+def caddy_reload():
+    rc, out = run([SYSTEMCTL, "reload", "caddy"], timeout=120)
+    return rc == 0, out.strip()[-300:]
+
+
+def caddy_prevalidate(snippet):
+    """후보 조각을 «디스크의 실제 파일을 건드리지 않고» validate — 같은 폴더의 임시 파일 두 개(조각·Caddyfile, 조각 import 경로만 임시 파일로 바꿈). 통과해야만 실제 파일을 쓴다."""
+    tag = f"{CADDY_DIR}/.cgcheck-{os.getpid()}"; ts, tc = tag + ".caddy", tag + ".Caddyfile"
+    cand = (read_text(CADDYFILE) or "").replace(IMPORT_LINE, f"import {ts}")
+    try:
+        write_atomic(ts, snippet); write_atomic(tc, cand)
+        rc, out = run([CADDY, "validate", "--config", tc, "--adapter", "caddyfile"], timeout=120)
+        return rc == 0, out.strip()[-400:]
+    finally:
+        for f in (ts, tc):
+            try: os.unlink(f)
+            except FileNotFoundError: pass
+
+
+def caddy_write(snippet, www=True):
+    """조각을 쓰고 reload. 순서: 후보를 임시 파일로 validate(실패하면 디스크 무변경) → robots 정적 파일 → 조각 → validate(재확인) → reload.
+    reload 단계가 실패하면 모두 이전 내용으로 되돌린다. 바뀐 게 없으면 False. 정적 파일만 바뀌면 reload 하지 않는다(file_server 가 요청마다 읽는다)."""
+    lock(CADDY_LOCK)
+    old_s = read_text(SNIPPET)
+    new_www = L.gen_www(load_cfg()) if www else {}
+    old_www = {k: read_text(f"{WWW}/{k}") for k in new_www}; www_chg = [k for k in new_www if old_www[k] != new_www[k]]
+    if snippet == old_s and not www_chg: return False
+    if snippet != old_s:
+        ok, out = caddy_prevalidate(snippet)
+        if not ok: raise Fail(f"caddy validate 실패(후보) — 디스크는 바뀌지 않았습니다: {out}")
+    def restore():
+        for k in www_chg:
+            if old_www[k] is None:
+                try: os.unlink(f"{WWW}/{k}")
+                except FileNotFoundError: pass
+            else: write_atomic(f"{WWW}/{k}", old_www[k])
+        if old_s is None:
+            try: os.unlink(SNIPPET)
+            except FileNotFoundError: pass
+        else: write_atomic(SNIPPET, old_s)
+    try:
+        for k in www_chg: write_atomic(f"{WWW}/{k}", new_www[k])           # 조각이 참조하기 전에 파일부터
+        if snippet == old_s: return False
+        write_atomic(SNIPPET, snippet)
+        ok, out = caddy_validate()
+        if not ok: raise Fail(f"caddy validate 실패 — 원복했습니다: {out}")
+        ok, out = caddy_reload()
+        if not ok: raise Fail(f"caddy reload 실패 — 원복했습니다: {out}")
+    except Fail:
+        restore(); caddy_reload(); raise
+    return True
+
+
+# ---------- 명령 ----------
+def module_on():
+    """site.env 의 MODULES 에 crawlguard 가 있는지. site.env 가 없으면(시험·수동 설치) 켜진 것으로 본다."""
+    for l in (read_text(P(f"/etc/{PFX}/site.env")) or "MODULES=crawlguard").splitlines():
+        if l.startswith("MODULES="): return "crawlguard" in l.split("=", 1)[1].strip().strip("\"'").replace(",", " ").split()
+    return False
+
+
+def cmd_status(a, js):
+    if not module_on():
+        say(js, {"mode": "off", "warnings": []}, "모드: 꺼짐(선택 모듈 crawlguard 가 MODULES 에 없습니다)"); return 0
+    cfg, allow, st = load_cfg(), load_allow(), load_state(); prune(st, NOW)
+    cf = read_text(CADDYFILE) or ""; wired = IMPORT_LINE in cf and "import crawlguard" in cf
+    want, have = L.gen_caddy(cfg), read_text(SNIPPET)
+    mon = [r for r in (st.get("monitor_log") or []) if r["ts"] > NOW - 86400]
+    d = {"mode": cfg["CG_MODE"], "monitor_since": st.get("monitor_since"), "allow_static": len(allow), "allow_dynamic": len(st["dyn"]), "bans": len(st["bans"]),
+         "last_judge": st.get("last_judge"), "last_learn": st.get("last_learn"), "monitor_would_24h": len(mon),
+         "nft_table": table_state(), "caddy_file": have is not None, "caddy_snippet_in_sync": have == want, "caddyfile_wired": wired}
+    warn = []
+    if cfg["CG_MODE"] == "monitor" and d["monitor_would_24h"]: warn.append(f"모니터링 중 «걸렸을» IP {d['monitor_would_24h']}건(24h) — judge.jsonl 검토 후 허용 목록·한도 조정")
+    if d["nft_table"] is False: warn.append(f"nft 표가 없습니다(재부팅 뒤 복원 실패/다른 도구가 flush) — sudo {PFX}-crawlguard apply")
+    if not wired or have is None: warn.append(f"Caddy 연결이 완전하지 않습니다(조각 파일·Caddyfile import) — sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/{PFX}/site.env --yes --only 50,57")
+    elif not d["caddy_snippet_in_sync"]: warn.append(f"Caddy 조각이 설정과 다릅니다 — sudo {PFX}-crawlguard apply")
+    if st.get("last_judge") and NOW - st["last_judge"] > 600: warn.append("judge 가 10분 넘게 돌지 않았습니다(타이머 확인)")
+    d["warnings"] = warn
+    ago = lambda t: "없음" if not t else f"{int((NOW - t) // 60)}분 전"
+    say(js, d, f"모드: {d['mode']}" + (f" (monitor 시작 {L.fmt_ts(d['monitor_since'])})" if d["monitor_since"] else "") +
+        f"\n허용: 고정 {d['allow_static']} · 동적(ssh) {d['allow_dynamic']}\n차단 중: {d['bans']}\n마지막 judge {ago(d['last_judge'])} · learn {ago(d['last_learn'])}"
+        f"\nnft 표: {({True: '있음', False: '없음', None: '확인 못 함(권한)'})[d['nft_table']]} · Caddy 조각 {'있음' if have is not None else '없음'}(일치 {d['caddy_snippet_in_sync']}) · Caddyfile 연결 {wired}"
+        + "".join(f"\n경고: {x}" for x in warn))
+    return 0
+
+
+def cmd_apply(a, js, plan=False):
+    plan = plan or "--plan" in a; show = "--show" in a
+    cfg, st = load_cfg(), load_state(); prune(st, NOW)
+    n, s = nft_text(cfg, st, NOW), L.gen_caddy(cfg)
+    chg = {"nft_file": read_text(NFT_F) != n, "caddy_snippet": read_text(SNIPPET) != s, "mode": cfg["CG_MODE"]}
+    if plan:
+        txt = f"계획: 모드 {cfg['CG_MODE']} — nft 표 {'다시 적재' if chg['nft_file'] else '변경 없음(그래도 표 존재는 확인)'} · Caddy 조각 {'갱신' if chg['caddy_snippet'] else '변경 없음'}"
+        if show: txt += "\n----- nft -----\n" + n + "\n----- caddy -----\n" + s
+        say(js, {"ok": True, "plan": True, **chg} | ({"nft": n, "caddy": s} if show else {}), txt); return 0
+    lock(SELF_LOCK)
+    rc, out = run([SYSTEMCTL, "is-active", "caddy"])         # Caddy 가 죽어 있으면 nft 도 건드리지 않는다
+    if rc != 0: raise Reject("caddy.service 가 active 가 아닙니다 — 아무것도 바꾸지 않았습니다(먼저 systemctl start caddy)")
+    old_n = read_text(NFT_F); nft_apply(n)
+    try: caddy_write(s)
+    except Fail:                                              # Caddy 단계가 실패하면 nft 도 이전 상태로
+        if old_n is not None:
+            try: nft_apply(old_n)
+            except Fail: pass
+        raise
+    if cfg["CG_MODE"] == "monitor" and not st.get("monitor_since"): st["monitor_since"] = NOW      # enforce 전환 조건(monitor 최소 시간)의 시작점
+    save_state(st)
+    say(js, {"ok": True, **chg}, f"적용 완료(모드 {cfg['CG_MODE']}).")
+    return 0
+
+
+def cmd_restore(a, js):
+    lock(SELF_LOCK); cfg, st = load_cfg(), load_state(); prune(st, NOW); nft_apply(nft_text(cfg, st, NOW)); save_state(st)
+    say(js, {"ok": True}, "nft 표 복원 완료"); return 0
+
+
+def cmd_mode(a, js):
+    if not a or a[0] not in ("monitor", "enforce"): raise Reject("사용: mode monitor|enforce [--plan] [--force]")
+    new = a[0]; cfg, st = load_cfg(), load_state()
+    if new == cfg["CG_MODE"]: say(js, {"ok": True, "changed": False}, f"이미 {new} 모드입니다"); return 0
+    if new == "enforce":
+        since = st.get("monitor_since")
+        if "--force" not in a:
+            if not since: raise Reject("monitor 시작 기록이 없습니다 — 먼저 monitor 로 며칠 돌리세요(무시하려면 --force)")
+            h = (NOW - since) / 3600
+            if h < cfg["CG_MIN_MONITOR_HOURS"]: raise Reject(f"monitor 로 {h:.0f}시간만 지났습니다(최소 {cfg['CG_MIN_MONITOR_HOURS']}시간). 무시하려면 --force")
+    if "--plan" in a: say(js, {"ok": True, "plan": True, "from": cfg["CG_MODE"], "to": new}, f"계획: {cfg['CG_MODE']} → {new}  (nft 연결 제한 규칙과 Caddy 응답이 바뀝니다)"); return 0
+    # 원자적 전환: ① 새 nft 문법 검사 ② Caddy(후보 validate → 반영 → reload) ③ 맨 마지막에 nft 적재(drop 활성) ④ 설정 파일. 어느 단계가 실패해도 nft 는 «이전 모드» 그대로이고 Caddy 도 이전 조각으로 되돌린다
+    lock(SELF_LOCK); old_conf = read_text(CONF) or ""; new_conf = L.set_conf_key(old_conf, "CG_MODE", new)
+    try: cfg2 = L.parse_conf(new_conf)
+    except ValueError as e: raise Fail(f"{CONF}: {e}")
+    prune(st, NOW); n = L.gen_nft(cfg2, [c for c, _ in load_allow()], st["dyn"], st["bans"], NOW); old_s = read_text(SNIPPET)
+    nft_check(n)
+    caddy_write(L.gen_caddy(cfg2))                     # 실패하면 자체 원복 — 설정·nft 무변경
+    try: nft_apply(n)
+    except Fail:
+        if old_s is not None: caddy_write(old_s, www=False)
+        raise
+    write_atomic(CONF, new_conf)
+    st = load_state(); prune(st, NOW)
+    if new == "monitor": st["monitor_since"] = NOW
+    else: st["monitor_seen"] = {}; st["cursor"] = NOW - 3600         # enforce 전환: monitor 에서 would 만 남긴 IP 를 바로 재판정 — 직전 1시간 로그를 다시 본다
+    save_state(st); say(js, {"ok": True, "mode": new}, f"모드 전환 완료: {new}")
+    return 0
+
+
+def cmd_allow(a, js):
+    if not a: raise Reject("사용: allow add CIDR [메모] | del CIDR | list")
+    sub = a[0]
+    if sub == "list":
+        st = load_state(); prune(st, NOW)
+        d = {"static": [{"cidr": c, "note": n} for c, n in load_allow()], "dynamic": [{"ip": k, **v} for k, v in sorted(st["dyn"].items())]}
+        say(js, d, "고정:\n" + "\n".join(f"  {x['cidr']}  # {x['note']}" for x in d["static"]) + "\n동적(만료 시각):\n" + "\n".join(f"  {x['ip']}  {L.fmt_ts(x['exp'])}  {x['user']}/{x['src']}" for x in d["dynamic"])); return 0
+    if sub not in ("add", "del") or len(a) < 2: raise Reject("사용: allow add CIDR [메모] | del CIDR | list")
+    try: cidr = str(ipaddress.ip_network(a[1], strict=False))
+    except ValueError as e: raise Reject(f"CIDR 형식 오류: {e}")
+    lock(SELF_LOCK); cur = load_allow(); text = read_text(ALLOW_F) or ""; have = [c for c, _ in cur]
+    if sub == "add":
+        if cidr in have: say(js, {"ok": True, "changed": False}, "이미 있습니다"); return 0
+        note = " ".join(x for x in a[2:] if not x.startswith("--")) or time.strftime("%Y-%m-%d", time.localtime(NOW))
+        text = text.rstrip("\n") + f"\n{cidr}  # {note}\n"
+    else:
+        if cidr not in have: raise Reject("목록에 없습니다")
+        text = "\n".join(l for l in text.split("\n") if not (l.split("#")[0].strip() and str(ipaddress.ip_network(l.split("#")[0].strip(), strict=False)) == cidr)).rstrip("\n") + "\n"
+    write_atomic(ALLOW_F, text)
+    cfg, st = load_cfg(), load_state(); prune(st, NOW); net = ipaddress.ip_network(cidr); dropped = []
+    if sub == "add":                                   # 새로 허용한 대역 안의 기존 차단은 풀어 준다
+        for ip in [k for k in st["bans"] if ipaddress.ip_address(k) in net]: dropped.append(ip); st["bans"].pop(ip)
+    save_state(st)
+    if table_state(): nft_apply(nft_text(cfg, st, NOW))
+    say(js, {"ok": True, "cidr": cidr, "unbanned": dropped}, f"{'추가' if sub == 'add' else '삭제'}: {cidr}" + (f" · 차단 해제 {len(dropped)}건" if dropped else "")); return 0
+
+
+def cmd_ban(a, js):
+    sub = a[0] if a else "list"
+    st = load_state(); prune(st, NOW); cfg = load_cfg()
+    if sub == "list":
+        rows = [{"ip": k, **v} for k, v in sorted(st["bans"].items())]
+        say(js, {"bans": rows}, "\n".join(f"{r['ip']}  단계{r['stage']}  ~{L.fmt_ts(r['until'])}  {','.join(r['kinds'])}  ({r['by']})" for r in rows) or "차단 중인 IP 없음"); return 0
+    if len(a) < 2: raise Reject("사용: ban add IP [--for 6h] | del IP | list")
+    try: ip = str(ipaddress.ip_address(a[1]))
+    except ValueError: raise Reject("IP 형식 오류(CIDR 는 ban 에 쓸 수 없습니다)")
+    lock(SELF_LOCK)
+    if sub == "add":
+        g = lambda f, d: a[a.index(f) + 1] if f in a else d
+        try: dur = L.parse_duration(g("--for", str(cfg["stages"][0])))
+        except ValueError as e: raise Reject(str(e))
+        if L.Allow([c for c, _ in load_allow()], st["dyn"], NOW)(ip): raise Reject("허용 목록(고정·동적)에 있는 IP 입니다 — 먼저 허용에서 빼세요")
+        b = {"until": NOW + dur, "since": NOW, "stage": 1, "kinds": ["manual"], "by": "manual"}; st["bans"][ip] = b; save_state(st)
+        nft_elem("delete", nft_setname("ban", ip), ip); nft_elem("add", nft_setname("ban", ip), ip, b["until"] - NOW)
+        say(js, {"ok": True, "ip": ip, "until": b["until"]}, f"차단: {ip} ~{L.fmt_ts(b['until'])}"); return 0
+    if sub in ("del", "unban"):
+        b = st["bans"].pop(ip, None)
+        if sub == "unban": st["offenses"].pop(ip, None); st["monitor_seen"].pop(ip, None)
+        save_state(st)
+        if b is None and sub == "del": raise Reject("차단 목록에 없습니다")
+        if b: nft_elem("delete", nft_setname("ban", ip), ip)
+        say(js, {"ok": True, "ip": ip}, f"해제: {ip}" + (" (단계 기록 초기화)" if sub == "unban" else "")); return 0
+    raise Reject("사용: ban add|del|list")
+
+
+def jlog(rec):
+    os.makedirs(os.path.dirname(JLOG), exist_ok=True)
+    try:
+        if os.path.getsize(JLOG) > 5 << 20: os.replace(JLOG, JLOG + ".1")
+    except OSError: pass
+    with open(JLOG, "a", encoding="utf-8") as f: f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def cmd_judge(a, js):
+    dry, quiet = "--dry-run" in a, "--quiet" in a
+    cfg = load_cfg(); lock(SELF_LOCK) if not dry else None
+    st = load_state(); prune(st, NOW); cidrs = [c for c, _ in load_allow()]
+    mode = cfg["CG_MODE"]; cursor = min(st.get("cursor", NOW - 120), NOW) - 30     # 로그 기록 지연 여유 30초(같은 종류는 엔진이 한 번만 보고)
+    eng = L.Engine(cfg, L.Allow(cidrs, st["dyn"], NOW), {k: v["until"] for k, v in st["offenses"].items()})
+    found = {}
+    for e in L.read_events(cfg["CG_ACCESS_LOG"], NOW - 3600, NOW):
+        k = eng.feed(e) or eng.over            # 쿨다운은 «이미 차단 집합에 있는 IP» 에만: 이미 발화한 규칙도 cursor 이후 이벤트에서 아직 넘은 상태면 다시 판정
+        if k and e["ts"] > cursor and e["ip"] not in st["bans"]: found.setdefault(e["ip"], set()).update(k)
+    recs, nft_add = [], []
+    for ip, kinds in sorted(found.items()):
+        off = st["offenses"].get(ip); stage, dur = L.decide(kinds, off, cfg, NOW)
+        rec = {"ts": NOW, "ip": ip, "kinds": sorted(kinds), "stage": stage, "dur": dur, "mode": mode}
+        if mode == "monitor":
+            if NOW - st["monitor_seen"].get(ip, 0) < 3600: continue
+            st["monitor_seen"][ip] = NOW; rec["action"] = "would"
+        else:
+            st["bans"][ip] = {"until": NOW + dur, "since": NOW, "stage": stage, "kinds": sorted(kinds), "by": "auto"}
+            st["offenses"][ip] = {"n": (off["n"] if off and NOW - off["last"] < cfg["CG_OFFENSE_MEMORY"] else 0) + 1, "last": NOW, "until": NOW + dur}
+            rec["action"] = "ban"; nft_add.append((ip, dur))
+        recs.append(rec)
+    out = {"ok": True, "mode": mode, "dry_run": dry, "found": len(recs), "records": recs}
+    if not dry:
+        st["monitor_log"] = [r for r in (st.get("monitor_log") or []) if r["ts"] > NOW - 86400] + ([{"ts": r["ts"], "ip": r["ip"]} for r in recs] if mode == "monitor" else [])
+        st["monitor_seen"] = {k: v for k, v in st["monitor_seen"].items() if v > NOW - 7200}
+        st["cursor"] = st["last_judge"] = NOW
+        for r in recs: jlog(r)
+        save_state(st)
+        for ip, dur in nft_add:
+            if not nft_elem("add", nft_setname("ban", ip), ip, dur): out["warn"] = "nft 집합 등록 실패(표가 없을 수 있음) — status 확인"
+    if quiet and not recs: return 0
+    say(js, out, f"[{mode}{' dry-run' if dry else ''}] 새로 걸린 IP {len(recs)}" + "".join(f"\n  {r['ip']} {r['kinds']} → {r['dur']}s(단계{r['stage']})" + (" [기록만]" if mode == "monitor" else "") for r in recs) + (f"\n경고: {out['warn']}" if out.get("warn") else ""))
+    return 0 if "warn" not in out else 1
+
+
+def ssh_lines(since):
+    """SSH «Accepted» 줄 — 신뢰할 수 있는 journald 필드로만 거른다. 회원은 `logger -t sshd-session "Accepted … from <IP>"` 로 SYSLOG_IDENTIFIER·메시지를 위조할 수 있지만
+    _SYSTEMD_UNIT·_UID·_COMM 은 journald 가 프로세스에서 직접 붙여 위조할 수 없다(Accepted 줄은 ssh.service·_UID=0·_COMM=sshd-session).
+    auth.log 폴백은 없다 — rsyslog 가 쓰는 파일이라 `logger -p auth.info` 로 같은 줄을 만들 수 있다. journal 이 비면 학습하지 않는다."""
+    f = os.environ.get("CG_AUTH_LOG")
+    if f and ROOT: return (read_text(f) or "").splitlines()           # 시험 전용(가짜 root 에서만)
+    rc, out = run([JOURNALCTL, "_SYSTEMD_UNIT=ssh.service", "_SYSTEMD_UNIT=sshd.service", "_UID=0", "_COMM=sshd-session", "_COMM=sshd",
+                   "--since", f"@{int(since)}", "-o", "short-iso", "--no-pager", "-q"], timeout=60)
+    return out.splitlines() if rc == 0 else []
+
+
+def cmd_learn(a, js):
+    dry = "--dry-run" in a; cfg = load_cfg()
+    if not dry: lock(SELF_LOCK)
+    st = load_state(); prune(st, NOW); ttl = cfg["CG_LEARN_TTL"]
+    since = min(st.get("learn_cursor", NOW - ttl) - 300, NOW - 300)
+    acc = L.parse_ssh_accepts(ssh_lines(max(since, NOW - ttl)), set(cfg["users"]))
+    up = L.ssh_exempt_updates(acc, ttl, NOW, st["dyn"])
+    static = L.Allow([c for c, _ in load_allow()], {}, NOW)
+    up = {ip: v for ip, v in up.items() if not static(ip)}                    # 이미 고정 허용인 IP 는 추가하지 않는다
+    added = [ip for ip in up if ip not in st["dyn"]]; renewed = [ip for ip in up if ip in st["dyn"]]
+    out = {"ok": True, "dry_run": dry, "added": len(added), "renewed": len(renewed), "ssh_logins_seen": len(acc)}
+    if not dry:
+        if len(st["dyn"]) + len(added) > 4000: raise Fail("동적 면제가 4000개를 넘습니다 — 이상 징후(로그인 폭주?) 확인")
+        warn = False
+        for ip, v in up.items():
+            if ip in st["dyn"]: nft_elem("delete", nft_setname("dyn", ip), ip)
+            st["dyn"][ip] = v
+            if not nft_elem("add", nft_setname("dyn", ip), ip, v["exp"] - NOW): warn = True
+        st["learn_cursor"] = st["last_learn"] = NOW; save_state(st)
+        if warn: out["warn"] = "nft 집합 등록 실패(표가 없을 수 있음) — 상태에는 반영됨, apply 로 표를 만들면 함께 적재됩니다"
+    say(js, out, f"[learn{' dry-run' if dry else ''}] ssh 로그인 {len(acc)}건 확인(대상 계정: {' '.join(cfg['users']) or '없음'}) · 추가 {len(added)} · 갱신 {len(renewed)}" + (f"\n경고: {out['warn']}" if out.get("warn") else ""))
+    return 0
+
+
+def cmd_snippet(a, js):
+    cfg = load_cfg()
+    if "--mode" in a: cfg["CG_MODE"] = a[a.index("--mode") + 1]
+    print(L.gen_caddy(cfg), end=""); return 0
+
+
+def cmd_nft_rules(a, js):
+    cfg, st = load_cfg(), load_state(); prune(st, NOW)
+    if "--mode" in a: cfg["CG_MODE"] = a[a.index("--mode") + 1]
+    print(L.gen_nft(cfg, [c for c, _ in load_allow()], st["dyn"], st["bans"], NOW), end=""); return 0
+
+
+def cmd_off(a, js):
+    steps = ["타이머·부팅 유닛 끄기(" + " ".join(UNITS) + ")", f"nft 표 inet {TABLE} 삭제(다른 표 무영향)", f"Caddy 조각 {SNIPPET} 을 «아무것도 안 하는 기본 형태» 로 되돌림(후보 validate 통과 뒤 반영·reload)·{WWW} 삭제",
+             f"설정·상태·허용 목록({ETC}, {VAR})은 남김"]
+    if "--plan" in a: say(js, {"ok": True, "plan": True, "steps": steps}, "계획:\n  " + "\n  ".join(steps)); return 0
+    lock(SELF_LOCK); lock(CADDY_LOCK); errs = []
+    run([SYSTEMCTL, "disable", "--now", *UNITS])
+    if table_state() is not False:
+        rc, out = run([NFT, "delete", "table", "inet", TABLE])
+        if rc != 0 and table_state(): errs.append("nft 표 삭제 실패: " + out.strip())
+    try:
+        if os.path.exists(CADDYFILE) or os.path.exists(SNIPPET): caddy_write(L.off_snippet(), www=False)
+        shutil.rmtree(WWW, ignore_errors=True)
+    except Fail as e: errs.append(str(e))
+    try: os.unlink(NFT_F)
+    except FileNotFoundError: pass
+    say(js, {"ok": not errs, "errors": errs}, "끄기 완료" if not errs else "일부 실패:\n  " + "\n  ".join(errs))
+    return 1 if errs else 0
+
+
+def main(argv):
+    js = "--json" in argv; a = [x for x in argv if x != "--json"]
+    if not a: print(f"사용: {PFX}-crawlguard status|plan|apply|restore|mode|allow|ban|unban|judge|learn-ips|caddy-snippet|nft-rules|off  (파일 머리말 참고)", file=sys.stderr); return 2
+    c, r = a[0], a[1:]
+    if any(x in ("--help", "-h") for x in a):             # 도움말만 — 아무 동작도 하지 않는다
+        print("".join(l[2:] if l.startswith("# ") else l[1:] for l in read_text(os.path.abspath(__file__)).splitlines(True)[1:40] if l.startswith("#")), end=""); return 0
+    try:
+        if os.geteuid() != 0 and not ROOT and c not in ("caddy-snippet", "nft-rules"): raise Reject("root 권한이 필요합니다(sudo)")
+        table = {"status": cmd_status, "apply": cmd_apply, "restore": cmd_restore, "mode": cmd_mode, "allow": cmd_allow, "ban": cmd_ban, "judge": cmd_judge,
+                 "learn-ips": cmd_learn, "caddy-snippet": cmd_snippet, "nft-rules": cmd_nft_rules, "off": cmd_off}
+        if c == "plan": return cmd_apply(r, js, plan=True)
+        if c == "unban": return cmd_ban(["unban"] + r, js)
+        if c not in table: raise Reject(f"알 수 없는 명령: {c}")
+        return table[c](r, js)
+    except Reject as e: print(f"거부: {e}", file=sys.stderr); return 2
+    except Fail as e: print(f"실패: {e}", file=sys.stderr); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

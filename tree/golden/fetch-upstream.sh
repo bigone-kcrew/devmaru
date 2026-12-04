@@ -24,10 +24,10 @@ dl "https://raw.githubusercontent.com/DietrichGebert/ponytail/$PT/skills/ponytai
 rec upstream/ponytail ponytail https://github.com/DietrichGebert/ponytail v5.3.3 $PT MIT version=5.3.3 "tag=v5.3.3"
 ok "ponytail"
 
-say "archify (MIT)"
+say "archify (Apache-2.0 — v3.3.0 부터. 이전 릴리스는 MIT, 아카이브에 LICENSE-MIT 동봉)"
 mkdir -p upstream/archify
-dl https://github.com/tt-a1i/archify/releases/download/v3.2.0/archify.zip upstream/archify/archify-v3.2.0.zip 70e210265c59f24dcbdf2a502ff671104b5454e7ee7d3554aecd86bad32384f5
-rec upstream/archify archify https://github.com/tt-a1i/archify v3.2.0 208acba8d412335185b2056fedf54b3405df43fb MIT
+dl https://github.com/tt-a1i/archify/releases/download/v3.3.4/archify.zip upstream/archify/archify.zip 5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99
+rec upstream/archify archify https://github.com/tt-a1i/archify v3.3.4 0bca221f87be336615c56f1e93dcb16a038e5ec7 Apache-2.0
 ok "archify"
 
 say "effective-html (MIT) — 여덟 스킬(one-pager 포함)"
@@ -35,37 +35,37 @@ EH=5ce160a3e76dc1c0f9301f8a1903704ec607636a
 gh_tar plannotator/effective-html $EH "$T/eh.tgz"
 mkdir -p "$T/eh" upstream/effective-html
 tar -xzf "$T/eh.tgz" -C "$T/eh" --strip-components=1
-tar -czf upstream/effective-html/effective-html-$EH.tar.gz -C "$T/eh" skills
+tar -czf upstream/effective-html/effective-html.tar.gz -C "$T/eh" skills
 rec upstream/effective-html effective-html https://github.com/plannotator/effective-html HEAD $EH MIT
 ok "effective-html"
 
 say "ui-ux-pro-max (MIT) — 일곱 스킬"
-UX=e59ff376a41f7ca47b7541ad5c116495cbade3ee
+UX=eceaaca451febd5d6928f7edde90809ad20d7831
 gh_tar nextlevelbuilder/ui-ux-pro-max-skill $UX "$T/ux.tgz"
 mkdir -p "$T/ux" upstream/ui-ux-pro-max
 tar -xzf "$T/ux.tgz" -C "$T/ux" --strip-components=1
-tar -czf upstream/ui-ux-pro-max/ui-ux-pro-max-$UX.tar.gz -C "$T/ux" .claude/skills
+tar -czf upstream/ui-ux-pro-max/ui-ux-pro-max.tar.gz -C "$T/ux" .claude/skills
 rec upstream/ui-ux-pro-max ui-ux-pro-max https://github.com/nextlevelbuilder/ui-ux-pro-max-skill main $UX MIT
 ok "ui-ux-pro-max"
 
 say "agent-browser (Apache-2.0)"
-AB=1cc19526f3641c8543d55aa6700e7c55b37ac356
+AB=f0a98351ec920bd826b22c98dacf8414f04b9832
 mkdir -p upstream/agent-browser/skill
-dl https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-x64 upstream/agent-browser/agent-browser-linux-x64-v0.43.0 8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612
-dl https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-arm64 upstream/agent-browser/agent-browser-linux-arm64-v0.43.0 34be55c2b92d8d199fb9d1d62a905ee5b6ac5b1f3e8c24e5b20597f370d905e5
+dl https://github.com/vercel-labs/agent-browser/releases/download/v0.45.0/agent-browser-linux-x64 upstream/agent-browser/agent-browser 5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087
+dl https://github.com/vercel-labs/agent-browser/releases/download/v0.45.0/agent-browser-linux-arm64 upstream/agent-browser/agent-browser-linux-arm64 dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224
 gh_tar vercel-labs/agent-browser $AB "$T/ab.tgz"
 mkdir -p "$T/ab"; tar -xzf "$T/ab.tgz" -C "$T/ab" --strip-components=1
-tar -czf upstream/agent-browser/agent-browser-skill-data-0.43.0.tar.gz -C "$T/ab" skill-data
+tar -czf upstream/agent-browser/agent-browser-skill-data.tar.gz -C "$T/ab" skill-data
 cp "$T/ab/skills/agent-browser/SKILL.md" upstream/agent-browser/skill/SKILL.md
-rec upstream/agent-browser agent-browser https://github.com/vercel-labs/agent-browser v0.43.0 $AB Apache-2.0
+rec upstream/agent-browser agent-browser https://github.com/vercel-labs/agent-browser v0.45.0 $AB Apache-2.0
 ok "agent-browser"
 
 say "superpowers 플러그인 v7.0.2 (MIT)"
 SP=22f0b463e7a5e579904dd6211a520321035526f7
-rm -rf plugins/superpowers/v7.0.2
-git clone -q --depth 1 --branch v7.0.2 https://github.com/obra/superpowers plugins/superpowers/v7.0.2
-[ "$(git -C plugins/superpowers/v7.0.2 rev-parse HEAD)" = "$SP" ] || die "superpowers 커밋 불일치"
-git -C plugins/superpowers/v7.0.2 remote remove origin
+rm -rf plugins/superpowers/v7.0.2 plugins/superpowers/current   # Dockerfile 은 plugins/superpowers/current 를 이미지의 v<버전> 으로 복사한다
+git clone -q --depth 1 --branch v7.0.2 https://github.com/obra/superpowers plugins/superpowers/current
+[ "$(git -C plugins/superpowers/current rev-parse HEAD)" = "$SP" ] || die "superpowers 커밋 불일치"
+git -C plugins/superpowers/current remote remove origin
 rec plugins/superpowers superpowers https://github.com/obra/superpowers v7.0.2 $SP MIT
 ok "superpowers"
 echo "결과: 통과"

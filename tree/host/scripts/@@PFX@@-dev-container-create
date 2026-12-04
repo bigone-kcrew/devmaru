@@ -247,6 +247,12 @@ if [[ $WORKSPACE_OTHERS = read ]]; then
   done
 fi
 
+# 회원 컨테이너 권한: DEV_CAP_DROP_NET_RAW=1 이면 NET_RAW 제거 — 컨테이너 root 를 얻어도 AF_PACKET(ARP 독살)을 못 쓰게 한다.
+# 기본 0(제거 안 함): Golden 의 /usr/bin/ping 에 파일 capability(cap_net_raw=ep)가 있어 제거하면 ping 이 실행되지 않는다. 켜기 전에 Golden 에서 setcap -r /usr/bin/ping.
+CAP_ARGS=()
+[[ "${DEV_CAP_DROP_NET_RAW:-0}" != 1 ]] || CAP_ARGS+=(--cap-drop NET_RAW)
+[[ -z "${DEV_PING_GROUP_RANGE:-}" ]] || CAP_ARGS+=(--sysctl "net.ipv4.ping_group_range=${DEV_PING_GROUP_RANGE}")
+
 docker create -it \
   --init \
   --stop-timeout 30 \
@@ -259,6 +265,7 @@ docker create -it \
   --network "$DEV_NETWORK" \
   --security-opt "seccomp=${SECCOMP_PROFILE}" \
   --security-opt "apparmor=${APPARMOR_PROFILE}" \
+  "${CAP_ARGS[@]}" \
   --env-file "$CATALOG_ENV_FILE" \
   -e AI_USER="$USERNAME" \
   -e AI_UID="$USER_UID" \

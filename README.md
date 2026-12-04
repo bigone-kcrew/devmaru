@@ -8,11 +8,11 @@
 >
 > 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.8.4 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.9.0 베타
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.8.4](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.8.4) |
+| **릴리스** | [v1.9.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.9.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64, arm64 미시험) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
@@ -139,6 +139,7 @@
 | **문서·수집** | Kordoc(HWP) · MarkItDown · Crawl4AI 를 MCP 로 바로 사용 |
 | **자동화·파일** | n8n · SFTPGo(웹/SFTP 파일 서비스) |
 | **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 |
+| **크롤링·스캔 방어** | 선택 모듈 `crawlguard`(기본 꺼짐) — IP 별 연결 한도·자동 차단·AI 학습 크롤러 거절, 켜면 monitor(기록만)로 시작 ([설명](docs/CRAWLGUARD.md)) |
 | **운영 도구** | `doctor` · `update` · restic 백업 · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
 
 모든 서비스는 **선택**할 수 있습니다. (필수: PostgreSQL · Caddy · Golden · 포털)

@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ 크롤링 방어 — 관리자 계정의 SSH 로그인 IP 를 동적 면제에 반영
+After=ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-crawlguard learn-ips
+Nice=10
+TimeoutStartSec=120

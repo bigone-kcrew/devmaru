@@ -156,7 +156,6 @@ After=network.target
 
 [Service]
 Type=oneshot
-User=root
 ExecStart=/usr/bin/python3 -I /usr/local/sbin/$LC tick
 Nice=10
 TimeoutStartSec=2h

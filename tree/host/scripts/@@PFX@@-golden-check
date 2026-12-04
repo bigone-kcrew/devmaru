@@ -38,6 +38,9 @@ def arg(name):
                     return m.group(1)
     except OSError:
         pass
+    if name == "NODE_VERSION":  # 0.6.1 B7: ARG NODE_VERSION 이 없으면 deb 버전에서 파생
+        d = arg("NODEJS_DEB_VERSION")
+        return d.split("-")[0] if d else None
     return None
 
 

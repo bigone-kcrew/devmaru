@@ -329,6 +329,7 @@ sudo bash mig-images.sh send --apply   # 이미지(바뀐 것이 있으면)
 ### 6. uid/gid 는 번호로 옮겨진다
 rsync `--numeric-ids` 는 숫자를 그대로 보존합니다.
 - `caddy`·`docker` 같은 시스템 그룹은 설치 순서에 따라 **서버마다 번호가 다릅니다**. 구 서버의 caddy 그룹 번호가 신 서버에서는 docker 그룹이면, 비밀 폴더가 docker 그룹에 열립니다. 그룹 파일에 `groupmap=caddy`(이름) 를 두면 도구가 번호를 맞춥니다. 옮긴 뒤 `stat` 으로 확인.
+- **옛 서버의 호스트 uid 1000 이 회원이면** 새 서버의 `<접두어>-files`(uid 1000)와 충돌해 `mig-accounts.sh` 가 «uid 불일치» 로 멈출 수 있습니다. 옛 서버에서 `sudo <접두어>-uid-move plan` 으로 먼저 확인하세요(1.9.0 은 읽기 전용 계획만 — 회원 uid 를 옮기는 apply 는 없습니다. 해당 서버가 확인되면 다음 릴리스).
 - 회원 UID/GID 는 두 서버에서 **같게** 만듭니다(`mig-accounts.sh` 가 같은 번호로 생성, 다르면 멈춤). 루트리스 도커를 쓰면 `/etc/subuid`·`/etc/subgid` 범위도 같아야 data-root 의 파일 소유가 맞습니다.
 - 회원 루트리스 운영 서비스를 관리자 compose 로 옮겨 통일할 때는, 컨테이너 안 프로세스가 쓰던 **매핑된 uid**(예: subuid 시작 + 컨테이너 uid)를 compose `user:` 로 명시해야 데이터 소유권이 유지됩니다. 이미지는 그 회원의 도커에서 `DOCKER_HOST=… mig-images.sh` 로 옮깁니다.
 

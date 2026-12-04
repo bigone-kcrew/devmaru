@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """@@PFX@@-golden-selftest — RC 이미지 자체 검증
 
-  @@PFX@@-golden-selftest @@PFX@@-dev:0.4.19-rc1
+  @@PFX@@-golden-selftest @@PFX@@-dev:<버전>-rc1
 
 **기대값을 Dockerfile 의 ARG 에서 읽는다.** 종전에는 스크립트에 버전을 손으로 박아
 회차마다 고쳐야 했고, 2026-09-25 에 그걸 고치다 두 번 틀렸다. 핀과 검사가 갈라지지
@@ -17,6 +17,9 @@ def arg(name):
             m = re.match(r"ARG %s=(\S+)" % re.escape(name), line)
             if m:
                 return m.group(1)
+    if name == "NODE_VERSION":  # 0.6.1 B7: ARG NODE_VERSION 이 없으면 deb 버전에서 파생
+        d = arg("NODEJS_DEB_VERSION")
+        return d.split("-")[0] if d else None
     return None
 
 IMG = sys.argv[1] if len(sys.argv) > 1 else sys.exit("이미지 태그를 달라")
@@ -73,10 +76,10 @@ for label, argname, cmd in [
 print("=== Skills ===")
 have("skills 디렉터리", "/opt/@@PFX@@/skills")
 n = run("ls -1 /opt/@@PFX@@/skills | wc -l")
-if n.isdigit() and int(n) >= 21:   # canary 와 같은 기준(-ge 21)
+if n.isdigit() and int(n) >= 22:   # canary 와 같은 기준(-ge 22) — Core 22개(Dockerfile 게이트와 같은 수)
     print("  OK    %-24s %s개" % ("Core Skills", n)); npass += 1
 else:
-    print("  FAIL  %-24s 21개 이상이어야 하는데 %s개" % ("Core Skills", n)); nfail += 1
+    print("  FAIL  %-24s 22개 이상이어야 하는데 %s개" % ("Core Skills", n)); nfail += 1
 miss = run("for d in /opt/@@PFX@@/skills/*/; do [ -f \"$d/SKILL.md\" ] || basename $d; done")
 if not miss:
     print("  OK    %-24s 전부 SKILL.md 보유" % "SKILL.md 검증"); npass += 1
@@ -87,11 +90,10 @@ print("=== Antigravity 스킬 경로 (2026-09-25 교정) ===")
 ck("@@PFX@@-skill-sync GEMINI 루트", "config/skills", "grep GEMINI_ROOT= /usr/local/bin/@@PFX@@-skill-sync | head -1")
 ck("옛 경로 정리 코드", "GEMINI_LEGACY_ROOT", "grep -o GEMINI_LEGACY_ROOT /usr/local/bin/@@PFX@@-skill-sync | head -1")
 
-print("=== Antigravity ===")
+print("=== Antigravity (agy) ===")
 have("agy CLI", "/usr/local/bin/agy")
 
 print("=== Superpowers 동기화 (0.4.29: 번들 경로·버전을 번들에서 읽는다 — 0.4.28 은 경로가 낡아 멤버 Claude 에서 로드 실패) ===")
-ck("sync 에 옛 경로 없음", "0", "grep -c 'superpowers/v6[.]' /usr/local/bin/@@PFX@@-plugin-sync", exact=True)
 ck("Superpowers 동기화", "exit=0", "H=$(mktemp -d); HOME=$H @@PFX@@-plugin-sync >/dev/null 2>&1; echo exit=$?; rm -rf $H")
 ck("muse 기본 끄기 마커", "@@PFX@@-providers-v3", "grep -o @@PFX@@-providers-v3 /usr/local/bin/@@PFX@@-entrypoint | head -1")
 
@@ -100,6 +102,20 @@ ck("hyperframes 차단", "1", "printenv HYPERFRAMES_NO_TELEMETRY")
 ck("DO_NOT_TRACK", "1", "printenv DO_NOT_TRACK")
 ck("superpowers 차단", "true", "printenv SUPERPOWERS_DISABLE_TELEMETRY")
 ck("AGY 자동갱신 차단", "true", "printenv AGY_CLI_DISABLE_AUTO_UPDATE")
+
+# [0.6.1-office-begin] 사무 문서 도구 — 버전은 apt 최신이라 ARG 기대값이 없다. «동작하는가» 만 본다.
+print("=== 사무 문서 도구 (0.6.1: LibreOffice·한글 글꼴 — 버전은 고정하지 않는다) ===")
+got = run("HOME=$(mktemp -d) soffice --headless --version")
+if re.match(r"LibreOffice \d+\.\d+\.\d+", got):
+    print("  OK    %-24s %s" % ("LibreOffice", got)); npass += 1
+else:
+    print("  FAIL  %-24s LibreOffice x.y.z 형식이 아니다: %s" % ("LibreOffice", got)); nfail += 1
+n = run("fc-list :lang=ko family | grep -Ec 'Noto Sans CJK KR|Nanum'")
+if n.isdigit() and int(n) >= 1:
+    print("  OK    %-24s Noto Sans CJK KR·Nanum 계열 %s줄" % ("한글 글꼴(fc-list)", n)); npass += 1
+else:
+    print("  FAIL  %-24s Noto Sans CJK KR 또는 Nanum 이 없다(%s)" % ("한글 글꼴(fc-list)", n)); nfail += 1
+# [0.6.1-office-end]
 
 print("=== helper ===")
 for label, path in [("@@PFX@@-skill-sync", "/usr/local/bin/@@PFX@@-skill-sync"),

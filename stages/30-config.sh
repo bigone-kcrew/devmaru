@@ -89,6 +89,8 @@ DEV_MEMORY_SWAP=4g
 DEV_CPU_LIMIT=2
 DEV_TZ=$TZ
 DEV_TMP_ON_HDD=0
+# 1 이면 회원 컨테이너에서 NET_RAW 제거. Golden 의 /usr/bin/ping 파일 capability 를 없애기 전에는 ping 이 안 되므로 기본 0
+DEV_CAP_DROP_NET_RAW=0
 X
 chmod 0644 "$O/config/dev-container.env"
 # 서비스 데이터 디렉터리

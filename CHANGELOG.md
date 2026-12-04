@@ -8,6 +8,79 @@
 
 ---
 
+## 1.9.0 — 2026-12-04 — Golden 1.3.0 · sftp 를 개발환경 안으로 · 앱·Paseo 지역 제한 · 크롤링 방어(선택) · 재부팅 점검
+
+> **업데이트 순서**: `sudo <접두어>-update` 직후 **`sudo <접두어>-member-update-all`** 까지 이어 하세요. 새 Golden 이미지와 sftp 경로 변경은 회원 컨테이너를 다시 만들어야 적용됩니다(작업 중인 회원은 `--check` 로 먼저 확인).
+
+### 🔄 동작이 바뀌는 점
+- **회원의 SFTP 가 개발환경(컨테이너) 안에서 돕니다.** 회원의 `sftp`(와 OpenSSH 9 이상 `scp` 기본)가 호스트 `sftp-server` 대신 `member-shell --sftp` → 컨테이너 안 `/usr/lib/openssh/sftp-server` 로 갑니다. 호스트 파일시스템 전체 읽기·`/tmp` 쓰기가 이 경로에서 사라집니다. 회원이 보는 경로가 **`/workspace`·`/home/<ID>`(컨테이너 시점)** 로 바뀌고, 컨테이너가 꺼져 있으면 sftp 가 안 됩니다. Golden 에 `openssh-sftp-server` 를 넣었고 끄는 설정은 없습니다. sudoers 에 `member-shell --sftp` 한 항목이 추가됩니다.
+  - **옛 Golden 컨테이너에서는 sftp 가 실패**하며 호스트 sftp 로 되돌아가지 않습니다(`update` 와 `member-update-all` 사이). 도구는 «개발환경 갱신이 필요합니다» 를 내지만 sshd 가 subsystem 의 stderr 를 버리므로 **회원 화면에는 «Connection closed» 로만** 보입니다.
+  - 파일 서비스(SFTPGo, 포트 2022)는 바뀌지 않습니다. `users/<ID>` 최상위 root 소유화는 이번 범위가 아닙니다.
+- **앱·Paseo 주소에도 웹 접속 지역 제한이 걸립니다.** `<접두어>-app-sync`(앱)·`<접두어>-paseo-caddy`(Paseo 직접 연결)가 만드는 블록이 `<접두어>_geo` 스니펫을 import 하지 않아, 지금까지는 `geo set web kr` 을 해도 앱·Paseo 주소는 제한되지 않았습니다. 이제 기본으로 같은 제한이 걸리고, 앱·Paseo 만 풀려면 `site.env` 에 `GEO_APPS=0`(사이트·포털 제한은 그대로, `update` 때 보존).
+  - 기존 블록 반영: 앱은 `app-sync`(1분 타이머)가 import 유무까지 비교해 다시 씁니다. **Paseo 블록은 `member-update-all` 때 또는 `sudo <접두어>-paseo-caddy-sync` 를 실행할 때** 다시 써집니다(킷은 `paseo-caddy-sync` 타이머를 켜지 않습니다).
+- **개인 프로젝트 작업공간의 기본 «관리자 ACL» 대상**(`<접두어>-workspace-create`)이 원본 운영 계정 이름 리터럴이던 것을 **이 서버의 관리자 계정(`ADMIN_USER`)** 으로 고쳤습니다(`AI_WS_ADMIN_USERS` 로 지정하면 그 값). DR 백업 안의 `operator/crontab-<관리자>.txt`·`home-<관리자>/` 이름도 관리자 계정 이름을 씁니다(복원 도구는 이 이름을 읽지 않음). 릴리스 점검(`check-release.sh`·export 잔여 검사)이 앞뒤에 `-` 가 붙은 이름까지 잡도록 넓혔습니다.
+- **회원 컨테이너 사이 IPv6 프레임 차단**: `<접두어>-netiso` 의 nft 체인 첫 규칙으로 `ether type ip6 drop` 을 넣었습니다(ARP 는 통과). 이 표는 bridge 계열이라 **이 호스트의 모든 브리지**(LXD·libvirt 포함)에 걸립니다 — 킷 전용 서버가 아니면 다른 브리지의 IPv6 가 끊기지 않는지 확인하세요. `update` 의 netiso apply 로 적용(nft 원자 교체, 컨테이너 재시작 없음), 되돌리기는 이전 킷의 `<접두어>-netiso apply` 또는 `<접두어>-netiso off`.
+- 웹 관리·Caddy: Caddyfile 템플릿에 crawlguard 조각 import 2줄이 생깁니다(모듈이 꺼져 있으면 «아무것도 안 하는 기본 형태» 라 동작은 같음).
+
+### ✨ 바뀐 것 — Golden 이미지 1.2.2 → 1.3.0
+- 회원 개발환경(Golden) 이미지의 도구를 올렸습니다. `<접두어>-update` 가 새 이미지 `<접두어>-dev:1.3.0` 을 빌드하고(수십 분, 인터넷 필요) 포인터를 옮깁니다. 회원 컨테이너는 `member-update-all` 로 재생성할 때 새 이미지를 씁니다.
+
+| 도구 | 1.2.2 | 1.3.0 |
+|---|---|---|
+| Paseo | 0.16.0 | **0.19.1** |
+| Claude Code | 2.1.326 | 2.1.336 |
+| Codex | 0.169.0 | 0.173.0 |
+| Vercel CLI | 65.16.0 | **68.6.0**(메이저 3회) |
+| Antigravity(`agy`) | 1.5.9 | 1.5.23 |
+| gh · glab | 2.104.0 · 1.130.0 | 2.106.0 · 1.135.0 |
+| pnpm · uv · Bun | 12.21.0 · 0.13.8 · 1.4.4 | 12.26.0 · 0.13.12 · 1.4.5 |
+| Node.js(deb) | 24.22.3 | 24.23.0 |
+| Playwright | 1.65.1 | 1.65.2 |
+| lxml · XlsxWriter | 6.1.3 · 3.3.1 | 6.2.1(보안 수정) · 3.3.5 |
+| agent-browser | 0.43.0 | 0.45.0 |
+| archify 스킬 | 3.2.0 | 3.3.4 |
+| ui-ux-pro-max 스킬 묶음 | `e59ff37` | `eceaaca` |
+| Superpowers · ponytail · effective-html | 7.0.2 · 5.3.3 · `5ce160a` | 그대로 |
+| openssh-sftp-server | 없음 | **추가**(회원 sftp 용) |
+
+- 바이너리 sha256 은 x86_64 값이 원본 운영 환경에서 검증된 값과 같음을 직접 내려받아 확인했고, arm64 값(gh·glab·Antigravity·agent-browser)은 직접 내려받아 계산한 뒤 업스트림 체크섬 파일(gh·glab)·GitHub 릴리스 digest(Antigravity·agent-browser)와 대조했습니다.
+- 이미지 안 정리: 옛 Antigravity ACP 정리 스크립트(`<접두어>-paseo-agy-acp-cleanup`, 이미지에는 들어가지 않던 파일)를 소스에서 뺐습니다. Node 버전은 `NODEJS_DEB_VERSION` 하나에서 파생합니다(`ARG NODE_VERSION` 없음 — `golden check`·`selftest` 도 이에 맞춤).
+- Golden 도구: `selftest` 에 사무 문서 도구(LibreOffice·한글 글꼴) 확인, `canary` 에 한글 pptx→pdf 변환·`ping (회원 권한)`·`sftp-server` 확인과 ping 파일 capability 진단(INFO)이 생겼습니다. 회차 검사 `releases/1.3.0.checks` 가 도구 버전(= Dockerfile ARG) · Core 스킬 22개 · 회귀 방지(ACP·memory 스킬·옛 Superpowers 경로) · tmux 트루컬러 · agent-browser 스모크 · Paseo 도구 설정 보존을 봅니다(옛 `1.2.0.checks` 는 뺐습니다).
+
+### ✨ 추가
+- **선택 모듈 `crawlguard` — 크롤링·스캔 방어(기본 꺼짐).** 켜면 **monitor(기록만)** 로 시작하고, **72시간 이상** 지난 뒤 사람이 `<접두어>-crawlguard mode enforce` 로 올립니다. IP 별 nft 연결 한도·접근 로그 판정·자동 차단(10분→1시간→6시간→24시간, nft 만 써서 Caddy reload 없음)·접근 로그 UA 기록·스캐너 경로/악성 UA 403(enforce)·모든 호스트 `robots.txt` 에서 AI 학습 크롤러 거절. 자동 면제는 `ADMIN_USER` 의 SSH 로그인 IP 뿐입니다. 설명: [docs/CRAWLGUARD.md](docs/CRAWLGUARD.md).
+  - 새 설치 단계 `57-crawlguard.sh`: 설정·허용 목록 생성(있으면 보존 — update 가 enforce 를 monitor 로 되돌리지 않음) → `apply` → 타이머·부팅 유닛. 모듈을 빼고 설치기를 다시 실행하면 끕니다(조각을 기본 형태로, 설정·상태는 남김).
+  - `/etc/<접두어>/apps/index-allow.list` 에 적은 앱만 앱 주소의 `X-Robots-Tag: noindex` 를 빼고 API·웹훅 경로에만 noindex 를 둡니다(목록 파일이 없으면 `app-sync` 생성물은 이전과 바이트 단위로 같음).
+  - `<접두어>-crawlguard status` 는 모듈이 꺼져 있으면 «모드: 꺼짐» 을 보여 줍니다. `doctor` 는 모듈이 켜져 있을 때만 모드·nft 표·타이머·조각 일치·부팅 유닛을 «경고» 로 점검합니다.
+  - 한계: 판정은 443 접근 로그만 보고, 공용 NAT 뒤 사용자는 합산됩니다. 검색엔진 공식 IP 예외·지역 제한(geo)과의 결합은 없습니다.
+- **`doctor` 재부팅 대비 점검 R1~R8**(읽기 전용, **전부 «경고»** — 설치(90 단계)·fleet 상태가 «실패» 로 바뀌지 않음): 재부팅 필요(`/var/run/reboot-required`) · 재시작 정책이 없는 실행 중 컨테이너(회원 컨테이너는 이름 없이 개수만) · 부팅 복원 유닛(netiso·geo-server·crawlguard-nft)과 docker·containerd·caddy·ssh 의 enabled · 실패한 systemd 유닛. NVIDIA GPU 가 있는 서버에서만 드라이버 모듈↔라이브러리 불일치, CDI 사양↔설치된 드라이버, 영향받는 GPU 컨테이너 수를 추가로 봅니다. `nftables.service` 가 켜져 있으면 표가 사라진다는 경고는 geo(서버 전체)·crawlguard 점검에 있습니다. 설치 직후 apt 가 만든 `reboot-required` 때문에 «통과 (경고 N)» 의 N 이 늘 수 있습니다(실패 아님).
+- **`<접두어>-uid-move plan [<회원ID>] [--json]`**(읽기 전용): 호스트 uid 1000 이 회원이면 파일 서비스(SFTPGo, uid 1000)의 ACL 이 곧 그 회원의 권한이 되어 전원 데이터에 접근할 수 있습니다(`doctor` 가 경고하고 이 명령을 가리킴). uid 1000 의 주인, 옮길 때의 새 uid 후보, 트리별(`/home`·`users`·`nvme/members`) 바꿀 파일 수, 공용의 uid 1000 파일 수, 호스트 프로세스, 컨테이너 상태를 보여 줍니다(파일 내용은 읽지 않음). **uid 를 실제로 옮기는 apply·rollback 은 없습니다**(대상 서버가 확인된 뒤 별도 릴리스). 옛 서버를 `migrate-live` 로 옮기기 전 확인용으로도 씁니다.
+- 회원 컨테이너 `NET_RAW` 제거 설정 `DEV_CAP_DROP_NET_RAW`(아래 «NET_RAW 는 기본으로 끔» 참고).
+
+### 🐛 고친 것
+- 회원 삭제 수명주기 유닛(`<접두어>-member-lifecycle.service`)에서 `User=root` 줄을 지웠습니다. 1.8.4 의 관리 도우미 유닛과 같은 조합(`User=root` + `NoNewPrivileges` + `Protect*`)이라 CAP_SETUID 를 잃는 잠재 결함이었습니다(지금 이 유닛이 부르는 도구는 uid 를 바꾸지 않아 실제로 깨진 곳은 없었습니다). 시스템 유닛의 기본값이 root 라 동작은 같습니다.
+- 1.8.3·1.8.4 의 «도우미에 CAP_SETUID 없음» 이라는 소스 주석을 사실(원인은 `User=root` 명시와 `NoNewPrivileges`·`Protect*` 의 조합, 1.8.4 에서 해결)대로 고쳤습니다(동작 변화 없음).
+- 앱·Paseo 블록의 지역 제한 누락, 공개본의 운영 계정 이름 누출(위 «동작이 바뀌는 점»).
+
+### ⚠️ 알아 둘 것
+- **NET_RAW 는 기본으로 끔(`DEV_CAP_DROP_NET_RAW=0`).** 1.8.3 에서 예고한 `--cap-drop NET_RAW`(컨테이너 root 를 얻은 사람이 AF_PACKET 으로 ARP 를 속이는 길을 닫는 한 겹)는 코드와 설정 키(`/opt/<접두어>/config/dev-container.env`)만 넣고 **기본값은 제거하지 않음**으로 두었습니다. 시험 VM 에서 Golden 의 `/usr/bin/ping` 에 파일 capability `cap_net_raw=ep` 가 있어, NET_RAW 를 빼면 회원 권한에서 ping 이 **실행 자체가 안 되고**(`DEV_PING_GROUP_RANGE` 의 비특권 ICMP 소켓 보완도 소용없음) canary 가 실패했기 때문입니다. 키가 없는 기존 서버는 0 으로 보아 동작 변화가 없고, 신규 설치는 0 을 적습니다. `1` 로 켜면 회원 컨테이너·canary 가 `--cap-drop NET_RAW` 로 만들어지고(재생성 때 적용) canary 는 ping 실패를 FAIL 대신 «INFO»(알려진 한계)로 알려 줍니다. **켜려면 Golden 에서 ping 의 파일 capability 를 먼저 없애야 합니다** — 다음 릴리스(1.9.1) 과제로 Golden Dockerfile 에 `setcap -r /usr/bin/ping` 을 넣고(비특권 ICMP 는 `DEV_PING_GROUP_RANGE` 로) 기본값을 다시 정하는 안을 검토합니다. netiso(회원 컨테이너 사이 L3 차단)는 그대로 동작합니다.
+- **Paseo 0.19 — 릴레이 접속 보호 모드가 기본으로 켜집니다.** 재전송 방지 보호를 협상하지 못하는 오래된 Paseo 앱(0.13 이전)은 릴레이 접속이 거절됩니다. 접속이 안 되면 앱을 최신으로 올리세요.
+- **Paseo 0.19 — 페어링 링크(QR)가 한 번 바뀝니다**(보호 모드 표시가 링크에 들어감). 데몬 키는 그대로라 그 뒤로는 다시 고정됩니다. 이미 연결된 기기가 새 링크 없이 계속 붙는지는 확인하지 못했습니다. 재생성 뒤 접속이 안 되는 회원에게는 웹 관리 화면 «페어링 갱신»(또는 `<접두어>-paseo-pair-create`)으로 새 링크를 전달하세요.
+- **Paseo 0.19 — Paseo 도구가 업스트림 기본값대로 «켜짐»** 입니다. 에이전트 세션에 «다른 에이전트 만들기·메시지·예약» 같은 Paseo 도구가 붙어 토큰 사용이 늘고 동작이 달라질 수 있습니다. 이미지는 이 설정 키를 쓰지 않으며(이전 이미지로 되돌려도 남는 설정 없음), 회원이 `paseo daemon config set daemon.mcp.injectIntoAgents false` 로 끈 값은 유지됩니다. 원본 운영 환경이 다음 회차에 사용량·동작을 점검한 뒤 기본값을 다시 정하면 킷도 따를 예정입니다.
+- Paseo 0.19.1 에는 «Claude Code 버전을 알아내지 못한 드문 경우 MCP 설정(인증 헤더 포함)이 프로세스 인자로 넘어가 같은 컨테이너의 `ps` 로 보일 수 있는» 문제의 수정이 아직 없습니다(이 이미지의 Claude Code 는 버전을 정상으로 알려 줍니다).
+- 사용법이 바뀐 도구(릴리스 노트 요약 기준): Vercel `env pull` 이 기록 줄을 남기고 다른 프로젝트에서 받은 파일이면 나머지 변수를 지움 · `.vercel` 이 링크면 오류 · Claude Code `--allowedTools`/`--tools` 는 쉼표로 구분한 한 값 · agent-browser 0.44+ 는 알 수 없는 플래그 거부·빈 `AGENT_BROWSER_ALLOWED_DOMAINS` 오류 · pnpm 12.23 의 variant 관련 호환성 변경 · Antigravity 헤드리스 `--conversation` 에 없는 ID 를 주면 오류.
+- **archify 라이선스가 MIT 에서 Apache-2.0 으로 바뀌었습니다**(v3.3.0 부터, 아카이브에 이전 MIT 사본 동봉). `THIRD_PARTY.md` 를 맞췄습니다.
+- 이미지 안 `kordoc-api` 헬퍼와 kordoc 스킬은 바꾸지 않았습니다(킷의 kordoc 서비스가 API 1.11 이라 1.12+ 기능을 안내하지 않으려고). `<접두어>-publish` 스킬의 «앱 5개» 도 킷 기본값(`max_apps` 5)에 맞춰 그대로입니다.
+- 서버의 `golden/upstream/` 에 옛 버전 재료 파일(예: `archify-v3.2.0.zip`)이 남아 있어도 빌드에 쓰지 않습니다. 디스크가 아까우면 지워도 됩니다(`fetch-upstream.sh` 가 필요한 것을 다시 받습니다).
+
+### 🧪 확인한 것 · 못 한 것
+- 시험 VM(LXD, Ubuntu 26.04 x86_64)에서 확인 — Golden: 깨끗한 설치에서 Golden 1.3.0 실제 빌드(약 8분) · 1.8.4 → 1.9.0 업데이트(새 이미지 빌드·포인터 이동) 뒤 `member-update-all` 로 회원 4명 재생성 · `releases/1.3.0.checks`(29 OK) · `golden selftest`(30/0) · `golden canary`(20/0, 한글 pptx→pdf·MCP 3종 연결 포함) · 수명주기 유닛 `User=` 없음·`systemctl start` 성공 · 페어링 링크가 Paseo 0.19 뒤 첫 재발급에서 한 번 바뀌고 그다음 재발급에서는 같음.
+- 시험 VM 에서 확인 — 나머지: 1.8.4 → 1.9.0 업데이트 뒤 Caddyfile 은 crawlguard import 2줄만 추가·`caddy validate` 통과 · netiso 표에 `ether type ip6 drop` · doctor 재부팅 점검·crawlguard·`uid-move plan` 의 VM 시험 묶음 통과 · 옛 Golden 에서 sftp 실패(호스트로 되돌아가지 않음) → `member-update-all` 뒤 sftp 의 작업 폴더가 `/workspace` · 기존 앱·Paseo 블록에 지역 제한 import 가 붙고 외부 대역에서 앱 403 · `GEO_APPS=0` 이 `update` 뒤에도 보존 · `workspace-create` 의 ACL 이 관리자 계정으로 · 기존 회귀 묶음 17/17.
+- NET_RAW 기본값을 0 으로 바꾼 뒤 시험 VM 재시험: 1.8.4 → 1.9.0 업데이트·Golden 1.3.0 빌드·`member-update-all`(회원 4명) 뒤 회원 컨테이너 4개 모두 `CapDrop` 비어 있음 · 회원 권한 ping 성공 · `golden canary` PASS 24 · FAIL 0(`ping (회원 권한)` OK) · `crawlguard status` 가 «모드: 꺼짐» · doctor 통과(경고는 canary 컨테이너의 재시작 정책 1건). Paseo 블록의 지역 제한 import 는 `update` 직후가 아니라 `member-update-all` 뒤에 붙음을 확인했습니다. `DEV_CAP_DROP_NET_RAW=1` 로 켜면 회원 컨테이너·canary 가 `CAP_NET_RAW` 를 빼고 만들어지고, 회원 권한 ping 은 실패하며 canary 는 그것을 INFO 로 알리고 FAIL 0 · 키를 지우고 재생성하면 원래대로 돌아옴.
+- 못 한 것: 실제 Paseo 앱(휴대폰·데스크톱)으로 릴레이 접속·기존 연결 유지 확인, arm64 빌드, `golden rc` 전체 흐름(빌드는 설치 단계로, selftest·canary·checks 는 따로 돌림), 실제 해외 IP·실제 크롤러 트래픽으로 crawlguard 판정, LXD·libvirt 브리지가 함께 있는 킷 외 서버에서 IPv6 차단 영향, NVIDIA GPU 서버에서 doctor GPU 항목, `uid-move` 의 apply(없음).
+
+---
+
 ## 1.8.4 — 2026-12-04 — 웹 «앱» 기능 복구
 
 ### 🐛 고친 것

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# 이 Golden 회차 전용 검증 — `@@PFX@@-golden rc` 가 RC 이미지 태그를 인자로 호출한다(실패하면 비-0).
+# 파일 이름은 <Golden 버전>.checks 이고 실행 권한이 있어야 한다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고친다.
+# 1.3.0: 기대값(버전·Core 개수)은 Dockerfile ARG·게이트에서 읽는다 — 이 파일에 버전을 적지 않는다.
+#   다른 Dockerfile 로 보려면: sudo DF=<경로> /opt/@@PFX@@/images/dev/releases/1.3.0.checks <이미지>
+IMG="${1:?이미지 태그를 달라}"
+DF=${DF:-/opt/@@PFX@@/images/dev/Dockerfile}
+[ -r "$DF" ] || { echo "  FAIL  Dockerfile 을 읽을 수 없다: $DF"; exit 1; }
+fail=0
+ok(){ echo "  OK    $1"; }
+no(){ echo "  FAIL  $1${2:+ — $2}"; fail=1; }
+chk(){ docker run --rm --entrypoint bash "$IMG" -lc "$2" >/dev/null 2>&1 && ok "$1" || no "$1"; }
+arg(){ sed -n "s/^ARG $1=//p" "$DF" | head -1; }
+
+echo "=== 도구 버전 = Dockerfile ARG"
+v=$(docker run --rm --entrypoint bash "$IMG" -c '
+echo "claude=$(claude --version 2>/dev/null | head -1 | awk "{print \$1}")"
+echo "codex=$(codex --version 2>/dev/null | grep -v WARNING | grep -Eo "[0-9]+\.[0-9]+\.[0-9]+" | head -1)"
+echo "paseo=$(paseo --version 2>/dev/null | head -1)"
+echo "agy=$(agy --version 2>/dev/null | grep -Eo "[0-9]+\.[0-9]+\.[0-9]+" | head -1)"
+echo "vercel=$(vercel --version 2>/dev/null | grep -Eo "[0-9]+\.[0-9]+\.[0-9]+" | head -1)"
+echo "pnpm=$(pnpm --version 2>/dev/null | head -1)"
+echo "uv=$(uv --version 2>/dev/null | awk "{print \$2}")"
+echo "gh=$(gh --version 2>/dev/null | head -1 | awk "{print \$3}")"
+echo "glab=$(glab --version 2>/dev/null | head -1 | awk "{print \$2}")"
+echo "node=$(node --version 2>/dev/null | sed s/^v//)"
+echo "ab=$(agent-browser --version 2>/dev/null | awk "{print \$2}")"
+echo "xlsx=$(python3 -c "import xlsxwriter;print(xlsxwriter.__version__)" 2>/dev/null | tail -1)"
+echo "lxml=$(python3 -c "import lxml;print(lxml.__version__)" 2>/dev/null | tail -1)"
+echo "archify=$(jq -r .version /opt/@@PFX@@/skills/archify/package.json 2>/dev/null)"
+echo "chromium=$(ls -d /opt/ms-playwright/chromium-* 2>/dev/null | xargs -n1 basename | tr "\n" " ")"
+bj=$(find / -name browsers.json -path "*playwright-core*" -print -quit 2>/dev/null); echo "pwrev=$(jq -r ".browsers[]|select(.name==\"chromium\")|.revision" "$bj" 2>/dev/null)"
+' 2>&1)
+g(){ sed -n "s/^$1=//p" <<<"$v" | head -1; }
+NODE=$(arg NODEJS_DEB_VERSION); NODE=${NODE%%-*}   # Node 버전은 deb 버전에서 파생한다(ARG NODE_VERSION 없음)
+for t in claude:CLAUDE_CODE_VERSION codex:CODEX_VERSION paseo:PASEO_VERSION agy:ANTIGRAVITY_VERSION vercel:VERCEL_VERSION pnpm:PNPM_VERSION uv:UV_VERSION gh:GH_VERSION glab:GLAB_VERSION ab:AGENT_BROWSER_VERSION xlsx:XLSXWRITER_VERSION lxml:LXML_VERSION archify:ARCHIFY_VERSION node:-; do
+  n=${t%%:*}; a=${t##*:}; [ "$a" = - ] && w=$NODE || w=$(arg "$a")
+  [ -n "$w" ] && [ "$(g "$n")" = "$w" ] && ok "$n $(g "$n")" || no "$n" "이미지 [$(g "$n")] · Dockerfile [$w]"; done
+c=$(g chromium); [ "$(wc -w <<<"$c")" = 1 ] && ok "Chromium 한 리비전만 설치됨 ($c)" || no "Chromium 한 리비전" "설치 [$c]"
+if [ -n "$(g pwrev)" ]; then [ "$(tr -d ' ' <<<"$c")" = "chromium-$(g pwrev)" ] && ok "Chromium 리비전 = Playwright 기대값" || no "Chromium 리비전" "설치 [$c] · Playwright [chromium-$(g pwrev)]"
+else echo "  INFO  이미지에 playwright-core browsers.json 이 없어 리비전 일치 확인은 건너뜀"; fi
+
+echo "=== Core 스킬"
+gate=$(sed -n 's/^RUN test "\$(ls -1 \/opt\/@@PFX@@\/skills | wc -l)" = "\([0-9]*\)".*/\1/p' "$DF" | head -1)
+chk "Core 스킬 ${gate:-?}개(= Dockerfile 게이트)" "[ -n '$gate' ] && [ \"\$(ls -1 /opt/@@PFX@@/skills | wc -l)\" = '$gate' ]"
+chk "모든 Core 스킬의 SKILL.md name: = 폴더 이름" 'for d in /opt/@@PFX@@/skills/*/; do n=$(basename $d); grep -qFx "name: $n" $d/SKILL.md || exit 1; done'
+
+echo "=== 없어야 하는 것(회귀 방지)"
+chk "Antigravity ACP 어댑터·커널·정리 스크립트 없음(Paseo 내장 제공자 + agy 로 대체)" 'for p in /opt/paseo-agy-acp /opt/antigravity-acp /usr/local/bin/@@PFX@@-agy-acp-login /usr/local/bin/@@PFX@@-paseo-agy-acp-cleanup; do [ ! -e $p ] || exit 1; done'
+chk "memory 스킬 없음(킷에 memory 서비스 없음)" '! compgen -G "/opt/@@PFX@@/skills/memory-*" >/dev/null'
+chk "ponytail 동반 스킬 없음(Core 한 개)" '! compgen -G "/opt/@@PFX@@/skills/ponytail-*" >/dev/null'
+chk "Superpowers 는 v$(arg SUPERPOWERS_VERSION) 한 벌" "[ \"\$(ls /opt/@@PFX@@/plugins/superpowers | grep '^v')\" = 'v$(arg SUPERPOWERS_VERSION)' ] && ! grep -q 'superpowers/v6[.]\|superpowers/v7[.]0[.][01]' /usr/local/bin/@@PFX@@-plugin-sync"
+chk "agent-browser 스킬이 npx 실행을 안내하지 않음" '! grep -q "npx agent-browser" /opt/@@PFX@@/skills/agent-browser/SKILL.md'
+
+echo "=== tmux 트루컬러(COLORTERM 없이도 24비트 색)"
+tm=$(docker run --rm --user ubuntu --entrypoint bash "$IMG" -c 'tmux -L chk -f /etc/tmux.conf new-session -d -s c "sleep 3" 2>&1; tmux -L chk show -s terminal-features 2>&1; tmux -L chk show -g default-terminal 2>&1; tmux -L chk kill-server 2>/dev/null' 2>&1)
+grep -qF 'xterm*:RGB' <<<"$tm" && grep -qF 'tmux*:RGB' <<<"$tm" && grep -qE '^default-terminal tmux-256color' <<<"$tm" && ok "tmux xterm*:RGB · tmux*:RGB · tmux-256color" || no "tmux 트루컬러" "$(tr '\n' ' ' <<<"$tm" | cut -c1-160)"
+
+echo "=== agent-browser 스모크(열기·snapshot·스크린샷·한글)"
+ab=$(docker run --rm --user ubuntu --entrypoint bash "$IMG" -c '
+export HOME=$(mktemp -d)
+timeout 60 agent-browser open "data:text/html;charset=utf-8,<html><body><h1>한글 렌더 테스트</h1><button>확인</button></body></html>" >/dev/null 2>&1
+sn=$(timeout 30 agent-browser snapshot 2>&1); echo "$sn" | grep -q "한글 렌더 테스트" && echo ab-hangul
+echo "$sn" | grep -q "button \"확인\"" && echo ab-button
+timeout 30 agent-browser screenshot /tmp/s.png >/dev/null 2>&1; [ "$(stat -c %s /tmp/s.png 2>/dev/null || echo 0)" -gt 2000 ] && echo ab-screenshot
+timeout 20 agent-browser close >/dev/null 2>&1; true' 2>&1)
+for k in ab-hangul ab-button ab-screenshot; do grep -qx "$k" <<<"$ab" && ok "agent-browser $k" || no "agent-browser $k"; done
+
+# Paseo 0.19 도구는 업스트림 기본 «켬» 이다. 이미지는 도구 설정 키를 쓰지 않는다(롤백 안전) — 새 홈은 키 없음, 회원이 끈 값은 기동 뒤에도 그대로.
+echo "=== Paseo 도구 설정을 이미지가 건드리지 않음(새 홈) · 회원이 끈 값 보존 — 실제 entrypoint·데몬 기동"
+PCHK='sleep 5; jq -r '"'"'[(if ((.daemon.mcp // {})|has("injectIntoAgents")) then (.daemon.mcp.injectIntoAgents|tostring) else "absent" end), ((.daemon // {})|has("tools")|tostring), (if ((.daemon.tools // {})|has("enabled")) then (.daemon.tools.enabled|tostring) else "-" end)] | join(",")'"'"' /home/pt/.paseo/config.json 2>/dev/null || echo cfg-error'
+pe(){ docker run --rm --entrypoint bash -e AI_USER=pt -e AI_UID=2001 -e AI_GID=2001 -e PCHK="$PCHK" "$IMG" -c "mkdir -p /workspace /home/pt/.local/bin /home/pt/.paseo; printf '%s\n' \"\$PCHK\" > /tmp/pchk.sh; chmod 644 /tmp/pchk.sh; echo '$1' > /home/pt/.paseo/config.json; timeout 120 /usr/local/bin/@@PFX@@-entrypoint bash /tmp/pchk.sh" 2>&1 | tail -1; }
+p=$(pe '{}');                                              [ "$p" = "absent,false,-" ]    && ok "새 홈: injectIntoAgents·daemon.tools 없음" || no "새 홈" "[$p]"
+p=$(pe '{"daemon":{"mcp":{"injectIntoAgents":false}}}');  [ "$p" = "false,false,-" ]     && ok "회원이 끈 daemon.mcp.injectIntoAgents=false 보존" || no "injectIntoAgents=false 보존" "[$p]"
+p=$(pe '{"daemon":{"tools":{"enabled":false}}}');         [ "$p" = "absent,true,false" ] && ok "회원이 끈 daemon.tools.enabled=false 보존" || no "tools.enabled=false 보존" "[$p]"
+
+exit $fail

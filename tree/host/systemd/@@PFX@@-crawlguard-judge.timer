@@ -1,0 +1,10 @@
+[Unit]
+Description=@@BRAND@@ 크롤링 방어 판정 타이머(1분)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

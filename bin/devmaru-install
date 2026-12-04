@@ -30,7 +30,7 @@ QUESTIONS = [  # (키, 설명, 기본값 함수)
     ("TZ", "시간대", lambda v: default_tz()),
 ]
 OPTIONAL_VARS = {"N8N_WORKFLOWS": "none", "WORKSPACE_OTHERS": "none", "SHARED_DEFAULT": "rw", "GOLDEN_VOICE": "0", "GOLDEN_OFFICE": "1", "TLS_MODE": "acme", "SSH_PORT": "22", "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "ADMIN_LOCAL_PORT": "8444", "ADMIN_LAN_ADDR": "", "ADMIN_RETENTION_DAYS": "7", "ADMIN_ARCHIVE_KEEP_DAYS": "30", "ADMIN_AUTO_DELETE": "0"}   # 설정 파일에서만 바꾸는 옵션(음성 모델 포함·사무 문서 도구 제외·인증서 방식 internal)
-OPTIONAL = ["n8n", "files", "kordoc", "markitdown", "crawl4ai", "ollama", "uptime-kuma", "cockpit", "backup", "mail", "smb", "agent", "admin"]
+OPTIONAL = ["n8n", "files", "kordoc", "markitdown", "crawl4ai", "ollama", "uptime-kuma", "cockpit", "backup", "mail", "smb", "agent", "admin", "crawlguard"]
 DEPS = {"smb": ["files"]}   # 선택하면 같이 켜지는 모듈(mail 은 n8n 불필요 — MAIL_MODE=n8n 일 때만 n8n 이 같이 켜진다)
 MAIL_KEYS = ["MAIL_MODE", "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_SECURITY", "MAIL_SMTP_USER", "MAIL_FROM", "MAIL_SMTP_VERIFY", "MAIL_TEST_SEND", "MAIL_LINK_ONLY"]   # 비밀 아님(site.env 에 기록). 비밀번호는 /etc/<접두어>/secrets/
 ETC = "/etc"   # 시험이 바꿀 수 있게 상수로 둔다
@@ -151,6 +151,7 @@ def checklist(v):
         tr = v.get("SMB_TRANSPORTS", "quic:1443")
         L.append(("SMB(네트워크 드라이브)", f"DNS 에 {h('SMB')} 가 이 서버를 가리켜야 하고 방화벽에서 전송 포트({tr})를 열어야 합니다 · Windows 11 24H2 이상에서 \\\\{h('SMB')}\\<회원ID> · 자체 서명 인증서(TLS_MODE=internal)면 /srv/{pfx}/samba/tls/cert.pem 을 클라이언트의 «신뢰할 수 있는 루트»에 등록 · 실제 Windows 접속은 설치기가 시험하지 못했습니다 (docs/SMB.md)"))
     if "agent" in mods: L.append(("AI 에이전트", f"계정 {pfx}-agent 는 키가 없어 로그인할 수 없습니다 — sudo {pfx}-agent-key add <공개키 파일> 로 등록 · 기록 sudo {pfx}-agent-audit · docs/AGENT.md"))
+    if "crawlguard" in mods: L.append(("크롤링 방어", f"지금은 monitor(기록만, 아무것도 막지 않음)입니다 — 상태 sudo {pfx}-crawlguard status · 기록 /var/lib/{pfx}/crawlguard/judge.jsonl · 72시간 이상 지켜본 뒤 sudo {pfx}-crawlguard mode enforce · docs/CRAWLGUARD.md"))
     if "backup" in mods: L.append(("백업", f"저장소 암호 /etc/{pfx}/secrets/restic-repository-password 를 서버 밖에도 보관하세요 · sudo {pfx}-backup-run"))
     L.append(("자동 처리", "kordoc · markitdown · crawl4ai 키와 MCP 연결은 자동입니다(관리자 조치 없음). 회원 사이트·앱 공개와 회원 DB 도 회원 등록 때 자동 준비됩니다"))
     return L
@@ -413,7 +414,8 @@ MODULE_INFO = {
     "uptime-kuma": ("Uptime Kuma 상태 감시", False), "cockpit": ("Cockpit 관리 콘솔", False), "backup": ("restic 백업 저장소 준비", False),
     "mail": ("메일 자동 발송(SMTP 직접 — n8n 불필요, 회원 등록 때 초기 비밀번호·Paseo QR)", False), "smb": ("SMB over QUIC 네트워크 드라이브(files 필요)", False),
     "admin": ("웹 관리 화면(admin.<도메인> · 리눅스 비밀번호 + TOTP, 설치 뒤 sudo <접두어>-admin-setup totp-enroll)", False),
-    "agent": ("AI 에이전트 전용 계정(SSH 키 전용·읽기성 명령만 sudo·감사 로그)", False)}
+    "agent": ("AI 에이전트 전용 계정(SSH 키 전용·읽기성 명령만 sudo·감사 로그)", False),
+    "crawlguard": ("크롤링·스캔 방어(nft 한도·자동 차단·robots) — 켜면 monitor(기록만), 72시간 뒤 enforce 는 직접", False)}
 
 class Run:
     def __init__(self): self.events = []; self.cv = threading.Condition(); self.state = "idle"; self.thread = None

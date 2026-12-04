@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ 크롤링 방어 — 접근 로그 판정(monitor 면 기록만)
+After=caddy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-crawlguard judge --quiet
+Nice=10
+TimeoutStartSec=120

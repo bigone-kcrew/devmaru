@@ -1,5 +1,7 @@
 # @@BRAND@@ Caddy — 설치기가 이 파일 뒤에 선택한 모듈(caddy/modules/*.caddy)을 이어 붙여 /etc/caddy/Caddyfile 을 만든다.
 # 인증서는 호스트마다 Caddy 가 HTTP-01 로 받는다(와일드카드 없음). DNS A 레코드가 이 서버를 가리켜야 한다.
+# 크롤링 방어 조각(선택 모듈 crawlguard) — @@PFX@@-crawlguard 가 만든다. 모듈이 꺼져 있으면 아무 동작도 하지 않는 기본 형태(50 단계가 보장).
+import /etc/caddy/@@PFX@@-crawlguard.caddy
 (access_log) {
 	log {
 		output file /var/log/caddy/access.log {
@@ -18,6 +20,7 @@
 			}
 		}
 	}
+	import crawlguard
 }
 
 # 국가·대역 제한 스니펫(geo_allow) — 기본은 제한 없음. 멤버 사이트·Paseo 블록이 import 한다. 제한하려면 이 파일에 remote_ip 규칙을 넣는다.

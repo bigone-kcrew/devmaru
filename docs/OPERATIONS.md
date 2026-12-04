@@ -191,6 +191,11 @@ Golden 은 회원 컨테이너가 쓰는 개발환경 이미지입니다. **새 
 > - 그래서 갱신 전에 `--check` 로 작업 중인 회원이 없는지 확인하고, 이전 이미지를 지우지 않은 상태에서 진행하세요.
 > - Golden 안의 도구 버전을 직접 고르는 기능은 없습니다(릴리스가 정한 버전).
 
+**회원 컨테이너 관련 설정·동작(1.9.0)**
+
+- **회원의 `sftp`·`scp` 는 개발환경(컨테이너) 안에서 돕니다**(`member-shell --sftp` → 컨테이너의 `sftp-server`). 보이는 경로는 `/workspace`·`/home/<ID>` 이고 컨테이너가 꺼져 있으면 안 됩니다. `sftp-server` 가 없는 옛 Golden 컨테이너면 «개발환경 갱신이 필요합니다» 로 실패하는데, sshd 가 subsystem 의 stderr 를 버리므로 회원 화면에는 **«Connection closed» 로만** 보입니다 → `member-update-all` 로 재생성하세요.
+- `DEV_CAP_DROP_NET_RAW`(`/opt/<접두어>/config/dev-container.env`, **기본 0 = 끔**): 1 이면 회원 컨테이너·canary 를 `--cap-drop NET_RAW` 로 만듭니다(재생성 때 적용). 지금 Golden 의 `/usr/bin/ping` 에는 파일 capability(`cap_net_raw=ep`)가 있어 **1 로 켜면 ping 이 실행되지 않고** `DEV_PING_GROUP_RANGE` 로도 보완되지 않습니다. 켜려면 Golden 에서 `setcap -r /usr/bin/ping` 을 먼저 해야 합니다(다음 릴리스 과제). 켜면 `golden canary` 가 이 한계를 «INFO» 로 알려 줍니다.
+
 ### 루트 서비스(PostgreSQL · n8n · SFTPGo · Kordoc …) 업데이트
 
 각 서비스의 이미지 버전은 **릴리스에 고정**되어 있습니다. 서비스를 올리는 정식 방법은 새 릴리스 적용입니다.
@@ -235,6 +240,7 @@ sudo <접두어>-geo refresh [--from-dir <폴더>] [--plan]   # 목록 갱신(�
 - 스니펫 `/etc/caddy/<접두어>-geo.caddy` 는 `caddy validate` 통과 때만 반영하고 실패하면 되돌립니다. 새 목록의 대역 수가 직전보다 30% 넘게 줄면 갱신을 거부합니다. `doctor` 가 목록 30일 초과·스니펫 불일치를 경고합니다.
 - **오프라인 서버**: 다른 곳에서 `delegated-{apnic,arin,ripencc,lacnic,afrinic}-extended-latest` 5개 파일을 받아 폴더에 두고 `refresh --from-dir` 로 불러옵니다.
 - 이 기능을 넣기 전에 만든 멤버 사이트 블록에는 import 가 없어 제한이 적용되지 않습니다(`status` 가 경고) — `<접두어>-site-caddy remove <ID>` 후 `add <ID>`.
+- **앱·Paseo 직접 연결 주소에도 같은 웹 제한이 걸립니다**(1.9.0, 기본). 앱·Paseo 만 풀려면 `site.env` 에 `GEO_APPS=0`(사이트·포털 제한은 그대로). 앱 블록은 `<접두어>-app-sync`(1분 타이머)가 다시 쓰고, Paseo 블록은 `member-update-all` 때 또는 `sudo <접두어>-paseo-caddy-sync` 를 실행할 때 다시 써집니다(킷은 `paseo-caddy-sync` 타이머를 켜지 않습니다).
 - 한계: RIR 할당 기준이라 «실제 위치» 가 아닙니다. VPN·프록시·로밍·CDN 은 우회·오차가 있으니 접근 통제의 유일한 수단으로 쓰지 마세요. 앞단 프록시(`trusted_proxies`)가 있으면 판정이 어긋날 수 있습니다. 실제 국가별 접속 시험은 하지 못했습니다.
 
 ### 서버 전체(B) — SSH·SFTP 등 (접속 불가 위험: 콘솔 접근을 먼저 확보하세요)
@@ -315,7 +321,7 @@ sudo <접두어>-setup-check --no-doctor  # doctor(느림)를 돌리지 않고 �
 ## 5. 점검과 로그
 
 ```bash
-sudo <접두어>-doctor          # 컨테이너 · DB 확장 · Caddy · 포털 · Golden 이미지 · 디스크를 한 번에 점검
+sudo <접두어>-doctor          # 컨테이너 · DB 확장 · Caddy · 포털 · Golden 이미지 · 디스크 · 재부팅 대비(R1~R8, 전부 경고)를 한 번에 점검
 sudo <접두어>-help            # 관리 명령 요약
 ```
 
@@ -335,6 +341,12 @@ sudo <접두어>-help            # 관리 명령 요약
 | 회원 데이터 | `/srv/<접두어>/users/<ID>` |
 | 온보딩 | `/srv/<접두어>/onboarding/<ID>` |
 | 관리 스크립트 | `/opt/<접두어>/scripts/` |
+
+### 선택 모듈: 크롤링·스캔 방어 `crawlguard`
+스캐너·과도한 크롤링을 막는 선택 모듈(기본 꺼짐). 켜면 **monitor(기록만)** 로 시작하고 72시간 뒤 사람이 `sudo <접두어>-crawlguard mode enforce` 로 올립니다. 켜기·끄기·한도·면제·주의점: [CRAWLGUARD.md](CRAWLGUARD.md).
+
+### 호스트 uid 1000 이 회원일 때 `<접두어>-uid-move plan`
+파일 서비스(SFTPGo)는 uid 1000 으로 돌기 때문에 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근합니다(`doctor` 가 경고). `sudo <접두어>-uid-move plan [<회원ID>]` 는 대상·새 uid 후보·바꿀 파일 수·실행 중 프로세스를 **읽기 전용으로** 보여 줍니다(1.9.0 에는 uid 를 실제로 옮기는 apply 가 없습니다).
 
 ---
 

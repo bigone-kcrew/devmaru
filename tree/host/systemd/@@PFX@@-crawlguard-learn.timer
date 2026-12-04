@@ -1,0 +1,10 @@
+[Unit]
+Description=@@BRAND@@ 크롤링 방어 동적 면제 갱신 타이머(5분)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

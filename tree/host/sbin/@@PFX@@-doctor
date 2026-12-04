@@ -55,6 +55,22 @@ except Exception: print("error")' 2>/dev/null)
        printf '%s\n' "$nm" | grep '^problem=' | while IFS= read -r nl; do wrn "회원 컨테이너 사이 차단 — ${nl#problem=}"; done;;
   esac
 fi
+# 크롤링·스캔 방어(선택 모듈 crawlguard, 1.9.0): 모듈이 켜져 있을 때만 — 전부 «경고»(실패 아님)
+if has crawlguard && [ -x "/usr/local/sbin/$PFX-crawlguard" ]; then
+  cm=$("/usr/local/sbin/$PFX-crawlguard" status --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); print("mode=" + d["mode"]); print("table=" + str(d["nft_table"]))
+    for p in d["warnings"]: print("problem=" + p)
+except Exception: print("error")' 2>/dev/null)
+  case $cm in
+    ""|error) wrn "크롤링 방어 상태를 읽지 못했습니다(sudo $PFX-crawlguard status)";;
+    *) pass "크롤링 방어 모드 $(printf '%s\n' "$cm" | sed -n 's/^mode=//p')"
+       printf '%s\n' "$cm" | grep -qx 'table=True' && pass "크롤링 방어 nft 표 ${PFX}_crawlguard 있음" || wrn "크롤링 방어 nft 표가 없습니다(sudo $PFX-crawlguard apply)"
+       printf '%s\n' "$cm" | grep '^problem=' | while IFS= read -r cl; do wrn "크롤링 방어 — ${cl#problem=}"; done
+       for t in judge learn; do systemctl is-active --quiet "$PFX-crawlguard-$t.timer" || wrn "크롤링 방어 타이머 $PFX-crawlguard-$t.timer 가 동작하지 않습니다(sudo systemctl enable --now $PFX-crawlguard-$t.timer)"; done
+       systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부�idx 때 규칙 전체를 지워 크롤링 방어 표가 사라질 수 있습니다(nftables.service 끄기 또는 유닛 순서 확인)";;
+  esac
+fi
 h=$(curl -ks -o /dev/null -m 10 -w '%{http_code}' --resolve "$PORTAL_LABEL.$DOMAIN:443:127.0.0.1" "https://$PORTAL_LABEL.$DOMAIN/" 2>/dev/null || true)
 case "$h" in 200) pass "포털 응답 200";; 000|"") wrn "포털 HTTPS 응답 없음(인증서 발급 전이거나 DNS 가 아직 이 서버를 가리키지 않음)";; *) wrn "포털 응답 $h";; esac
 img=$(sed -n 's/^GOLDEN_IMAGE=//p' /opt/$PFX/config/dev-container.env)
@@ -199,13 +215,63 @@ wd=""; for d in "/opt/$PFX" "/srv/$PFX" "/srv/$PFX/users" "/srv/$PFX/public" "/s
   m=$(stat -c %a "$d" 2>/dev/null) || continue; [ $(( 0${m: -2:1} & 2 )) -ne 0 ] || [ $(( 0${m: -1} & 2 )) -ne 0 ] && wd="$wd $d($m)"
 done
 [ -z "$wd" ] && pass "/opt·/srv 최상위 폴더에 그룹/기타 쓰기 없음" || wrn "그룹/기타 쓰기가 남은 폴더:$wd — 회원이 남의 폴더 이름을 바꿀 수 있습니다(<접두어>-update 로 20 단계를 다시 실행하거나 docs/RECOVERY.md 의 모드 교정 명령)"
-u1=$(getent passwd 1000 | cut -d: -f1); [ -n "$u1" ] && [ -d "/srv/$PFX/users/$u1" ] && wrn "호스트 uid 1000 이 회원($u1)입니다 — 파일 서비스(SFTPGo, uid 1000)가 이 회원 권한으로 전원 데이터에 접근합니다(회원 uid 를 바꾸거나 새로 만들어야 합니다)"
+u1=$(getent passwd 1000 | cut -d: -f1); [ -n "$u1" ] && [ -d "/srv/$PFX/users/$u1" ] && wrn "호스트 uid 1000 이 회원($u1)입니다 — 파일 서비스(SFTPGo, uid 1000)가 이 회원 권한으로 전원 데이터에 접근합니다(확인: sudo $PFX-uid-move plan — 읽기 전용 계획. 회원 uid 를 옮기거나 새로 만들어야 합니다)"
 # 페어링 파일(영구 접속 URL): n8n 채널이 아니면 root:root 0600 이어야 한다(그룹 $PFX 가 읽으면 회원끼리 서로의 링크를 읽을 수 있다) — 고치기: <접두어>-onboard-deliver deliver 가 조이거나 pair-refresh 를 다시 실행
 oc=${ONBOARD_CHANNELS:-}; [ -n "${oc// }" ] || { [ "${MAIL_MODE:-}" = n8n ] && oc=n8n; }
 case " $oc " in *" n8n "*) ;; *)
   pf=$(find "/srv/$PFX/onboarding" -mindepth 2 -maxdepth 2 -type f -name 'pairing*' \( -perm /077 -o ! -uid "${DOCTOR_ROOT_UID:-0}" \) 2>/dev/null | wc -l)
   [ "$pf" = 0 ] && pass "페어링 파일 권한(root 전용)" || wrn "페어링 파일 ${pf}개가 root 전용(0600 root:root)이 아닙니다 — 회원이 서로의 접속 링크를 읽을 수 있습니다: sudo find /srv/$PFX/onboarding -mindepth 2 -maxdepth 2 -type f -name 'pairing*' -exec chown root:root {} + -exec chmod 600 {} +";;
 esac
+# >>> reboot-check (1.9.0) — 재부팅 대비 점검 R1~R8(읽기 전용·전부 «경고»: 90 단계가 실패로 설치를 멈추므로 설치 직후 흔한 상태를 실패로 두지 않는다)
+# DOCTOR_REBOOT_FLAG·DOCTOR_CDI_DIRS·DOCTOR_NV_VERSION 은 시험용(기본값이 운영 경로).
+rf=${DOCTOR_REBOOT_FLAG:-/var/run/reboot-required}   # R1 재부팅 필요
+if [ -f "$rf" ]; then rn=$(wc -l < "$rf.pkgs" 2>/dev/null | tr -dc 0-9); wrn "재부팅이 필요합니다(패키지 ${rn:-0}개). 회원 작업이 없는 시간에 재부팅하세요"
+else pass "재부팅 필요 없음"; fi
+rids=$(docker ps -q 2>/dev/null)   # R2 재시작 정책 없는 컨테이너(docker 호출은 한 번에 묶는다). 회원 컨테이너(dev-*)는 이름 대신 개수만 낸다
+if [ -n "$rids" ]; then
+  rp=$(docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' $rids 2>/dev/null | awk '{n=$1; sub(/^\//,"",n); if ($2=="" || $2=="no") print n}')
+  rdev=$(printf '%s\n' "$rp" | grep -c '^dev-'); rsvc=$(printf '%s\n' "$rp" | grep -v '^dev-' | grep -v '^$')
+  rsn=$(printf '%s' "$rsvc" | grep -c .)
+  if [ "$rdev" = 0 ] && [ "$rsn" = 0 ]; then pass "실행 중 컨테이너는 모두 재시작 정책이 있음"
+  else wrn "재부팅 뒤 자동으로 안 뜨는 실행 중 컨테이너 $((rdev+rsn))개${rsvc:+: $(printf '%s\n' "$rsvc" | head -5 | tr '\n' ' ')}$([ "$rdev" != 0 ] && echo " (회원 컨테이너 ${rdev}개 — 재생성하면 정책이 붙습니다)")"; fi
+fi
+rb=""   # R3 부팅 복원 유닛: 설정 파일은 있는데 유닛이 enabled 가 아니면 재부팅 때 규칙이 사라진다
+[ -s "/etc/$PFX/netiso.nft" ] && { systemctl is-enabled --quiet "$PFX-netiso" 2>/dev/null || rb="$rb $PFX-netiso(회원 컨테이너 사이 차단)"; }
+[ -s "/etc/$PFX/geo-server.nft" ] && { systemctl is-enabled --quiet "$PFX-geo-server" 2>/dev/null || rb="$rb $PFX-geo-server(서버 전체 지역 제한)"; }
+has crawlguard && { systemctl is-enabled --quiet "$PFX-crawlguard-nft" 2>/dev/null || rb="$rb $PFX-crawlguard-nft(크롤링 방어)"; }
+[ -z "$rb" ] && pass "부팅 복원 유닛 enabled" || wrn "재부팅하면 nft 표가 사라집니다 — 켜기: sudo systemctl enable$rb"
+rbs=""; for u in docker containerd caddy; do systemctl is-enabled --quiet "$u" 2>/dev/null || rbs="$rbs $u"; done
+systemctl is-enabled --quiet ssh 2>/dev/null || systemctl is-enabled --quiet sshd 2>/dev/null || rbs="$rbs ssh"
+[ -z "$rbs" ] && pass "docker·containerd·caddy·ssh 부팅 때 시작(enabled)" || wrn "재부팅 뒤 시작되지 않는 서비스:$rbs (sudo systemctl enable …)"
+# R4(nftables.service 가 켜져 있으면 부팅 때 표가 지워짐)는 geo(서버 전체)·netiso·crawlguard 각 점검 블록이 «자기 표 기준으로» 이미 경고한다.
+nvv=${DOCTOR_NV_VERSION:-/proc/driver/nvidia/version}   # R5~R7 GPU: nvidia-smi 도 /proc/driver/nvidia 도 없으면 출력 없이 건너뛴다
+if command -v nvidia-smi >/dev/null 2>&1 || [ -r "$nvv" ]; then
+  gbad=0; gmod=$(sed -n 's/.*Kernel Module[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "$nvv" 2>/dev/null | head -1)
+  glib=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>&1 | head -1 | tr -d ' ')   # 적재 모듈과 사용자 라이브러리가 다르면 nvidia-smi 가 «Driver/library version mismatch» 로 실패한다
+  case $glib in [0-9]*) ;; *) glib=""; gbad=1; wrn "GPU 드라이버가 교체됐고 아직 재부팅 전입니다(nvidia-smi 가 드라이버·라이브러리 버전 불일치로 실패)";; esac
+  [ -n "$glib" ] && [ -n "$gmod" ] && [ "$glib" != "$gmod" ] && { gbad=1; wrn "GPU 드라이버가 교체됐고 아직 재부팅 전입니다(적재 모듈 $gmod · 사용자 라이브러리 $glib)"; }
+  gref=${glib:-$gmod}
+  if [ -n "$gref" ]; then
+    for cd in ${DOCTOR_CDI_DIRS:-/etc/cdi /var/run/cdi}; do
+      for cf in "$cd"/*.yaml; do
+        [ -f "$cf" ] || continue
+        cv=$(sed -n 's/^[[:space:]-]*host-driver-version:[[:space:]]*"\{0,1\}\([0-9][0-9.]*\).*/\1/p' "$cf" | head -1); [ -n "$cv" ] || continue
+        [ "$cv" = "$gref" ] && continue; gbad=1
+        case $cd in
+          */run/*) wrn "CDI 사양 $cf 의 드라이버가 $cv 인데 설치된 드라이버는 $gref 입니다 — 지금 GPU 컨테이너가 재시작되면 실패할 수 있습니다(사람이 판단: sudo nvidia-ctk cdi generate --output=$cf)";;
+          *) wrn "CDI 사양 $cf 의 드라이버가 $cv 인데 설치된 드라이버는 $gref 입니다 — 재부팅 뒤 /var/run/cdi 재생성 유닛이 안 돌면 옛 사양이 쓰입니다(nvidia-cdi-refresh 유닛: $(systemctl is-enabled nvidia-cdi-refresh.service 2>/dev/null || echo 없음·꺼짐) · 사람이 판단: sudo nvidia-ctk cdi generate --output=$cf)";;
+        esac
+      done
+    done
+  fi
+  if [ "$gbad" = 1 ]; then   # R7 영향받는 컨테이너 수(이름은 출력하지 않는다)
+    gn=$(docker inspect -f '{{json .HostConfig.DeviceRequests}}' $(docker ps -aq 2>/dev/null) 2>/dev/null | grep -c 'nvidia')
+    [ "${gn:-0}" -gt 0 ] && wrn "GPU 를 쓰는 컨테이너 ${gn}개가 위 문제의 영향을 받습니다"
+  elif [ -n "$gref" ]; then pass "GPU 드라이버 $gref · CDI 사양 일치"; fi
+fi
+rfl=$(systemctl --failed --no-legend --plain 2>/dev/null | awk 'NF{print ($1=="●" || $1=="*") ? $2 : $1}')   # R8 실패한 유닛(재부팅 전 신호가 되기도 한다)
+[ -z "$rfl" ] && pass "실패한 systemd 유닛 없음" || wrn "실패한 systemd 유닛 $(printf '%s\n' "$rfl" | wc -l)개: $(printf '%s\n' "$rfl" | head -5 | tr '\n' ' ')(systemctl --failed)"
+# <<< reboot-check
 free=$(df --output=avail -BG /srv | tail -1 | tr -dc 0-9); [ "$free" -ge 20 ] && pass "/srv 여유 ${free}GB" || wrn "/srv 여유 ${free}GB"
 [ "$JSON" = 1 ] && emit_json
 [ "$bad" = 0 ] && echo "결과: 통과 (경고 $warn)" || { echo "결과: 실패"; exit 1; }
