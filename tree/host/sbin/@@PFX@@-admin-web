@@ -107,7 +107,7 @@ button.icon svg{width:1.1rem;height:1.1rem}
 .sun{display:none}:root[data-theme=dark] .sun{display:block}:root[data-theme=dark] .moon{display:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sun{display:block}:root:not([data-theme=light]) .moon{display:none}}
 header nav button{height:2.25rem;padding:0 .8rem}
-form.inline{display:inline}form.narrow{max-width:26rem}form.narrow,form.wide2{padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type{margin-top:0}form.wide2{max-width:52rem}form.wide2 .cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem 1.75rem;align-items:start}form.wide2 .cols>div>:first-child{margin-top:0}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
+form.inline{display:inline}form.narrow{max-width:26rem}form.narrow,form.wide2,form.row{padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type,form.row label:first-of-type{margin-top:0}.line{display:flex;gap:.75rem;align-items:center}.line>input{flex:1;min-width:0}.line>.hint{flex:1;margin:0}form.wide2{max-width:none}form.wide2 .cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem 1.75rem;align-items:start}form.wide2 .cols>div>:first-child{margin-top:0}form.wide2 .cols>div:empty{display:none}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
 .msg{padding:.7rem .9rem;border-radius:calc(var(--radius) - 2px);background:hsl(var(--muted));border:1px solid hsl(var(--border));margin:0 0 1rem;font-size:.9rem}
 .msg.warn{border-color:hsl(var(--warn)/.5);background:hsl(var(--warn)/.09)}
 .msg.err{border-color:hsl(var(--destructive)/.5);background:hsl(var(--destructive)/.07);color:hsl(var(--destructive))}
@@ -125,11 +125,11 @@ dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:0;margin:0 0 1rem;b
 dl.kv dt,dl.kv dd{margin:0;padding:.65rem 1rem;border-bottom:1px solid hsl(var(--border))}dl.kv dt{color:hsl(var(--muted-foreground));font-size:.85rem;background:hsl(var(--muted)/.4)}dl.kv dd{word-break:break-all}
 dl.kv dt:nth-last-of-type(1),dl.kv dd:nth-last-of-type(1){border-bottom:0}
 .actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-start}
-.scroll+details.act,.scroll+.actions,dl.kv+details.act,dl.kv+.actions{margin-top:.8rem}
+.scroll+details.act,.scroll+.actions,dl.kv+details.act,dl.kv+.actions,p.hint+.actions,p.hint+details.act{margin-top:.8rem}
 details.act{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));min-width:12rem}
 details.act summary{display:flex;align-items:center;height:2.5rem;padding:0 1.1rem;cursor:pointer;font-weight:550;font-size:.9rem;list-style:none}
 details.act summary::-webkit-details-marker{display:none}details.act[open] summary{border-bottom:1px solid hsl(var(--border))}
-details.act form{padding:.2rem 1rem 1rem;max-width:30rem}details.act.danger summary{color:hsl(var(--destructive))}
+details.act[open]{width:min(100%,30rem)}details.act form{padding:.2rem 1rem 1rem}details.act.danger summary{color:hsl(var(--destructive))}
 .badge.bad{color:hsl(var(--destructive));border-color:hsl(var(--destructive)/.4);background:hsl(var(--destructive)/.08)}
 .term{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);overflow:hidden;background:hsl(var(--term-bg));box-shadow:0 8px 24px -14px hsl(240 10% 4%/.35)}
 .term-bar{display:flex;align-items:center;gap:.4rem;padding:.5rem .8rem;border-bottom:1px solid hsl(0 0% 100%/.08);background:hsl(0 0% 100%/.04);font:.75rem ui-monospace,monospace;color:hsl(var(--term-dim))}
@@ -421,10 +421,10 @@ def result_body(mid, title, note, pre=""):
     return f'<h1>{E(title)}</h1>{note}{box}<p><a href="/member/{E(mid)}">회원 {E(mid)} 로 돌아가기</a></p>'
 
 def stepup_body(token, note=""):
-    return (f'<h1>재확인</h1>{note}<p class="hint">파괴적인 작업 전에 인증 앱의 <b>새 6자리 코드</b>가 필요합니다. 방금 로그인에 쓴 코드는 쓸 수 없으니 다음 코드가 나올 때까지(최대 30초) 기다리세요. 확인은 120초 동안 유효하고 작업 한 번에 소비됩니다.</p>'
-            f'<form method="post" action="/stepup" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="{E(token)}">'
+    return (f'<div class="card"><h1>재확인</h1>{note}<p class="hint">파괴적인 작업 전에 인증 앱의 <b>새 6자리 코드</b>가 필요합니다. 방금 로그인에 쓴 코드는 쓸 수 없으니 다음 코드가 나올 때까지(최대 30초) 기다리세요. 확인은 120초 동안 유효하고 작업 한 번에 소비됩니다.</p>'
+            f'<form method="post" action="/stepup" autocomplete="off"><input type="hidden" name="csrf" value="{E(token)}">'
             '<label for="c">인증 코드</label><input id="c" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" data-focus>'
-            '<button type="submit" class="mt">확인</button></form>')
+            '<button type="submit">확인</button></form></div>')
 
 def valid_port(v): return bool(PORT_RE.fullmatch(v)) and 1 <= int(v) <= 65535
 FW_TEXT = {"active": ("켜짐", "ok"), "inactive": ("꺼짐", ""), "pending": ("롤백 대기 중", "warn"), "missing": ("방화벽 도구 없음", ""), "unknown": ("알 수 없음", "warn")}
@@ -455,9 +455,9 @@ def system_body(token, st, via, plan=None, note=""):
             fs += life_form(token, "", "confirm", "확정", "새 포트로 접속해 확인했습니다. 옛 포트를 닫고 안내용 SSH_PORT 를 새 포트로 바꿉니다.", path="/system/confirm", cls=" danger", btn="destructive")
         fs += life_form(token, "", "rollback", "롤백", "진행 중인 변경을 모두 원래대로 되돌립니다(인증 코드 불필요).", step=False, path="/system/rollback", btn="secondary", uid="r")
         return out + f'<div class="actions">{fs}</div>'
-    out += ('<h2>새 포트 계획 보기</h2><form method="post" action="/system/plan" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="' + E(token) + '">'
-            '<label for="np">새 SSH 포트</label><input id="np" name="port" required inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" autocomplete="off" data-focus>'
-            '<p class="hint">먼저 «계획 보기» 로 할 일과 거부 사유를 확인합니다. 이 단계에서는 아무것도 바꾸지 않습니다.</p><button type="submit" class="mt">계획 보기</button></form>')
+    out += ('<h2>새 포트 계획 보기</h2><form method="post" action="/system/plan" autocomplete="off" class="row"><input type="hidden" name="csrf" value="' + E(token) + '">'
+            '<label for="np">새 SSH 포트</label><div class="line"><input id="np" name="port" required inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" autocomplete="off" data-focus>'
+            '<button type="submit">계획 보기</button></div><p class="hint">먼저 «계획 보기» 로 할 일과 거부 사유를 확인합니다. 이 단계에서는 아무것도 바꾸지 않습니다.</p></form>')
     if isinstance(plan, dict):
         out += f'<h2>계획: 포트 {E(plan.get("old_port"))} → {E(plan.get("port"))}</h2>'
         if plan.get("ok") is not True:
@@ -640,13 +640,13 @@ def id_reason(v):
     return "ID 는 영문 소문자로 시작하고 소문자·숫자만 쓸 수 있습니다(공백·기호 불가)."
 
 def new_body(token, note="", id_="", email=""):
-    return (f'<h1>회원 등록</h1>{note}<form method="post" action="/members/new" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="{E(token)}">'
+    return (f'<h1>회원 등록</h1>{note}<form method="post" action="/members/new" autocomplete="off" class="wide2"><input type="hidden" name="csrf" value="{E(token)}"><div class="cols"><div>'
             f'<label for="i">회원 ID</label><input id="i" name="id" required minlength="2" maxlength="32" pattern="[a-z][a-z0-9]{{1,31}}" value="{E(id_)}" data-focus>'
-            '<p class="hint">영문 소문자로 시작, 소문자·숫자만 2~32자(하이픈·밑줄 불가). 입력 검사는 편의 기능이고 서버가 최종 검사합니다.</p>'
+            '<p class="hint">영문 소문자로 시작, 소문자·숫자만 2~32자(하이픈·밑줄 불가). 입력 검사는 편의 기능이고 서버가 최종 검사합니다.</p></div><div>'
             f'<label for="e">이메일</label><input id="e" name="email" type="email" required maxlength="254" value="{E(email)}">'
-            '<p class="hint">초기 안내가 이 주소로 전달됩니다. 등록에는 수십 초에서 몇 분이 걸립니다.</p>'
+            '<p class="hint">초기 안내가 이 주소로 전달됩니다. 등록에는 수십 초에서 몇 분이 걸립니다.</p></div></div><div class="cols mt"><div>'
             '<label for="c">인증 코드</label><input id="c" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code">'
-            '<p class="hint">인증 앱의 새 6자리 코드(방금 로그인에 쓴 코드는 다음 코드가 나올 때까지 쓸 수 없습니다)</p>'
+            '<p class="hint">인증 앱의 새 6자리 코드(방금 로그인에 쓴 코드는 다음 코드가 나올 때까지 쓸 수 없습니다)</p></div><div></div></div>'
             '<button type="submit" class="mt">등록 시작</button></form>')
 
 GV_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
@@ -694,10 +694,9 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
     out += "<h2>승격</h2>"
     plans = [v for v in (jj.get("plans") if isinstance(jj, dict) else None) or [] if isinstance(v, str) and GV_RE.fullmatch(v)]
     if not lock:
-        out += ('<form method="post" action="/golden/plan" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="' + E(token) + '">'
-                '<label for="pv">승격할 버전(X.Y.Z)</label><input id="pv" name="version" required maxlength="14" pattern="[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}" autocomplete="off">'
-                '<p class="hint">먼저 «계획 보기» 로 RC 이미지와 할 일을 확인합니다(아무것도 바꾸지 않습니다). 성공한 계획만 30분 동안 승격을 허용합니다. 승격 전에 <b>변경 내용 파일</b>(releases/&lt;버전&gt;.changes)이 있어야 합니다.</p>'
-                '<button type="submit" class="mt">계획 보기</button></form>')
+        out += ('<form method="post" action="/golden/plan" autocomplete="off" class="row"><input type="hidden" name="csrf" value="' + E(token) + '">'
+                '<label for="pv">승격할 버전(X.Y.Z)</label><div class="line"><input id="pv" name="version" required maxlength="14" pattern="[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}" autocomplete="off">'
+                '<button type="submit">계획 보기</button></div><p class="hint">먼저 «계획 보기» 로 RC 이미지와 할 일을 확인합니다(아무것도 바꾸지 않습니다). 성공한 계획만 30분 동안 승격을 허용합니다. 승격 전에 <b>변경 내용 파일</b>(releases/&lt;버전&gt;.changes)이 있어야 합니다.</p></form>')
     if isinstance(plan, dict):
         out += msg("승격 계획이 성공했습니다. 30분 안에 아래에서 승격하세요." if plan.get("ready") is True else
                    "계획은 통과했지만 변경 내용 파일(releases/<버전>.changes)이 없어 승격할 수 없습니다. 파일을 만든 뒤 계획을 다시 확인하세요." if plan.get("changes_missing") is True else
@@ -846,8 +845,8 @@ def geo_srv_banner(token, sv):
     if timer:
         out += ('<div class="actions mt">' + life_form(token, "", "srvconfirm", "서버 전체 제한 확정", "새 SSH 접속이 되는 것을 확인한 뒤에만 확정하세요. 확정하면 부팅 때도 이 규칙이 올라옵니다.",
                 '<label class="opt"><input type="checkbox" name="ssh_ok" value="1" required> 새 SSH 접속이 되는 것을 확인했습니다</label>', path="/geo/server-confirm", cls=" danger", btn="primary", uid="p") + "</div>")
-    out += ('<form method="post" action="/geo/server-cancel" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="' + E(token) + '">'
-            '<p class="hint">되돌리기는 안전한 방향이라 추가 인증 없이 바로 이전 상태로 돌립니다.</p><button type="submit" class="destructive">되돌리기(롤백)</button></form>')
+    out += ('<form method="post" action="/geo/server-cancel" autocomplete="off" class="row mt"><input type="hidden" name="csrf" value="' + E(token) + '">'
+            '<div class="line"><p class="hint">되돌리기는 안전한 방향이라 추가 인증 없이 바로 이전 상태로 돌립니다.</p><button type="submit" class="destructive">되돌리기(롤백)</button></div></form>')
     return out
 
 def geo_server_body(token, sv, splan, lock):
