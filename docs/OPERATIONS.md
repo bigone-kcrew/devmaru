@@ -191,10 +191,12 @@ Golden 은 회원 컨테이너가 쓰는 개발환경 이미지입니다. **새 
 > - 그래서 갱신 전에 `--check` 로 작업 중인 회원이 없는지 확인하고, 이전 이미지를 지우지 않은 상태에서 진행하세요.
 > - Golden 안의 도구 버전을 직접 고르는 기능은 없습니다(릴리스가 정한 버전).
 
-**회원 컨테이너 관련 설정·동작(1.9.0)**
+**회원 컨테이너 관련 설정·동작(1.9.0~)**
 
 - **회원의 `sftp`·`scp` 는 개발환경(컨테이너) 안에서 돕니다**(`member-shell --sftp` → 컨테이너의 `sftp-server`). 보이는 경로는 `/workspace`·`/home/<ID>` 이고 컨테이너가 꺼져 있으면 안 됩니다. `sftp-server` 가 없는 옛 Golden 컨테이너면 «개발환경 갱신이 필요합니다» 로 실패하는데, sshd 가 subsystem 의 stderr 를 버리므로 회원 화면에는 **«Connection closed» 로만** 보입니다 → `member-update-all` 로 재생성하세요.
-- `DEV_CAP_DROP_NET_RAW`(`/opt/<접두어>/config/dev-container.env`, **기본 0 = 끔**): 1 이면 회원 컨테이너·canary 를 `--cap-drop NET_RAW` 로 만듭니다(재생성 때 적용). 지금 Golden 의 `/usr/bin/ping` 에는 파일 capability(`cap_net_raw=ep`)가 있어 **1 로 켜면 ping 이 실행되지 않고** `DEV_PING_GROUP_RANGE` 로도 보완되지 않습니다. 켜려면 Golden 에서 `setcap -r /usr/bin/ping` 을 먼저 해야 합니다(다음 릴리스 과제). 켜면 `golden canary` 가 이 한계를 «INFO» 로 알려 줍니다.
+- `DEV_CAP_DROP_NET_RAW`(`/opt/<접두어>/config/dev-container.env`): 1 이면 회원 컨테이너·canary 를 `--cap-drop NET_RAW` 로 만듭니다(재생성 때 적용) — 컨테이너 root 를 얻어도 AF_PACKET 으로 ARP 를 속이지 못하게 하는 한 겹입니다. **1.9.1 부터 신규 설치는 1(제거)**, 키가 없는 기존 서버는 0(제거 안 함)으로 보고, `update` 는 이 파일을 다시 쓰지 않으므로 기존 서버의 동작은 바뀌지 않습니다(1.9.0 신규 설치는 `0` 이 적혀 있음).
+  - 기존 서버에서 켜려면: 먼저 `update` 와 `member-update-all` 로 회원 컨테이너를 **Golden 1.3.1 이상**으로 만든 뒤 `DEV_CAP_DROP_NET_RAW=1` 을 적고 `member-update-all` 로 다시 만듭니다. Golden 1.3.0 이하는 `/usr/bin/ping` 에 파일 capability(`cap_net_raw=ep`)가 있어 NET_RAW 를 빼면 회원 ping 이 실행되지 않습니다(1.3.1 은 이를 빼고 비특권 ICMP 소켓 — 컨테이너 `net.ipv4.ping_group_range`, Docker 기본 `0 2147483647` — 으로 ping 합니다). `golden canary` 는 NET_RAW 설정과 같은 조건으로 돌고, ping 이 안 되면 FAIL 입니다.
+  - 되돌리기: 값을 0 으로 바꾸거나 줄을 지우고 `member-update-all`.
 
 ### 루트 서비스(PostgreSQL · n8n · SFTPGo · Kordoc …) 업데이트
 
@@ -240,7 +242,7 @@ sudo <접두어>-geo refresh [--from-dir <폴더>] [--plan]   # 목록 갱신(�
 - 스니펫 `/etc/caddy/<접두어>-geo.caddy` 는 `caddy validate` 통과 때만 반영하고 실패하면 되돌립니다. 새 목록의 대역 수가 직전보다 30% 넘게 줄면 갱신을 거부합니다. `doctor` 가 목록 30일 초과·스니펫 불일치를 경고합니다.
 - **오프라인 서버**: 다른 곳에서 `delegated-{apnic,arin,ripencc,lacnic,afrinic}-extended-latest` 5개 파일을 받아 폴더에 두고 `refresh --from-dir` 로 불러옵니다.
 - 이 기능을 넣기 전에 만든 멤버 사이트 블록에는 import 가 없어 제한이 적용되지 않습니다(`status` 가 경고) — `<접두어>-site-caddy remove <ID>` 후 `add <ID>`.
-- **앱·Paseo 직접 연결 주소에도 같은 웹 제한이 걸립니다**(1.9.0, 기본). 앱·Paseo 만 풀려면 `site.env` 에 `GEO_APPS=0`(사이트·포털 제한은 그대로). 앱 블록은 `<접두어>-app-sync`(1분 타이머)가 다시 쓰고, Paseo 블록은 `member-update-all` 때 또는 `sudo <접두어>-paseo-caddy-sync` 를 실행할 때 다시 써집니다(킷은 `paseo-caddy-sync` 타이머를 켜지 않습니다).
+- **앱·Paseo 직접 연결 주소에도 같은 웹 제한이 걸립니다**(1.9.0, 기본). 앱·Paseo 만 풀려면 `site.env` 에 `GEO_APPS=0`(사이트·포털 제한은 그대로). 앱 블록은 `<접두어>-app-sync`(1분 타이머)가 다시 쓰고, Paseo 블록은 `update`·설치의 마지막 점검 단계(1.9.1~), `member-update-all` 때, 또는 `sudo <접두어>-paseo-caddy-sync` 를 실행할 때 다시 써집니다(킷은 `paseo-caddy-sync` 타이머를 켜지 않습니다).
 - 한계: RIR 할당 기준이라 «실제 위치» 가 아닙니다. VPN·프록시·로밍·CDN 은 우회·오차가 있으니 접근 통제의 유일한 수단으로 쓰지 마세요. 앞단 프록시(`trusted_proxies`)가 있으면 판정이 어긋날 수 있습니다. 실제 국가별 접속 시험은 하지 못했습니다.
 
 ### 서버 전체(B) — SSH·SFTP 등 (접속 불가 위험: 콘솔 접근을 먼저 확보하세요)
@@ -345,8 +347,32 @@ sudo <접두어>-help            # 관리 명령 요약
 ### 선택 모듈: 크롤링·스캔 방어 `crawlguard`
 스캐너·과도한 크롤링을 막는 선택 모듈(기본 꺼짐). 켜면 **monitor(기록만)** 로 시작하고 72시간 뒤 사람이 `sudo <접두어>-crawlguard mode enforce` 로 올립니다. 켜기·끄기·한도·면제·주의점: [CRAWLGUARD.md](CRAWLGUARD.md).
 
-### 호스트 uid 1000 이 회원일 때 `<접두어>-uid-move plan`
-파일 서비스(SFTPGo)는 uid 1000 으로 돌기 때문에 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근합니다(`doctor` 가 경고). `sudo <접두어>-uid-move plan [<회원ID>]` 는 대상·새 uid 후보·바꿀 파일 수·실행 중 프로세스를 **읽기 전용으로** 보여 줍니다(1.9.0 에는 uid 를 실제로 옮기는 apply 가 없습니다).
+### 호스트 uid 1000 이 회원일 때 `<접두어>-uid-move`
+파일 서비스(SFTPGo)는 uid 1000 으로 돌기 때문에 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근합니다(`doctor` 가 경고).
+1. `sudo <접두어>-uid-move plan [<회원ID>]` — 대상·새 uid 후보·트리별 바꿀 파일 수·프로세스(컨테이너 밖 포함)·컨테이너 상태·최근 백업(읽기 전용).
+2. `sudo <접두어>-backup-run` (최근 24시간 백업이 없으면 apply 가 경고합니다).
+3. `sudo <접두어>-uid-move apply <회원ID> [--uid N]` — 계획을 다시 보여 주고 **회원 ID 를 다시 입력해야** 실행합니다(`--yes` 없음). 거부(rc 2): 컨테이너 밖에 그 uid 프로세스(SSH 세션·rootless docker — `loginctl terminate-user <ID>` 로 끝냄), 개발환경 tmux 작업 중, 새 uid 없음·사용 중.
+   - 순서: 이 회원 개발환경 정지(`running`·`restarting` 모두) → 바꿀 파일 목록 기록(`/home/<ID>`·`users/<ID>`·`nvme/members/<ID>`·crontab·메일, uid·gid 1000 인 항목) → `usermod`·`groupmod` → 목록 파일 소유 변경(링크를 따라가지 않음) → uid 1000 을 `<접두어>-files` 로 선점 → `access apply --all` → 개발환경 재생성·시작.
+   - 정지 뒤에는 **컨테이너 밖**(호스트 pid 공간, cgroup 이 docker 가 아닌) 프로세스만 다시 셉니다 — `usermod` 를 막는 것은 호스트 프로세스뿐이고(shadow 4.17 실측) 다른 컨테이너 안 프로세스는 막지 않습니다. 그래서 같은 uid 1000 으로 도는 sftpgo 등 **다른 컨테이너는 멈추지 않습니다**. 정지 사이에 SSH 로그인 등으로 컨테이너 밖 프로세스가 생기면 바꾸지 않고 멈춥니다(개발환경은 다시 시작).
+   - Samba 모듈이 있으면 `usermod` 직후(apply·rollback 모두) Samba idmap 캐시를 자동으로 비웁니다(`net -s /srv/<접두어>/samba/smb.conf cache flush`) — 캐시에 옛 uid 가 남으면 회원 Samba 로그인이 `NT_STATUS_LOGON_FAILURE` 가 됩니다. 실패해도 멈추지 않고 경고만 내니, 그때는 같은 명령을 직접 실행하세요.
+   - **이 회원만** 개발환경이 재생성되는 동안 멈춥니다. `shared` 의 uid 1000 파일은 바꾸지 않습니다(SFTPGo 업로드와 구분 불가 — 개수만 출력). 그래서 이 회원은 공용 sticky 폴더의 옛 파일을 지우지 못하게 됩니다.
+   - 기록: `/var/lib/<접두어>/uid-move/<시각>/`(`meta.json`·`files.jsonl`, 0700). 중간에 실패하면 그 자리에서 멈추고 되돌리기 명령을 출력합니다.
+4. 되돌리기(apply **직후에만** 권장): `sudo <접두어>-uid-move rollback /var/lib/<접두어>/uid-move/<시각>` — 회원 ID 재입력. `<접두어>-files` 를 지우고 uid·gid 를 1000 으로, 기록된 파일 소유를 원래대로 되돌린 뒤 개발환경을 재생성합니다. apply 뒤 새로 생긴 파일은 새 uid 로 남습니다(개수를 알려 줍니다).
+   - **한계: rollback 뒤 개발환경은 뜨지 않을 수 있습니다.** Golden 이미지 안에 이미 uid 1000 사용자가 있어, 호스트 uid 가 1000 인 회원의 개발환경은 `useradd: UID 1000 is not unique` 로 초기화에 실패하고 Restarting 을 반복합니다(VM 실측 — 그래서 uid 1000 회원은 처음부터 개발환경이 정상이 아닙니다). rollback 은 시작할 때 이를 경고하고(회원 ID 재입력으로 계속), 재생성이 실패하거나 컨테이너가 `running` 이 아니면 실패(rc 1)로 알리되 **호스트 uid·파일 소유 복원은 유지**합니다(`meta.json` 의 `rollback_owner_restored`·`rollback_container`). 개발환경을 다시 쓰려면 새 uid 로 `apply` 를 다시 해야 합니다.
+5. Samba 모듈: 회원 네트워크 드라이브 접속을 시험하세요(tdbsam 이 uid 를 어떻게 다루는지 실서버에서 확인하지 못했습니다).
+
+### 회원 폴더 최상위 root 소유(5B) `<접두어>-users-lock`
+1.9.1 부터 **새로 설치한 서버**는 `/srv/<접두어>/users/<ID>` 최상위가 `root:<접두어> 2750` 이고(회원·SFTPGo 는 읽기·통과만), 회원은 `workspace`·`agent-config`·`tmp`·`home-cache` **안쪽**에만 씁니다. 회원이 SFTPGo·Samba·rootless docker 로 `workspace` 를 이름 바꾸거나 링크로 바꿔치는 경로를 막습니다. 파일 서비스(웹·SFTP)와 Samba 드라이브의 첫 화면은 `workspace` 입니다. `site.env` 의 `USERS_TOP_ROOT=1` 이 표시입니다.
+
+**기존 서버는 업데이트가 바꾸지 않습니다.** 적용하려면:
+1. `sudo <접두어>-users-lock plan` — 바꿀 회원 수, 최상위에 남은 회원 파일 수, SFTPGo·Samba 변경(읽기 전용).
+2. 회원에게 안내: 웹 파일·SFTP·네트워크 드라이브의 첫 화면이 `workspace` 로 바뀌고, 최상위에 있던 파일은 그대로 남지만 이름 바꾸기·삭제가 안 됩니다(옮기는 법: [ACCESS.md](ACCESS.md#최상위에-남은-파일)).
+3. `sudo <접두어>-users-lock apply` — 계획을 다시 보여 주고 확인 문구 **`users-lock`** 을 입력해야 실행합니다(`--yes` 없음). SFTPGo 가 켜져 있어야 합니다(꺼져 있으면 바꾸지 않고 멈춤).
+   - 순서: 기록(바꾸기 전 소유·모드·`getfacl`, `site.env`·`smb.conf` 사본) → `USERS_TOP_ROOT=1` → Samba `[homes]` 경로 → 회원마다 «SFTPGo 홈 → 최상위 잠금» (진행 `[i/n]`). 한 회원에서 실패하면 그 자리에서 멈추고 되돌리기 명령을 출력합니다.
+   - 실행 중인 개발환경·tmux 는 멈추지 않습니다(컨테이너에는 최상위가 마운트되지 않음). 이미 연결된 Samba 드라이브는 다시 연결해야 새 경로가 보일 수 있습니다.
+4. 되돌리기: `sudo <접두어>-users-lock rollback /var/lib/<접두어>/users-lock/<시각>` — 최상위 소유·ACL·모드, SFTPGo 홈, Samba 경로, `USERS_TOP_ROOT` 를 기록대로 되돌립니다.
+
+`sudo <접두어>-users-lock enforce` 는 `USERS_TOP_ROOT=1` 인 서버에서 어긋난 것만(이관·복원이 되살린 회원 소유 최상위, SFTPGo 홈) 확인 없이 다시 맞춥니다. 업데이트(20 단계)가 매번 부르며, `USERS_TOP_ROOT=1` 이 아니면 아무것도 하지 않습니다. `doctor` 는 회원 소유 최상위 개수와 최상위에 남은 회원 파일 개수를 경고합니다.
 
 ---
 

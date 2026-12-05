@@ -67,12 +67,13 @@ IFS= read -r PASSWORD < "$PASSWORD_FILE"
 
 SFTPGO_KEY=""; [[ $NO_SFTPGO -eq 1 ]] || SFTPGO_KEY="$(cat "$SFTPGO_KEY_FILE")"
 SHARED_RO=0; grep -qx 'SHARED_DEFAULT=ro' /etc/@@PFX@@/site.env 2>/dev/null && SHARED_RO=1   # 접근 정책: ro 면 /shared 는 읽기만
+HOME_SUB=""; grep -qx 'USERS_TOP_ROOT=1' /etc/@@PFX@@/site.env 2>/dev/null && HOME_SUB=/workspace   # 5B: 최상위가 root 소유면 SFTPGo 홈은 workspace
 
 PAYLOAD="$(
   jq -n \
     --arg username "$USERNAME" \
     --rawfile password "$PASSWORD_FILE" \
-    --arg home "/srv/users/$USERNAME" \
+    --arg home "/srv/users/$USERNAME$HOME_SUB" \
     --arg sharedro "$SHARED_RO" \
     '{
       status: 1,

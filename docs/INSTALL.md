@@ -385,7 +385,8 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | 접속 허용 국가 제한(웹·서버 전체) | `sudo <접두어>-geo plan web kr` 로 미리 보고 `sudo <접두어>-geo set web kr`(또는 웹 관리 화면 «접속 지역»). SSH 포함 서버 전체는 `plan server kr` → `set server kr` → 새 SSH 접속 확인 후 `confirm server`(콘솔 접근 확보 필수). 설치 때는 제한하지 않습니다. → [운영 가이드](OPERATIONS.md#접속-지역-제한) |
 | 첫 설정을 끝냈는지 확인 | `sudo <접두어>-setup-check` (✅ 완료 · ⬜ 할 일 · ⚠ 문제 · ❔ 수동 확인, 읽기 전용) |
 | 크롤링·스캔 방어(선택 모듈 `crawlguard`, 기본 꺼짐) 상태 | `sudo <접두어>-crawlguard status` (읽기 전용) — 켜면 monitor(기록만)로 시작. → [크롤링 방어](CRAWLGUARD.md) |
-| 호스트 uid 1000 이 회원인지 확인 | `sudo <접두어>-uid-move plan` (읽기 전용 계획만, 옮기는 apply 는 없음) |
+| 호스트 uid 1000 이 회원인지 확인·옮기기 | `sudo <접두어>-uid-move plan` (읽기 전용) → `apply <회원ID>`(회원 ID 재입력) · `rollback <기록>` |
+| 회원 폴더 최상위 root 소유(5B, 기존 서버) | `sudo <접두어>-users-lock plan` → `apply`(확인 문구 `users-lock`) · `rollback <기록>`. 새 설치는 처음부터 적용 |
 
 ---
 

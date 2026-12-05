@@ -115,6 +115,30 @@ sudo <접두어>-access verify                         # 5) 실제 계정으로 
 
 ---
 
+## 회원 폴더 최상위 (1.9.1, 5B)
+
+| | 새로 설치한 서버 · `users-lock apply` 뒤 (`USERS_TOP_ROOT=1`) | 그 전(기존 서버) |
+|---|---|---|
+| `users/<ID>` 최상위 | `root:<접두어> 2750`, ACL `u:<ID>:r-x`·`u:1000:r-x`(SFTPGo)·정책 그룹, 마스크 `r-x` | 회원 소유, `u:<ID>:rwx`·`u:1000:rwx` |
+| 하위(`workspace`·`agent-config`·`tmp`·`home-cache`) | 회원 소유 — 회원은 이 **안쪽**에만 씁니다 | 같음 |
+| 파일 서비스(SFTPGo) 홈 | `users/<ID>/workspace` | `users/<ID>` |
+| Samba `[homes]` | `users/%S/workspace` | `users/%S` |
+
+`<접두어>-access apply` 는 최상위의 **소유자**를 보고 권한을 정합니다(root 소유면 `r-x`, 회원 소유면 예전 `rwx`) — 기존 서버에서 `access apply` 가 권한을 몰래 바꾸지 않습니다. 기존 서버 적용·되돌리기: [OPERATIONS.md](OPERATIONS.md#회원-폴더-최상위-root-소유5b-접두어-users-lock).
+
+### 최상위에 남은 파일
+`users-lock apply` 는 최상위에 있던 회원 파일·폴더를 **옮기지 않습니다**(누구 것인지·어디로 옮길지는 사람이 정할 일이라). 바뀐 뒤 회원은 그 파일의 내용은 고칠 수 있지만 이름 바꾸기·삭제는 못 합니다. `doctor` 가 개수를 알려 줍니다. 회원과 합의한 뒤 관리자가 옮깁니다(내용은 열어 보지 않습니다):
+```bash
+ID=<회원ID>; D=/srv/<접두어>/users/$ID; M=$D/workspace/_moved-$(date +%Y%m%d)
+sudo find "$D" -mindepth 1 -maxdepth 1 ! -name workspace ! -name agent-config ! -name tmp ! -name home-cache -printf '%f\n'   # 이름만 확인
+sudo install -d -o "$ID" -g <접두어> -m 2750 "$M"
+sudo find "$D" -mindepth 1 -maxdepth 1 ! -name workspace ! -name agent-config ! -name tmp ! -name home-cache -exec mv -n -t "$M" -- {} +
+sudo <접두어>-access apply "$ID"
+```
+옮긴 파일은 소유자가 그대로(회원)라 회원이 `workspace/_moved-<날짜>/` 에서 정리할 수 있습니다.
+
+---
+
 ## 알아 두세요 (한계)
 
 - **컨테이너 안에서도 정책이 적용됩니다.**

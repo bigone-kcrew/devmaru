@@ -137,7 +137,12 @@ fi
 mkdir -p "$USER_ROOT" "$WORKSPACE"
 
 echo "[4/7] Applying ownership and permissions..."
-chown -R "$USERNAME:$AI_GROUP" "$USER_ROOT"
+if grep -qx 'USERS_TOP_ROOT=1' /etc/@@PFX@@/site.env 2>/dev/null; then   # 5B: 최상위는 root, 하위만 회원
+  chown -h "root:$AI_GROUP" "$USER_ROOT"
+  find "$USER_ROOT" -mindepth 1 -exec chown -h "$USERNAME:$AI_GROUP" {} +
+else
+  chown -R "$USERNAME:$AI_GROUP" "$USER_ROOT"
+fi
 chmod 2750 "$USER_ROOT"
 chmod 2750 "$WORKSPACE"
 

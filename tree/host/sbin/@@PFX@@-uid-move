@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-# @@PFX@@-uid-move — 호스트 uid 1000 이 «회원» 일 때의 계획(읽기 전용). 1.9.0 은 plan 만 있다(apply·rollback 은 대상 서버가 확인된 뒤의 별도 릴리스).
-#   @@PFX@@-uid-move plan [<회원ID>] [--json]   uid 1000 의 주인·옮길 때의 새 uid 후보·트리별 바꿀 파일 수·실행 중 프로세스·컨테이너 상태를 출력한다. 아무것도 바꾸지 않는다.
+# @@PFX@@-uid-move — 호스트 uid 1000 이 «회원» 일 때 그 회원의 uid 를 옮긴다(설계 4 안 A).
+#   @@PFX@@-uid-move plan [<회원ID>] [--json]    읽기 전용: uid 1000 의 주인·새 uid 후보·트리별 바꿀 파일 수·프로세스·컨테이너 상태
+#   @@PFX@@-uid-move apply <회원ID> [--uid N]     계획을 보여 준 뒤 관리자가 회원 ID 를 다시 입력해야 실행(--yes 없음). 기록: /var/lib/@@PFX@@/uid-move/<시각>/
+#   @@PFX@@-uid-move rollback <기록 폴더>          apply 기록으로 되돌린다(회원 ID 재입력). apply 직후에만 권장 — 그 사이 새로 생긴 파일은 새 uid 로 남는다.
+#     한계: Golden 이미지 안에 uid 1000 사용자가 있어 호스트 uid 1000 인 회원의 개발환경은 뜨지 못한다(useradd: UID 1000 is not unique) — rollback 은 호스트 uid·소유만 되돌리고, 개발환경은 다시 apply 해야 뜬다
 # 배경: 파일 서비스(SFTPGo)는 uid 1000 으로 돌고 회원 폴더 ACL 이 그 uid 에 읽기·쓰기를 준다. 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근한다(doctor 가 경고).
-# 파일 «내용» 은 읽지 않는다(stat 만). 회원 이름은 대상 회원 한 명만 출력한다.
-# 종료 코드: 0 계획 출력(대상 없음 포함) · 2 사용법·root 아님.   시험용 환경변수: UIDMOVE_UID(기본 1000)·UIDMOVE_PASSWD·UIDMOVE_GROUP·UIDMOVE_LOGIN_DEFS·UIDMOVE_ROOT(경로 접두)·UIDMOVE_PROC·UIDMOVE_DOCKER·UIDMOVE_NOROOT=1
-import json, os, re, subprocess, sys, time
+# apply 순서(실패하면 그 자리에서 멈추고 되돌리기 명령을 출력): ① 사전 거부(호스트 프로세스·tmux·새 uid 없음) ② 이 회원 개발환경 정지(running·restarting). usermod 를 막는 것은 호스트 pid 공간의 프로세스뿐이라(shadow 4.17 실측: 다른 컨테이너 안은 막지 않음)
+#   정지 뒤 «컨테이너 밖» 프로세스만 다시 센다 — sftpgo 등 다른 컨테이너(같은 uid 1000)는 멈추지 않는다
+#   ③ 새 uid(useradd 범위의 빈 값, gid 도 같은 값) ④ 바꿀 파일 목록 기록(/home·users·nvme/members·crontab·메일) ⑤ usermod·groupmod + 목록 파일 소유 변경
+#   ⑥ shared 의 uid 1000 파일은 바꾸지 않음(개수만) ⑦ uid 1000 을 서비스 계정으로 선점 · 접근 정책 재적용 · 개발환경 재생성. Samba(tdbsam)는 VM 에서 확인할 항목.
+# 소유 변경은 신뢰 폴더에서 한 단계씩 O_NOFOLLOW 로 연 fd 기준(lchown) — 회원이 중간 폴더를 링크로 바꿔쳐도 링크 밖을 바꾸지 않는다. 파일 «내용» 은 읽지 않는다.
+# 종료 코드: 0 정상(대상 없음 포함) · 1 중간 실패(되돌리기 안내) · 2 사용법·root 아님·사전 거부·ID 불일치 · 75 다른 정비 작업 중
+# 시험용 환경변수: UIDMOVE_UID(기본 1000)·UIDMOVE_PASSWD·UIDMOVE_GROUP·UIDMOVE_LOGIN_DEFS·UIDMOVE_ROOT(경로 접두)·UIDMOVE_PROC·UIDMOVE_DOCKER·UIDMOVE_NOROOT=1
+#   ·UIDMOVE_FAKE_CHOWN(파일: 소유 변경 대신 «경로\tuid\tgid» 를 기록)
+import fcntl, json, os, re, subprocess, sys, time
 
 PFX = "@@PFX@@"
 E = os.environ
@@ -14,6 +23,8 @@ PASSWD, GROUP = E.get("UIDMOVE_PASSWD", "/etc/passwd"), E.get("UIDMOVE_GROUP", "
 LOGIN_DEFS, PROC, DOCKER = E.get("UIDMOVE_LOGIN_DEFS", "/etc/login.defs"), E.get("UIDMOVE_PROC", "/proc"), E.get("UIDMOVE_DOCKER", "/usr/bin/docker")
 P = lambda p: ROOT + p
 USERS, SHARED = P(f"/srv/{PFX}/users"), P(f"/srv/{PFX}/shared")
+REC_BASE = P(f"/var/lib/{PFX}/uid-move")
+NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def read(p):
@@ -29,7 +40,11 @@ def passwd_rows():   # [(이름, uid, gid)]
     return out
 
 
-def group_ids(): return {int(l.split(":")[2]) for l in read(GROUP).splitlines() if l.count(":") >= 3 and l.split(":")[2].isdigit()}
+def group_rows():    # [(이름, gid)]
+    return [(l.split(":")[0], int(l.split(":")[2])) for l in read(GROUP).splitlines() if l.count(":") >= 3 and l.split(":")[2].isdigit()]
+
+
+def group_ids(): return {g for _, g in group_rows()}
 
 
 def site_get(key):
@@ -43,48 +58,83 @@ def login_defs(key, default):
     return int(m.group(1)) if m else default
 
 
+def uid_range(): return max(login_defs("UID_MIN", 1000), 1001), login_defs("UID_MAX", 60000)
+
+
 def new_uid_candidate(rows):
     """useradd 와 같은 범위(UID_MIN~UID_MAX)에서 uid 와 gid 가 «둘 다» 비어 있는 첫 값(1000 은 건너뜀)."""
     used = {u for _, u, _ in rows} | group_ids() | {g for _, _, g in rows}
-    for n in range(max(login_defs("UID_MIN", 1000), 1001), login_defs("UID_MAX", 60000) + 1):
+    lo, hi = uid_range()
+    for n in range(lo, hi + 1):
         if n not in used: return n
     return None
 
 
-def count_tree(top, uid):
-    """top 아래(같은 파일시스템만) uid 나 gid 가 uid 인 항목 수 — 링크는 따라가지 않는다. 없으면 None."""
-    if not os.path.isdir(top) or os.path.islink(top): return None
-    dev, n = os.lstat(top).st_dev, 0
+def iter_tree(top, uid):
+    """top 아래(같은 파일시스템만) uid 나 gid 가 uid 인 항목의 (상대경로, uid, gid) — 링크는 따라가지 않는다(링크 자체는 포함). top 자신은 상대경로 ""."""
+    st = os.lstat(top); dev = st.st_dev
+    if st.st_uid == uid or st.st_gid == uid: yield "", st.st_uid, st.st_gid
     for dp, dns, fns in os.walk(top, followlinks=False):
-        dns[:] = [d for d in dns if not os.path.ismount(os.path.join(dp, d)) and os.lstat(os.path.join(dp, d)).st_dev == dev]
-        for name in dns + fns:
-            try: st = os.lstat(os.path.join(dp, name))
+        keep = []
+        for d in dns:
+            try: s = os.lstat(os.path.join(dp, d))
             except OSError: continue
-            if st.st_uid == uid or st.st_gid == uid: n += 1
-    try: st = os.lstat(top); n += (st.st_uid == uid or st.st_gid == uid)
-    except OSError: pass
-    return n
+            if s.st_dev == dev and not os.path.ismount(os.path.join(dp, d)): keep.append(d)
+        dns[:] = keep
+        for name in dns + fns:
+            try: s = os.lstat(os.path.join(dp, name))
+            except OSError: continue
+            if s.st_uid == uid or s.st_gid == uid: yield os.path.relpath(os.path.join(dp, name), top), s.st_uid, s.st_gid
 
 
-def procs_with_uid(uid):
+def count_tree(top, uid):
+    """top 아래 uid 나 gid 가 uid 인 항목 수. 폴더가 없거나 링크면 None."""
+    if not os.path.isdir(top) or os.path.islink(top): return None
+    return sum(1 for _ in iter_tree(top, uid))
+
+
+def procs_with_uid(uid, host_only=False):
+    """uid(실제·유효)로 도는 프로세스 수. host_only: 컨테이너(cgroup 에 docker·containerd) 안 프로세스는 빼고 센다 — rootless dockerd·SSH 세션 등."""
     n = 0
     try: pids = [d for d in os.listdir(PROC) if d.isdigit()]
     except OSError: return None
     for d in pids:
         m = re.search(r"^Uid:\s+(\d+)\s+(\d+)", read(f"{PROC}/{d}/status"), re.M)
-        if m and uid in (int(m.group(1)), int(m.group(2))): n += 1
+        if not (m and uid in (int(m.group(1)), int(m.group(2)))): continue
+        if host_only and re.search(r"docker|containerd|libpod", read(f"{PROC}/{d}/cgroup")): continue
+        n += 1
     return n
 
 
+def docker(*a, timeout=120):
+    try: return subprocess.run([DOCKER, *a], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired): return None
+
+
 def container_state(member):
-    try: r = subprocess.run([DOCKER, "inspect", "-f", "{{.State.Status}}", f"dev-{member}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-    except (OSError, subprocess.TimeoutExpired): return "확인 못 함"
+    r = docker("inspect", "-f", "{{.State.Status}}", f"dev-{member}", timeout=30)
+    if r is None: return "확인 못 함"
     return r.stdout.decode().strip() if r.returncode == 0 else "없음"
+
+
+def tmux_sessions(member, uid, gid):
+    """실행 중 개발환경 안 회원의 tmux 세션 수(member-tmux-status 와 같은 방식). 확인 못 하면 None."""
+    # docker exec <컨테이너> setpriv … — 컨테이너 안에서 도는 setpriv(호스트 uid 전환 아님)
+    r = docker("exec", f"dev-{member}", "setpriv", f"--reuid={uid}", f"--regid={gid}", "--init-groups", "--", "env", f"HOME=/home/{member}",
+               f"USER={member}", f"LOGNAME={member}", "tmux", "list-sessions", "-F", "#S", timeout=30)
+    if r is None: return None
+    return len([l for l in r.stdout.decode().splitlines() if l.strip()]) if r.returncode == 0 else 0
 
 
 def backup_age_hours():
     try: return round((time.time() - os.stat(P(f"/var/lib/{PFX}/backup-last.status")).st_mtime) / 3600, 1)
     except OSError: return None
+
+
+def trees(member):
+    """바꿀 트리(이름 → 신뢰 폴더, 상대 시작점). 단일 파일(crontab·메일)은 root 소유 상위 폴더를 신뢰 폴더로 쓴다."""
+    return {"home": (P(f"/home/{member}"), ""), "users": (f"{USERS}/{member}", ""), "nvme": (P(f"/srv/{PFX}/nvme/members/{member}"), ""),
+            "cron": (P("/var/spool/cron/crontabs"), member), "mail": (P("/var/mail"), member)}
 
 
 def plan(want):
@@ -104,28 +154,279 @@ def plan(want):
              "other": f"uid {UID} 은 회원이 아닌 계정({owner})입니다 — 계정이 회원이 아닌지 확인하세요. 이 도구의 대상이 아님"}
     if kind != "member": d["note"] = notes[kind]; return d
     gid = next(g for n, _, g in rows if n == owner)
-    trees = {"home": P(f"/home/{owner}"), "users": f"{USERS}/{owner}", "nvme": P(f"/srv/{PFX}/nvme/members/{owner}")}
-    d.update(action="plan", target=owner, new_uid=new_uid_candidate(rows), gid_is_uid=(gid == UID),
-             files={k: count_tree(v, UID) for k, v in trees.items()},
-             shared_files=count_tree(SHARED, UID), host_processes=procs_with_uid(UID), container=container_state(owner), backup_age_hours=backup_age_hours(),
-             note="계획만 있습니다 — 1.9.0 에는 apply·rollback 이 없습니다. 이 서버가 대상이면 회원을 새로 만들어 옮기거나(데이터 이전) 다음 릴리스를 기다리세요")
+    t = trees(owner)
+    d.update(action="plan", target=owner, new_uid=new_uid_candidate(rows), gid=gid, gid_is_uid=(gid == UID),
+             files={k: count_tree(t[k][0], UID) for k in ("home", "users", "nvme")},
+             shared_files=count_tree(SHARED, UID), host_processes=procs_with_uid(UID), host_only_processes=procs_with_uid(UID, True),
+             container=container_state(owner), backup_age_hours=backup_age_hours(),
+             note=f"옮기려면: sudo {PFX}-uid-move apply {owner} (계획을 다시 보여 주고 회원 ID 를 다시 입력해야 실행)")
     return d
+
+
+def print_plan(d):
+    print(f"== {PFX}-uid-move plan (읽기 전용)\nuid {d['uid']}: {d['owner_kind']}" + (f" — {d['note']}" if d["action"] == "none" else ""))
+    if d["action"] != "plan": return
+    f = d["files"]; cnt = lambda v: "폴더 없음" if v is None else f"{v}개"
+    print(f"대상 회원: {d['target']}  (옮길 새 uid·gid 후보: {d['new_uid']})\n바꿀 파일 수(uid·gid {d['uid']} 인 항목): /home {cnt(f['home'])} · users {cnt(f['users'])} · nvme/members {cnt(f['nvme'])}"
+          f"\n공용(shared)의 uid {d['uid']} 파일: {cnt(d['shared_files'])} — 옮겨도 바뀌지 않습니다(SFTPGo 업로드와 구분 불가)\n"
+          f"uid {d['uid']} 로 도는 호스트 프로세스: {d['host_processes']}개(컨테이너 안 프로세스 포함, 컨테이너 밖 {d['host_only_processes']}개)\n컨테이너 dev-{d['target']}: {d['container']}\n"
+          f"최근 백업: {'기록 없음' if d['backup_age_hours'] is None else str(d['backup_age_hours']) + '시간 전'}\n{d['note']}")
+
+
+# ---- 변경(apply·rollback) ----
+class Stop(Exception):
+    def __init__(self, msg, rc=1): super().__init__(msg); self.rc = rc
+
+
+def maint_lock(name):
+    """정비 락(maint-lib.sh 와 같은 파일·재진입 규칙). 다른 작업이 잡고 있으면 75."""
+    held = "@@PFX_UP@@_MAINT_HELD"
+    if E.get(held): return None
+    path = E.get("@@PFX_UP@@_MAINT_LOCK", f"/run/{PFX}-maintenance.lock")
+    try: fh = open(path, "a+")
+    except OSError: print(f"경고: 정비 락 파일을 열 수 없어 락 없이 진행합니다: {path}", file=sys.stderr); return None
+    try: fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: raise Stop(f"다른 정비 작업이 실행 중이라 '{name}' 을 시작하지 않습니다(상태: sudo {PFX}-maintenance status)", 75)
+    fh.seek(0); fh.truncate(); fh.write(f"{name} pid={os.getpid()} since={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n"); fh.flush()
+    E[held] = name
+    return fh
+
+
+def run(*cmd):
+    r = subprocess.run(list(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode: raise Stop(f"{' '.join(cmd)} 실패: {r.stdout.decode(errors='replace').strip()[-300:]}")
+
+
+def lchown_below(top, rel, uid, gid):
+    """top(신뢰 폴더)에서 rel 의 상위 폴더를 한 단계씩 O_NOFOLLOW 로 열고 마지막 항목을 lchown. 없으면 False, 중간이 링크면 OSError."""
+    if E.get("UIDMOVE_FAKE_CHOWN"):
+        with open(E["UIDMOVE_FAKE_CHOWN"], "a") as fh: fh.write(f"{os.path.join(top, rel) if rel else top}\t{uid}\t{gid}\n")
+        return True
+    fd = os.open(top, NOFOLLOW_DIR)
+    try:
+        if not rel: os.fchown(fd, uid, gid); return True
+        parts = rel.split("/")
+        for c in parts[:-1]:
+            nfd = os.open(c, NOFOLLOW_DIR, dir_fd=fd); os.close(fd); fd = nfd
+        try: os.chown(parts[-1], uid, gid, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError: return False
+        return True
+    finally: os.close(fd)
+
+
+def chown_list(recs, pick):
+    """recs 의 각 항목을 pick(rec) → (uid, gid) 로. 반환: (바꾼 수, 없어진 수, 링크라 건너뛴 수)"""
+    done = gone = skipped = 0
+    for r in recs:
+        try: ok = lchown_below(r["t"], r["r"], *pick(r))
+        except FileNotFoundError: ok = False
+        except OSError: skipped += 1; continue
+        if ok: done += 1
+        else: gone += 1
+    return done, gone, skipped
+
+
+def ask_id(member, what):
+    print(f"\n{what} 계속하려면 회원 ID 를 다시 입력하세요: ", end="", flush=True)
+    try: ans = sys.stdin.readline().strip()
+    except OSError: ans = ""
+    if ans != member: raise Stop("입력한 ID 가 대상 회원과 달라 중단했습니다(바뀐 것 없음)", 2)
+
+
+def save_meta(rec, meta):
+    tmp = f"{rec}/meta.json.new"
+    with open(tmp, "w") as fh: json.dump(meta, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, f"{rec}/meta.json")
+
+
+def recreate(member, start):
+    """개발환경 재생성(새 AI_UID): 컨테이너 삭제 → dev-container-create → (전에 돌고 있었으면) 시작."""
+    if container_state(member) not in ("없음", "확인 못 함"):
+        r = docker("rm", "-f", f"dev-{member}")
+        if r is None or r.returncode: raise Stop(f"dev-{member} 삭제 실패")
+    run(P(f"/opt/{PFX}/scripts/{PFX}-dev-container-create"), member)
+    if start:
+        r = docker("start", f"dev-{member}")
+        if r is None or r.returncode: raise Stop(f"dev-{member} 시작 실패")
+
+
+def samba_cache_flush():
+    """Samba idmap 캐시(gencache, 7일)에 SID→옛 uid 가 남으면 uid 변경 뒤 회원 Samba 로그인이 NT_STATUS_LOGON_FAILURE(«getpwuid(옛 uid) failed», VM 실측).
+    smb.conf 가 있으면 net cache flush 를 한 번. 실패해도 멈추지 않고 경고·수동 명령만. 반환: None(Samba 없음)·"ok"·"failed" """
+    conf = P(f"/srv/{PFX}/samba/smb.conf")
+    if not os.path.exists(conf): return None
+    try: rc = subprocess.run(["net", "-s", conf, "cache", "flush"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode
+    except (OSError, subprocess.TimeoutExpired): rc = -1
+    if rc == 0: print("  Samba idmap 캐시 비움(net cache flush)"); return "ok"
+    print(f"  경고: Samba idmap 캐시를 비우지 못했습니다 — 회원 Samba 로그인이 실패하면 직접: sudo net -s {conf} cache flush")
+    return "failed"
+
+
+def access_apply():
+    r = subprocess.run([P(f"/usr/local/sbin/{PFX}-access"), "apply", "--all"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode: print(f"  경고: 접근 정책 재적용 실패 — sudo {PFX}-access apply --all 을 다시")
+
+
+UP = ("running", "restarting")   # 정지할 상태(restarting 도 프로세스가 되살아날 수 있다)
+
+
+def precheck(member, uid, gid):
+    """사전 거부: 컨테이너 밖 프로세스(rootless docker·SSH 세션 등) · tmux 작업 중."""
+    hp = procs_with_uid(uid, True)
+    if hp: raise Stop(f"호스트(컨테이너 밖)에 uid {uid} 프로세스 {hp}개가 있습니다(SSH 세션·rootless docker 등) — 끝낸 뒤 다시(예: sudo loginctl terminate-user {member})", 2)
+    if container_state(member) == "running":
+        t = tmux_sessions(member, uid, gid)
+        if t: raise Stop(f"회원이 개발환경에서 tmux 세션 {t}개로 작업 중입니다 — 끝난 뒤 다시(sudo {PFX}-member-tmux-status)", 2)
+
+
+def stop_container(member, uid):
+    """이 회원 개발환경만 정지(running·restarting). 정지 뒤 컨테이너 밖 프로세스(plan·사전 거부와 같은 procs_with_uid(uid, True))가 남으면 중단.
+    다른 컨테이너(sftpgo 등, 이미지 기본 uid 1000) 안 프로세스는 usermod 를 막지 않으므로 세지도 멈추지도 않는다."""
+    was = container_state(member)
+    if was in UP:
+        r = docker("stop", f"dev-{member}")
+        if r is None or r.returncode: raise Stop(f"dev-{member} 정지 실패")
+        print(f"  개발환경 dev-{member} 정지(이전 상태 {was})")
+    left = procs_with_uid(uid, True)
+    if left:
+        if was in UP: docker("start", f"dev-{member}")
+        raise Stop(f"개발환경을 멈춰도 컨테이너 밖에 uid {uid} 프로세스 {left}개가 남아 있어 중단했습니다(바뀐 것 없음)", 1)
+    return was
+
+
+def apply(member, want_uid):
+    d = plan(member); print_plan(d)
+    if d["action"] != "plan": raise Stop(d["note"] or "대상이 아닙니다", 2)
+    rows = passwd_rows(); gid = d["gid"]; gmove = d["gid_is_uid"]
+    new = d["new_uid"] if want_uid is None else want_uid
+    lo, hi = uid_range()
+    if new is None: raise Stop("쓸 수 있는 새 uid 가 없습니다(UID_MIN~UID_MAX)", 2)
+    if want_uid is not None and (not lo <= new <= hi or new in {u for _, u, _ in rows} or (gmove and new in group_ids())):
+        raise Stop(f"--uid {new} 을(를) 쓸 수 없습니다(범위 {lo}~{hi} 밖이거나 uid{'·gid' if gmove else ''} 사용 중)", 2)
+    precheck(member, UID, gid)
+    ba = d["backup_age_hours"]
+    if ba is None or ba > 24: print(f"경고: 최근 24시간 안의 백업 기록이 없습니다({'기록 없음' if ba is None else str(ba) + '시간 전'}) — 먼저 sudo {PFX}-backup-run 을 권장")
+    print(f"\n바꿀 것: {member} uid {UID} → {new}" + (f", gid {UID} → {new}" if gmove else "") + f". 개발환경이 재생성되는 동안 이 회원만 작업이 멈춥니다.")
+    ask_id(member, "되돌리기 어려운 작업입니다.")
+    lock = maint_lock(f"uid-move apply {member}")
+    precheck(member, UID, gid)   # 확인을 기다리는 사이 바뀌었을 수 있다
+    rec = f"{REC_BASE}/{time.strftime('%Y%m%d-%H%M%S')}"
+    if os.path.exists(rec): rec += f"-{os.getpid()}"
+    os.makedirs(REC_BASE, mode=0o700, exist_ok=True); os.makedirs(rec, mode=0o700)
+    meta = {"member": member, "old_uid": UID, "old_gid": gid, "new_uid": new, "new_gid": new if gmove else gid, "gid_moved": gmove,
+            "container_was": None, "files_account_created": False, "steps": []}
+    step = lambda s: (meta["steps"].append(s), save_meta(rec, meta))
+    save_meta(rec, meta)
+    print(f"기록: {rec}")
+    try:
+        meta["container_was"] = stop_container(member, UID); step("stopped")
+        n = 0
+        with open(f"{rec}/files.jsonl", "w") as fh:
+            for k, (top, rel) in trees(member).items():
+                base = os.path.join(top, rel) if rel else top
+                if not os.path.lexists(base) or (not rel and (os.path.islink(top) or not os.path.isdir(top))): continue
+                if rel:   # 단일 파일
+                    s = os.lstat(base)
+                    if s.st_uid == UID or s.st_gid == UID: fh.write(json.dumps({"t": top, "r": rel, "u": s.st_uid, "g": s.st_gid}) + "\n"); n += 1
+                    continue
+                for r, u, g in iter_tree(top, UID):
+                    fh.write(json.dumps({"t": top, "r": r, "u": u, "g": g}) + "\n"); n += 1
+                print(f"  목록: {k} 기록")
+        print(f"  바꿀 항목 {n}개 기록(files.jsonl)"); step("listed")
+        run("usermod", "-u", str(new), member); step("usermod")
+        sc = samba_cache_flush()
+        if sc: meta["samba_cache_flush"] = sc; step("samba-cache")
+        if gmove: run("groupmod", "-g", str(new), member); step("groupmod")
+        recs = [json.loads(l) for l in open(f"{rec}/files.jsonl")]
+        done, gone, skipped = chown_list(recs, lambda r: (new if r["u"] == UID else r["u"], new if (gmove and r["g"] == UID) else r["g"]))
+        print(f"  소유 변경 {done}개" + (f" · 그 사이 없어진 {gone}개" if gone else "") + (f" · 중간 폴더가 링크라 건너뛴 {skipped}개" if skipped else "")); step("chown")
+        print(f"  공용(shared)의 uid {UID} 파일 {d['shared_files'] or 0}개는 바꾸지 않았습니다(이 회원은 sticky 폴더의 옛 파일을 지우지 못합니다)")
+        if not any(u == UID for _, u, _ in passwd_rows()):
+            run("useradd", "-u", str(UID), "-r", "-M", "-N", "-s", "/usr/sbin/nologin", f"{PFX}-files")
+            meta["files_account_created"] = True; step("files-account")
+            print(f"  uid {UID} 을 서비스 계정 {PFX}-files 로 선점")
+        access_apply(); step("access")
+        recreate(member, meta["container_was"] in UP); step("container")
+        if os.path.exists(P(f"/srv/{PFX}/samba/smb.conf")):
+            print(f"  확인 필요(Samba): tdbsam 이 uid 를 어떻게 저장하는지 확인 못 함 — 회원이 네트워크 드라이브에 접속되는지 시험하고, 안 되면 sudo pdbedit -s /srv/{PFX}/samba/smb.conf -L -v -u {member}")
+        meta["done"] = True; save_meta(rec, meta)
+    except Stop as e:
+        raise Stop(f"{e} — 여기까지 바뀐 것: {', '.join(meta['steps']) or '없음'}. 되돌리기: sudo {PFX}-uid-move rollback {rec}", e.rc)
+    print(f"완료: {member} uid {UID} → {new}. 되돌리기(직후에만 권장): sudo {PFX}-uid-move rollback {rec}")
+    del lock
+
+
+def rollback(path):
+    rec = os.path.realpath(path)
+    if not (rec.startswith(os.path.realpath(REC_BASE) + "/") and os.path.isfile(f"{rec}/meta.json")): raise Stop(f"uid-move 기록 폴더가 아닙니다({REC_BASE}/<시각>): {path}", 2)
+    meta = json.load(open(f"{rec}/meta.json")); member, old, new = meta["member"], meta["old_uid"], meta["new_uid"]
+    rows = passwd_rows(); cur = next((u for n, u, _ in rows if n == member), None)
+    if cur is None: raise Stop(f"계정 {member} 이(가) 없습니다", 2)
+    print(f"== {PFX}-uid-move rollback {rec}\n{member}: 지금 uid {cur} → {old}" + (f", gid {meta['new_gid']} → {meta['old_gid']}" if meta["gid_moved"] else ""))
+    holder = next((n for n, u, _ in rows if u == old and n != member), None)
+    if holder and not (meta["files_account_created"] and holder == f"{PFX}-files"): raise Stop(f"uid {old} 을(를) 다른 계정({holder})이 쓰고 있어 되돌릴 수 없습니다", 2)
+    cur_gid = next(g for n, _, g in rows if n == member)
+    precheck(member, cur, cur_gid)
+    print(f"경고: Golden 이미지 안에 uid {old} 사용자가 이미 있어, 호스트 uid 가 {old} 인 회원의 개발환경은 뜨지 못할 수 있습니다(useradd: UID {old} is not unique → Restarting 반복).\n"
+          f"      rollback 은 호스트 uid·파일 소유를 되돌리지만, 개발환경은 새 uid 로 다시 apply 해야 뜹니다(sudo {PFX}-uid-move apply {member}).")
+    ask_id(member, "uid 를 되돌립니다.")
+    lock = maint_lock(f"uid-move rollback {member}")
+    precheck(member, cur, cur_gid)
+    was = stop_container(member, cur)
+    if holder: run("userdel", holder); print(f"  서비스 계정 {holder} 삭제(uid {old} 비움)")
+    if cur != old: run("usermod", "-u", str(old), member)
+    if meta["gid_moved"] and next((g for n, g in group_rows() if n == member), None) == meta["new_gid"]: run("groupmod", "-g", str(meta["old_gid"]), member)
+    sc = samba_cache_flush()
+    if sc: meta["rollback_samba_cache_flush"] = sc; save_meta(rec, meta)
+    recs = [json.loads(l) for l in open(f"{rec}/files.jsonl")] if os.path.exists(f"{rec}/files.jsonl") else []
+    done, gone, skipped = chown_list(recs, lambda r: (r["u"], r["g"]))
+    print(f"  소유 되돌림 {done}개" + (f" · 없어진 {gone}개" if gone else "") + (f" · 링크라 건너뛴 {skipped}개" if skipped else ""))
+    left = sum(count_tree(t, new) or 0 for k, (t, rel) in trees(member).items() if not rel)
+    if left: print(f"  경고: 기록에 없는 uid {new} 항목 {left}개(apply 뒤 새로 생긴 파일)는 그대로입니다 — 회원 파일이면 chown -h {old} 로 직접")
+    meta["rollback_owner_restored"] = {"done": done, "gone": gone, "skipped": skipped}; meta["rolled_back"] = time.strftime("%Y%m%d-%H%M%S"); save_meta(rec, meta)
+    access_apply()
+    # 개발환경 재생성은 Golden 의 uid 1000 사용자와 겹쳐 실패할 수 있다 — 실패해도 위의 호스트 복원(기록됨)은 그대로 두고 안내만 한다
+    err = None
+    try:
+        recreate(member, (meta.get("container_was") or was) in UP)
+        if (meta.get("container_was") or was) in UP:
+            time.sleep(float(E.get("UIDMOVE_START_WAIT", "10")))
+            st = container_state(member)
+            if st != "running": err = f"dev-{member} 가 {st} 상태입니다"
+    except Stop as e: err = str(e)
+    meta["rollback_container"] = "ok" if err is None else f"failed: {err}"; save_meta(rec, meta)
+    if err:
+        raise Stop(f"개발환경 재생성 실패({err}). 호스트 uid {old}·파일 소유 복원은 끝났고 그대로 둡니다(기록: {rec}/meta.json). "
+                   f"Golden 이미지의 uid {old} 사용자와 겹쳐 개발환경이 뜨지 못한 것일 수 있습니다 — 개발환경은 새 uid 로 다시 apply 해야 뜹니다: sudo {PFX}-uid-move apply {member}", 1)
+    print("완료: 되돌렸습니다")
+    del lock
+
+
+USAGE = f"사용: {PFX}-uid-move plan [<회원ID>] [--json] | apply <회원ID> [--uid N] | rollback <기록 폴더>"
+ID_RE = r"[a-z][a-z0-9_-]{0,31}"
 
 
 def main(argv):
     js = "--json" in argv; a = [x for x in argv if x != "--json"]
-    if not a or a[0] != "plan" or len(a) > 2 or (len(a) == 2 and not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", a[1])):
-        print(f"사용: {PFX}-uid-move plan [<회원ID>] [--json]", file=sys.stderr); return 2
+    want_uid = None
+    if "--uid" in a:
+        i = a.index("--uid")
+        if i + 1 >= len(a) or not a[i + 1].isdigit(): print(USAGE, file=sys.stderr); return 2
+        want_uid = int(a[i + 1]); del a[i:i + 2]
+    ok = (a and ((a[0] == "plan" and len(a) <= 2 and (len(a) == 1 or re.fullmatch(ID_RE, a[1])) and want_uid is None)
+                 or (a[0] == "apply" and len(a) == 2 and re.fullmatch(ID_RE, a[1]) and not js)
+                 or (a[0] == "rollback" and len(a) == 2 and want_uid is None and not js)))
+    if not ok: print(USAGE, file=sys.stderr); return 2
     if os.geteuid() != 0 and not E.get("UIDMOVE_NOROOT"): print("root 권한이 필요합니다(sudo)", file=sys.stderr); return 2
-    d = plan(a[1] if len(a) == 2 else None)
-    if js: print(json.dumps(d, ensure_ascii=False)); return 0
-    print(f"== {PFX}-uid-move plan (읽기 전용)\nuid {d['uid']}: {d['owner_kind']}" + (f" — {d['note']}" if d["action"] == "none" else ""))
-    if d["action"] == "plan":
-        f = d["files"]; cnt = lambda v: "폴더 없음" if v is None else f"{v}개"
-        print(f"대상 회원: {d['target']}  (옮길 새 uid·gid 후보: {d['new_uid']})\n바꿀 파일 수(uid·gid {d['uid']} 인 항목): /home {cnt(f['home'])} · users {cnt(f['users'])} · nvme/members {cnt(f['nvme'])}"
-              f"\n공용(shared)의 uid {d['uid']} 파일: {cnt(d['shared_files'])} — 옮겨도 바뀌지 않습니다(SFTPGo 업로드와 구분 불가)\n"
-              f"uid {d['uid']} 로 도는 호스트 프로세스: {d['host_processes']}개(컨테이너 안 프로세스 포함)\n컨테이너 dev-{d['target']}: {d['container']}\n"
-              f"최근 백업: {'기록 없음' if d['backup_age_hours'] is None else str(d['backup_age_hours']) + '시간 전'}\n{d['note']}")
+    if a[0] == "plan":
+        d = plan(a[1] if len(a) == 2 else None)
+        if js: print(json.dumps(d, ensure_ascii=False))
+        else: print_plan(d)
+        return 0
+    try:
+        apply(a[1], want_uid) if a[0] == "apply" else rollback(a[1])
+    except Stop as e:
+        print(f"실패: {e}", file=sys.stderr); return e.rc
     return 0
 
 

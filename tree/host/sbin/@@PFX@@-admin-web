@@ -107,7 +107,7 @@ button.icon svg{width:1.1rem;height:1.1rem}
 .sun{display:none}:root[data-theme=dark] .sun{display:block}:root[data-theme=dark] .moon{display:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sun{display:block}:root:not([data-theme=light]) .moon{display:none}}
 header nav button{height:2.25rem;padding:0 .8rem}
-form.inline{display:inline}form.narrow{max-width:26rem;padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type{margin-top:0}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
+form.inline{display:inline}form.narrow{max-width:26rem}form.narrow,form.wide2{padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type{margin-top:0}form.wide2{max-width:52rem}form.wide2 .cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem 1.75rem;align-items:start}form.wide2 .cols>div>:first-child{margin-top:0}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
 .msg{padding:.7rem .9rem;border-radius:calc(var(--radius) - 2px);background:hsl(var(--muted));border:1px solid hsl(var(--border));margin:0 0 1rem;font-size:.9rem}
 .msg.warn{border-color:hsl(var(--warn)/.5);background:hsl(var(--warn)/.09)}
 .msg.err{border-color:hsl(var(--destructive)/.5);background:hsl(var(--destructive)/.07);color:hsl(var(--destructive))}
@@ -142,7 +142,7 @@ details.act form{padding:.2rem 1rem 1rem;max-width:30rem}details.act.danger summ
 @keyframes blink{50%{opacity:0}}
 .secret{display:block;font-size:1.15rem;padding:.9rem 1.1rem;color:hsl(var(--term-fg));background:hsl(var(--term-bg));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);user-select:all;word-break:break-all}
 .secret:before{content:"$ ";color:hsl(var(--term-prompt))}
-@media (max-width:34rem){header{flex-direction:column;align-items:flex-start;gap:.3rem}.card{margin:1.5rem auto;padding:1.25rem}h1{font-size:1.4rem}dl.kv{grid-template-columns:1fr}dl.kv dt{border-bottom:0;padding-bottom:0}dl.kv dd{padding-top:.15rem}}
+@media (max-width:34rem){header{flex-direction:column;align-items:flex-start;gap:.3rem}.card{margin:1.5rem auto;padding:1.25rem}h1{font-size:1.4rem}dl.kv{grid-template-columns:1fr}dl.kv dt{border-bottom:0;padding-bottom:0}dl.kv dd{padding-top:.15rem}form.wide2 .cols{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 """
 JS = r"""
@@ -869,13 +869,13 @@ def geo_server_body(token, sv, splan, lock):
         if isinstance(pr, str): out += msg(pr, True)
     if lock or pend: return out + (msg("확정 대기 중에는 서버 전체 변경 폼을 숨깁니다. 위 배너에서 확정하거나 되돌리세요.") if pend else msg("대역 목록 갱신·정비 작업 중에는 서버 전체 변경 폼을 숨깁니다."))
     cur = mode or "world"
-    out += ('<h3>서버 전체 변경</h3><form method="post" action="/geo/server-plan" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="' + E(token) + '">'
-            '<label for="gs-mode">모드</label><select id="gs-mode" name="mode">' + "".join(f'<option value="{E(k)}"{" selected" if k == cur else ""}>{E(v)}</option>' for k, v in GEO_MODES.items()) + "</select>"
-            '<label for="gs-cc">한국 외 허용 국가(«한국 + 선택 국가» 일 때만, 쉼표로 구분, 예: JP,US)</label><input id="gs-cc" name="countries" maxlength="120" autocomplete="off">'
-            '<label for="gs-ssh">SSH 로 접속할 내 IP</label><input id="gs-ssh" name="ssh_ip" maxlength="45" autocomplete="off" placeholder="예: 203.0.113.7">'
+    out += ('<h3>서버 전체 변경</h3><form method="post" action="/geo/server-plan" autocomplete="off" class="wide2"><input type="hidden" name="csrf" value="' + E(token) + '">'
+            '<div class="cols"><div><label for="gs-mode">모드</label><select id="gs-mode" name="mode">' + "".join(f'<option value="{E(k)}"{" selected" if k == cur else ""}>{E(v)}</option>' for k, v in GEO_MODES.items()) + "</select>"
+            '<label for="gs-cc">한국 외 허용 국가(«한국 + 선택 국가» 일 때만, 쉼표로 구분, 예: JP,US)</label><input id="gs-cc" name="countries" maxlength="120" autocomplete="off"></div>'
+            '<div><label for="gs-ssh">SSH 로 접속할 내 IP</label><input id="gs-ssh" name="ssh_ip" maxlength="45" autocomplete="off" placeholder="예: 203.0.113.7">'
             '<label class="opt"><input type="checkbox" name="same_ip" value="1"> 위 칸을 비웠다면: 지금 브라우저 IP 와 SSH 로 접속하는 IP 가 같다고 확인함</label>'
+            '<label for="gs-tmo">확정 제한 시간(초, 30~900)</label><input id="gs-tmo" name="timeout" value="300" maxlength="3" inputmode="numeric" autocomplete="off"></div></div>'
             '<p class="hint">브라우저(이 화면)를 여는 IP 와 SSH 로 접속하는 IP 는 다를 수 있습니다(예: 브라우저는 집 와이파이, SSH 는 다른 회선). 좁히는 변경은 두 IP 가 모두 새 허용 집합에 있어야만 적용됩니다.</p>'
-            '<label for="gs-tmo">확정 제한 시간(초, 30~900)</label><input id="gs-tmo" name="timeout" value="300" maxlength="3" inputmode="numeric" autocomplete="off">'
             '<p class="hint">좁히는 변경은 적용 뒤 이 시간 안에 확정하지 않으면 자동으로 되돌아갑니다(웹 기본 300초). 넓히는 변경·해제는 즉시 반영됩니다.</p>'
             '<button type="submit" class="secondary">미리보기</button></form>')
     if isinstance(splan, dict):
@@ -937,9 +937,9 @@ def geo_body(token, st, jj, plan=None, note="", sv=None, splan=None):
     if active: out += msg("대역 목록 갱신이 진행 중입니다. 브라우저를 닫아도 계속 돕니다. 끝나기 전에는 설정을 바꿀 수 없습니다.")
     if lock: return out + srv
     out += ("<h2>모드 변경</h2>"
-            f'<form method="post" action="/geo/plan" autocomplete="off" class="narrow"><input type="hidden" name="csrf" value="{E(token)}">'
+            f'<form method="post" action="/geo/plan" autocomplete="off" class="wide2"><input type="hidden" name="csrf" value="{E(token)}"><div class="cols"><div>'
             + "".join(f'<label class="opt"><input type="radio" name="mode" value="{E(k)}"{" checked" if k == (st.get("mode") if isinstance(st, dict) else None) else ""}> {E(v)}</label>' for k, v in GEO_MODES.items()) +
-            '<label for="geo-cc">한국 외 허용 국가(«한국 + 선택 국가» 일 때만, 쉼표로 구분, 예: JP,US)</label><input id="geo-cc" name="countries" maxlength="120" autocomplete="off">'
+            '</div><div><label for="geo-cc">한국 외 허용 국가(«한국 + 선택 국가» 일 때만, 쉼표로 구분, 예: JP,US)</label><input id="geo-cc" name="countries" maxlength="120" autocomplete="off"></div></div>'
             '<p class="hint">국가코드는 ISO 3166 대문자 2자입니다. «미리보기» 는 아무것도 바꾸지 않고, 바꾼 뒤에도 지금 보고 있는 내 접속이 허용되는지 먼저 보여 줍니다.</p>'
             '<button type="submit" class="secondary">미리보기</button></form>')
     if isinstance(plan, dict):

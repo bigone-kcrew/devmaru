@@ -82,7 +82,8 @@ sudo <접두어>-migrate import 묶음.mig --passfile /root/migrate.pass --apply
 
 ## 한계와 미검증
 
-- **호스트 uid 1000 이 회원인 서버**: 파일 서비스(SFTPGo, uid 1000)의 ACL 이 그 회원 권한과 같아져 전원 데이터에 접근할 수 있습니다(`doctor` 가 경고). `sudo <접두어>-uid-move plan` 이 대상 회원·옮길 때의 새 uid 후보·바꿀 파일 수를 보여 줍니다(읽기 전용, 1.9.0 에는 apply 없음).
+- **호스트 uid 1000 이 회원인 서버**: 파일 서비스(SFTPGo, uid 1000)의 ACL 이 그 회원 권한과 같아져 전원 데이터에 접근할 수 있습니다(`doctor` 가 경고). `sudo <접두어>-uid-move plan` 으로 확인하고 `apply <회원ID>` 로 옮깁니다(회원 ID 재입력, 기록 `/var/lib/<접두어>/uid-move/<시각>/`, `rollback <기록>` 으로 되돌림 — [OPERATIONS.md](OPERATIONS.md#호스트-uid-1000-이-회원일-때-접두어-uid-move)).
+- **회원 폴더 최상위 소유(5B)**: 복원·이관으로 `users/<ID>` 최상위가 회원 소유로 돌아오면, `USERS_TOP_ROOT=1` 서버에서는 `sudo <접두어>-users-lock enforce`(업데이트 때도 자동)가 다시 잠급니다. `users-lock apply`·`enforce` 의 변경은 `/var/lib/<접두어>/users-lock/<시각>/` 기록으로 `sudo <접두어>-users-lock rollback <기록>` 하면 되돌아갑니다.
 
 **한계(설계상 하지 않는 것)**
 

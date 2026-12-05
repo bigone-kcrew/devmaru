@@ -642,6 +642,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && install -d /opt/@@PFX@@ && echo "os-update ${OS_UPDATE_DATE}" > /opt/@@PFX@@/os-update.txt
 
+# [kit 1.3.1] ping 파일 capability 제거 — 회원 컨테이너의 NET_RAW 제거(DEV_CAP_DROP_NET_RAW=1)와 함께 쓴다. ping 은 비특권 ICMP 소켓으로 동작한다.
+RUN if [ -n "$(getcap /usr/bin/ping)" ]; then setcap -r /usr/bin/ping; fi \
+    && command -v getcap >/dev/null && test -z "$(getcap /usr/bin/ping)"
+
 ENTRYPOINT ["/usr/local/bin/@@PFX@@-entrypoint"]
 
 STOPSIGNAL SIGTERM

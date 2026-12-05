@@ -248,7 +248,7 @@ if [[ $WORKSPACE_OTHERS = read ]]; then
 fi
 
 # 회원 컨테이너 권한: DEV_CAP_DROP_NET_RAW=1 이면 NET_RAW 제거 — 컨테이너 root 를 얻어도 AF_PACKET(ARP 독살)을 못 쓰게 한다.
-# 기본 0(제거 안 함): Golden 의 /usr/bin/ping 에 파일 capability(cap_net_raw=ep)가 있어 제거하면 ping 이 실행되지 않는다. 켜기 전에 Golden 에서 setcap -r /usr/bin/ping.
+# 키가 없으면 0(제거 안 함 — 옛 서버 동작 유지), 신규 설치는 1. Golden 1.3.0 이하는 /usr/bin/ping 에 파일 capability 가 있어 1 이면 ping 이 실행되지 않는다(1.3.1 부터 없음).
 CAP_ARGS=()
 [[ "${DEV_CAP_DROP_NET_RAW:-0}" != 1 ]] || CAP_ARGS+=(--cap-drop NET_RAW)
 [[ -z "${DEV_PING_GROUP_RANGE:-}" ]] || CAP_ARGS+=(--sysctl "net.ipv4.ping_group_range=${DEV_PING_GROUP_RANGE}")

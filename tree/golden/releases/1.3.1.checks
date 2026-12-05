@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 이 Golden 회차 전용 검증 — `@@PFX@@-golden rc` 가 RC 이미지 태그를 인자로 호출한다(실패하면 비-0).
 # 파일 이름은 <Golden 버전>.checks 이고 실행 권한이 있어야 한다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고친다.
-# 1.3.0: 기대값(버전·Core 개수)은 Dockerfile ARG·게이트에서 읽는다 — 이 파일에 버전을 적지 않는다.
-#   다른 Dockerfile 로 보려면: sudo DF=<경로> /opt/@@PFX@@/images/dev/releases/1.3.0.checks <이미지>
+# 1.3.0~: 기대값(버전·Core 개수)은 Dockerfile ARG·게이트에서 읽는다 — 이 파일에 버전을 적지 않는다.
+# 1.3.1: ping 의 파일 capability 제거(NET_RAW 없는 회원 컨테이너에서 ping) 확인을 더했다.
+#   다른 Dockerfile 로 보려면: sudo DF=<경로> /opt/@@PFX@@/images/dev/releases/1.3.1.checks <이미지>
 IMG="${1:?이미지 태그를 달라}"
 DF=${DF:-/opt/@@PFX@@/images/dev/Dockerfile}
 [ -r "$DF" ] || { echo "  FAIL  Dockerfile 을 읽을 수 없다: $DF"; exit 1; }
@@ -65,6 +66,11 @@ echo "$sn" | grep -q "button \"확인\"" && echo ab-button
 timeout 30 agent-browser screenshot /tmp/s.png >/dev/null 2>&1; [ "$(stat -c %s /tmp/s.png 2>/dev/null || echo 0)" -gt 2000 ] && echo ab-screenshot
 timeout 20 agent-browser close >/dev/null 2>&1; true' 2>&1)
 for k in ab-hangul ab-button ab-screenshot; do grep -qx "$k" <<<"$ab" && ok "agent-browser $k" || no "agent-browser $k"; done
+
+echo "=== ping: 파일 capability 없음 · NET_RAW 없이 회원 권한으로 동작(1.3.1)"
+chk "/usr/bin/ping 에 파일 capability 없음" 'command -v getcap >/dev/null && [ -z "$(getcap /usr/bin/ping)" ]'
+pg=$(docker run --rm --cap-drop NET_RAW --user ubuntu --entrypoint bash "$IMG" -c 'ping -c1 -W2 127.0.0.1 >/dev/null 2>&1 && echo ping-ok; cat /proc/sys/net/ipv4/ping_group_range' 2>&1)
+grep -qx ping-ok <<<"$pg" && ok "ping 127.0.0.1 (--cap-drop NET_RAW, 비-root)" || no "ping (--cap-drop NET_RAW, 비-root)" "$(tr '\n' ' ' <<<"$pg" | cut -c1-160)"
 
 # Paseo 0.19 도구는 업스트림 기본 «켬» 이다. 이미지는 도구 설정 키를 쓰지 않는다(롤백 안전) — 새 홈은 키 없음, 회원이 끈 값은 기동 뒤에도 그대로.
 echo "=== Paseo 도구 설정을 이미지가 건드리지 않음(새 홈) · 회원이 끈 값 보존 — 실제 entrypoint·데몬 기동"

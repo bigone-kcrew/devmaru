@@ -74,13 +74,22 @@ acc_tree() {  # <폴더> <그룹권한> <default 그룹권한> <kind>
   ACC_FACL_PREFIX="ionice -c3 nice -n 19" acc_facl "$anc" "$dir" tree "g::$g,d:g::$dg$admd" "g::$gx$admf" .private ".@@PFX@@-access"
 }
 
+# 회원 루트(users/<id>) 최상위 하나의 ACL. 5B(1.9.1): 최상위가 root 소유(신규 설치·<접두어>-users-lock 뒤)면 회원·SFTPGo(u:1000)는 읽기·통과만(r-x, 마스크 r-x → 2750)
+# — 쓰기는 workspace·agent-config·tmp·home-cache «안쪽» 만. 회원 소유(옛 서버)면 예전대로 rwx. 기본 ACL(d:)은 그대로 둔다(root 가 만드는 하위 폴더가 상속).
+acc_member_top() {  # <회원>   (호출 전에 acc_nolink 로 링크가 아님을 확인한다 — users/ 는 root 소유라 회원이 최상위를 바꿔치지 못한다)
+  local u=$1 root="$ACC_USERS/$1" top dtop w=rwx
+  if [[ $WORKSPACE_OTHERS = read ]]; then top='--x'; dtop='---'; else top='---'; dtop='r-x'; fi
+  [[ $(stat -c %u "$root") = 0 ]] && w=r-x
+  acc_facl "$ACC_USERS" "$root" one -m "u::rwx,u:1000:$w,u:$u:$w,g::$top,m::$w,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dtop,d:m::rwx,d:o::---"
+}
+
 # 회원 한 명: users/<id>(루트)와 workspace 의 접근 ACL 을 정책에 맞춘다
 acc_member() {  # <회원> [full=0|1]
-  local u=$1 full=${2:-0} root="$ACC_USERS/$1" ws="$ACC_USERS/$1/workspace" top dtop g dg
+  local u=$1 full=${2:-0} root="$ACC_USERS/$1" ws="$ACC_USERS/$1/workspace" g dg
   [[ -d $root && -d $ws ]] || { echo "  건너뜀: $u (폴더 없음)"; return 0; }
   acc_nolink "$root" && acc_nolink "$ws" || return 0
-  if [[ $WORKSPACE_OTHERS = read ]]; then top='--x'; dtop='---'; g='r-x'; dg='r-x'; else top='---'; dtop='r-x'; g='---'; dg='---'; fi
-  acc_facl "$ACC_USERS" "$root" one -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$top,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dtop,d:m::rwx,d:o::---"
+  if [[ $WORKSPACE_OTHERS = read ]]; then g='r-x'; dg='r-x'; else g='---'; dg='---'; fi
+  acc_member_top "$u"
   acc_facl "$ACC_USERS" "$ws" one -m "u::rwx,u:1000:rwx,u:$u:rwx,g::$g,m::rwx,o::---" -m "d:u::rwx,d:u:1000:rwx,d:u:$u:rwx,d:g::$dg,d:m::rwx,d:o::---"
   # 읽기 허용 시에도 workspace 밖(agent-config·tmp 등)은 닫아 둔다(최상위만)
   [[ $WORKSPACE_OTHERS = read ]] && acc_facl "$ACC_USERS" "$root" children g::--- workspace

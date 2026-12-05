@@ -25,6 +25,8 @@ elif [ "$U1000" != "$ADMIN_USER" ] && [ "$U1000" != "$PFX-files" ]; then echo "�
 # 그래서 그룹 쓰기를 모두 뺀다(예전 2775). 이 단계는 업데이트 때도 다시 돌며 install -d -m 이 기존 폴더의 모드를 고쳐 준다.
 # 쓰기가 필요한 곳은 공용 공간 <S>/shared 뿐이다(회원 공용 · sticky 3775 — 남의 항목은 못 지움. 접근 정책 도구가 정책(rw/ro)에 맞춰 3775/3755 로 다시 맞춘다).
 install -d -o root -g root -m 0755 "$O"
+# 5B(1.9.1): 신규 설치(회원 폴더 상위가 아직 없음)는 회원 폴더 최상위를 root 소유로 운영한다 — site.env 에 USERS_TOP_ROOT=1. 기존 서버는 여기서 바꾸지 않는다(<접두어>-users-lock 으로만)
+[ -d "$S/users" ] || { grep -q '^USERS_TOP_ROOT=' "$SITE_ENV" 2>/dev/null || echo 'USERS_TOP_ROOT=1' >> "$SITE_ENV"; echo "성공: 신규 설치 — 회원 폴더 최상위 root 소유(USERS_TOP_ROOT=1)"; }
 install -d -o root -g "$PFX" -m 2755 "$S" "$S/users" "$S/public" "$S/services"
 install -d -o root -g "$PFX" -m 3775 "$S/shared"
 # 온보딩 폴더: 그룹(회원 포함)이 쓸 수 없다 — 회원이 파일·심볼릭 링크를 심어 root 도구가 엉뚱한 파일을 읽거나 쓰게 하는 것을 막는다(0750, setgid 없음)
@@ -60,6 +62,8 @@ while IFS='|' read -r n s; do
   docker network inspect "$n" >/dev/null 2>&1 || docker network create --subnet "$s" "$n" >/dev/null
   echo "성공: 네트워크 $n ($s)"
 done < <(sed "s/@@PFX@@/$PFX/g" "$KIT/config/networks.list")
+# 5B 교정: USERS_TOP_ROOT=1 인 서버에서 어긋난 회원 폴더 최상위(이관 rsync·복원이 되살린 회원 소유 등)를 다시 잠근다 — 1 이 아니면 아무것도 하지 않는다. 기록은 /var/lib/<접두어>/users-lock/
+[ -x "/usr/local/sbin/$PFX-users-lock" ] && { "/usr/local/sbin/$PFX-users-lock" enforce || echo "경고: 회원 폴더 최상위 교정 실패 — sudo $PFX-users-lock plan 으로 확인"; }
 # 접근 정책 초기 적용(공유 공간 /shared/workspaces·회원 목록 만들기). 정책은 site.env 의 WORKSPACE_OTHERS · SHARED_DEFAULT
 "/usr/local/sbin/$PFX-access" apply --all >/dev/null 2>&1 && echo "성공: 접근 정책 적용(공유 공간 준비)" || echo "경고: 접근 정책 초기 적용 실패 — 설치 뒤 sudo $PFX-access apply --all"
 echo "결과: 통과"

@@ -199,8 +199,10 @@ sudo bash mig-images.sh send --apply   # 이미지(바뀐 것이 있으면)
    ```bash
    sudo install -d -o root -g <접두어> -m 2755 /srv/<접두어> /srv/<접두어>/users /srv/<접두어>/public /srv/<접두어>/services
    sudo install -d -o root -g <접두어> -m 3775 /srv/<접두어>/shared
+   sudo <접두어>-users-lock enforce    # 5B: 신 서버가 1.9.1 새 설치(USERS_TOP_ROOT=1)면 옛 서버에서 따라온 회원 소유 최상위를 다시 잠금(아니면 아무것도 안 함)
    sudo <접두어>-access apply --all
    ```
+   `enforce` 는 이때 SFTPGo 가 아직 꺼져 있어 SFTPGo 홈은 못 고쳤다고 경고합니다 — 아래 «서비스 기동» 뒤 `sudo <접두어>-users-lock enforce` 를 한 번 더 실행하세요(옛 서버의 SFTPGo 레코드는 홈이 `users/<ID>` 라 신 서버에서 `workspace` 로 맞춥니다). 최상위에 따라온 회원 파일은 옮기지 않습니다(`doctor` 가 개수 경고, [ACCESS.md](ACCESS.md#최상위에-남은-파일)).
 6. `sudo bash mig-inventory.sh snapshot` 을 다시 떠서 구 서버 목록과 비교 — 준비 4단계에서 «옮긴다» 로 정한 항목이 다 들어왔는지.
 
 ### 서비스 기동 + 내부 시험 (신 서버 · 아직 이관용 IP · 공개 트래픽 없음)
@@ -329,7 +331,7 @@ sudo bash mig-images.sh send --apply   # 이미지(바뀐 것이 있으면)
 ### 6. uid/gid 는 번호로 옮겨진다
 rsync `--numeric-ids` 는 숫자를 그대로 보존합니다.
 - `caddy`·`docker` 같은 시스템 그룹은 설치 순서에 따라 **서버마다 번호가 다릅니다**. 구 서버의 caddy 그룹 번호가 신 서버에서는 docker 그룹이면, 비밀 폴더가 docker 그룹에 열립니다. 그룹 파일에 `groupmap=caddy`(이름) 를 두면 도구가 번호를 맞춥니다. 옮긴 뒤 `stat` 으로 확인.
-- **옛 서버의 호스트 uid 1000 이 회원이면** 새 서버의 `<접두어>-files`(uid 1000)와 충돌해 `mig-accounts.sh` 가 «uid 불일치» 로 멈출 수 있습니다. 옛 서버에서 `sudo <접두어>-uid-move plan` 으로 먼저 확인하세요(1.9.0 은 읽기 전용 계획만 — 회원 uid 를 옮기는 apply 는 없습니다. 해당 서버가 확인되면 다음 릴리스).
+- **옛 서버의 호스트 uid 1000 이 회원이면** 새 서버의 `<접두어>-files`(uid 1000)와 충돌해 `mig-accounts.sh` 가 «uid 불일치» 로 멈출 수 있습니다. 이관 **전에 옛 서버에서** `sudo <접두어>-uid-move plan` → `apply <회원ID>` 로 그 회원 uid 를 먼저 옮기세요(옛 서버에 1.9.1 이상 킷 필요). 그러면 «uid 불일치» 정지를 피합니다. 옮기는 동안 그 회원 개발환경만 멈추고 sftpgo 등 다른 컨테이너는 멈추지 않습니다. 이관 전 시험 삼아 `rollback` 하면 그 회원 개발환경은 Golden 의 uid 1000 사용자와 겹쳐 뜨지 않을 수 있으니(호스트 uid·소유는 복원됨) 이관 직전에는 rollback 하지 마세요.
 - 회원 UID/GID 는 두 서버에서 **같게** 만듭니다(`mig-accounts.sh` 가 같은 번호로 생성, 다르면 멈춤). 루트리스 도커를 쓰면 `/etc/subuid`·`/etc/subgid` 범위도 같아야 data-root 의 파일 소유가 맞습니다.
 - 회원 루트리스 운영 서비스를 관리자 compose 로 옮겨 통일할 때는, 컨테이너 안 프로세스가 쓰던 **매핑된 uid**(예: subuid 시작 + 컨테이너 uid)를 compose `user:` 로 명시해야 데이터 소유권이 유지됩니다. 이미지는 그 회원의 도커에서 `DOCKER_HOST=… mig-images.sh` 로 옮깁니다.
 

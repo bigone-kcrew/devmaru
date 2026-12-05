@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# @@PFX@@-users-lock — 회원 폴더 최상위(/srv/@@PFX@@/users/<ID>)를 root 소유로 바꾼다(5B, 1.9.1). 신규 설치는 처음부터 이렇게 운영하고(site.env USERS_TOP_ROOT=1),
+# 기존 서버는 update 가 바꾸지 않는다 — 이 도구로만 바꾼다.
+#   plan                    읽기 전용: 바꿀 회원 수·최상위에 남은 회원 파일 수·SFTPGo·Samba 변경·실행 중 개발환경 수
+#   apply                   plan 을 보여 준 뒤 확인 문구 «users-lock» 을 다시 입력해야 실행(--yes 없음)
+#   enforce                 USERS_TOP_ROOT=1 인 서버에서 어긋난 것만 다시 맞춘다(확인 없음 — 20 단계·이관 뒤). 1 이 아니면 아무것도 하지 않는다
+#   rollback <기록 폴더>     apply·enforce 가 남긴 기록(/var/lib/@@PFX@@/users-lock/<시각>/)으로 되돌린다
+# 회원마다 바꾸는 것(이 순서, 실패하면 그 자리에서 멈춤): ① SFTPGo 홈 /srv/users/<ID> → …/workspace(files 모듈) ② 최상위 root:@@PFX@@ · 2750 · ACL(회원·SFTPGo r-x).
+# 서버 전체: site.env USERS_TOP_ROOT=1(맨 먼저 — 그 사이 만든 회원도 같은 방식), Samba [homes] path → users/%S/workspace.
+# 하위 폴더·파일(workspace·agent-config·tmp 와 그 안)과 최상위에 있던 회원 파일은 건드리지 않는다. 컨테이너에는 최상위가 마운트되지 않아 개발환경·tmux 는 멈추지 않는다.
+# 기록(바꾸기 전): meta · tops.tsv(회원·uid gid 모드) · tops.acl(getfacl, 바꾸는 최상위만) · site.env.bak · smb.conf.bak · sftpgo.tsv(회원·옛 홈·새 홈) · log
+# 종료 코드: 0 정상(할 일 없음 포함) · 1 실패(중간에 멈췄으면 되돌리기 명령을 출력) · 2 사용법·root 아님·확인 문구 불일치
+# 시험용 환경변수: ULOCK_ROOT(경로 접두) · ULOCK_LIB(access-lib 폴더) · ULOCK_API · ULOCK_NOROOT=1
+set -uo pipefail
+PFX=@@PFX@@; R=${ULOCK_ROOT:-}
+USERS=$R/srv/$PFX/users; SITE=$R/etc/$PFX/site.env; REC_BASE=$R/var/lib/$PFX/users-lock; SMB=$R/srv/$PFX/samba/smb.conf
+KEY=$R/etc/$PFX/secrets/sftpgo-provisioner-api-key; API=${ULOCK_API:-http://127.0.0.1:8080/api/v2}; LIB=${ULOCK_LIB:-/opt/$PFX/scripts}
+SMB_OLD="    path = /srv/$PFX/users/%S"; SMB_NEW="$SMB_OLD/workspace"
+die(){ echo "실패: $1" >&2; exit "${2:-1}"; }
+usage(){ echo "사용: $PFX-users-lock plan | apply | enforce | rollback <기록 폴더>" >&2; exit 2; }
+CMD=${1:-}; case $CMD in plan|apply|enforce) [ $# = 1 ] || usage;; rollback) [ $# = 2 ] || usage;; *) usage;; esac
+[[ $(id -u) = 0 || -n ${ULOCK_NOROOT:-} ]] || die "root 권한이 필요합니다(sudo)" 2
+# shellcheck disable=SC1090,SC1091
+. "$LIB/$PFX-access-lib.sh"; ACC_SITE=$SITE; USER_ROOT_BASE=$USERS; acc_load
+GID=$(getent group "$PFX" | cut -d: -f3); [ -n "$GID" ] || die "그룹 $PFX 가 없습니다"
+D=""; say(){ echo "$*"; [ -n "$D" ] && echo "$*" >> "$D/log"; return 0; }
+maint(){ [ -r "$LIB/$PFX-maint-lib.sh" ] || return 0; . "$LIB/$PFX-maint-lib.sh"; maint_lock "users-lock $CMD"; }
+flag(){ grep -qx 'USERS_TOP_ROOT=1' "$SITE" 2>/dev/null; }
+set_flag(){  # 1 | 0(줄 삭제)
+  if [ "$1" = 1 ]; then grep -q '^USERS_TOP_ROOT=' "$SITE" && sed -i 's/^USERS_TOP_ROOT=.*/USERS_TOP_ROOT=1/' "$SITE" || echo 'USERS_TOP_ROOT=1' >> "$SITE"
+  else sed -i '/^USERS_TOP_ROOT=/d' "$SITE"; fi; }
+locked(){ [[ $(stat -c '%u %g %a' "$USERS/$1") == "0 $GID 2750" ]]; }
+extras(){ find "$USERS/$1" -mindepth 1 -maxdepth 1 ! -name workspace ! -name agent-config ! -name tmp ! -name home-cache 2>/dev/null | wc -l; }
+
+# SFTPGo API(access-lib acc_sftpgo 와 같은 방식). 결과: SFT_CODE · SFT_BODY
+sft_on(){ [[ -r $KEY ]] && command -v jq >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; }
+sft(){  # <GET|PUT> <회원> [본문]
+  local o; o=$(mktemp)
+  SFT_CODE=$(curl -s -m 10 -o "$o" -w '%{http_code}' -X "$1" -H "X-SFTPGO-API-KEY: $(cat "$KEY")" ${3:+-H 'Content-Type: application/json' -d "$3"} "$API/users/$2") || SFT_CODE=000
+  SFT_BODY=$(cat "$o"); rm -f "$o"; }
+sft_put_home(){  # <회원> <홈> — GET 한 레코드의 home_dir 만 바꿔 PUT
+  sft GET "$1"; [ "$SFT_CODE" = 200 ] || return 1
+  sft PUT "$1" "$(jq -c --arg h "$2" '.home_dir=$h' <<<"$SFT_BODY")"; [ "$SFT_CODE" = 200 ]; }
+
+# 상태 조사 → TOP(바꿀 최상위) · SFTW(«회원 옛홈 새홈») · SFT_STATE(off|ok|unreachable) · SMB_TODO · OK_N · EXTRA · EXTRA_M · NOACC
+scan(){
+  local d u e h; TOP=(); SFTW=(); OK_N=0; EXTRA=0; EXTRA_M=0; NOACC=0; SMB_TODO=0; SFT_STATE=off; MEMBERS=()
+  for d in "$USERS"/*/; do u=${d%/}; u=${u##*/}; [ -d "$USERS/$u" ] && [ ! -L "$USERS/$u" ] || continue
+    id "$u" >/dev/null 2>&1 || { NOACC=$((NOACC+1)); continue; }
+    MEMBERS+=("$u"); if locked "$u"; then OK_N=$((OK_N+1)); else TOP+=("$u"); fi
+    e=$(extras "$u"); [ "$e" = 0 ] || { EXTRA=$((EXTRA+e)); EXTRA_M=$((EXTRA_M+1)); }
+  done
+  [[ -f $SMB ]] && grep -qxF "$SMB_OLD" "$SMB" && SMB_TODO=1
+  if sft_on && [ ${#MEMBERS[@]} -gt 0 ]; then SFT_STATE=ok
+    for u in "${MEMBERS[@]}"; do sft GET "$u"
+      case $SFT_CODE in
+        200) h=$(jq -r '.home_dir // ""' <<<"$SFT_BODY")
+             if [ "$h" = "/srv/users/$u" ]; then SFTW+=("$u $h /srv/users/$u/workspace")
+             elif [ "$h" != "/srv/users/$u/workspace" ]; then say "  경고: $u 의 SFTPGo 홈이 표준이 아니라 건너뜀(직접 확인)"; fi;;
+        404) ;;   # SFTPGo 계정 없는 회원
+        *) SFT_STATE=unreachable; SFTW=(); break;;
+      esac
+    done
+  fi
+}
+running(){ docker ps --filter 'name=^dev-' -q 2>/dev/null | wc -l; }
+show_plan(){
+  echo "== $PFX-users-lock plan (읽기 전용)"
+  echo "현재 방식: $(flag && echo 'USERS_TOP_ROOT=1(최상위 root 소유)' || echo '회원 소유(5B 미적용)')"
+  echo "회원 ${#MEMBERS[@]}명: 이미 root 소유 ${OK_N} · 바꿀 것 ${#TOP[@]}$( [ "$NOACC" = 0 ] || echo " (계정 없는 폴더 ${NOACC}개는 건너뜀)")"
+  echo "최상위에 있는 회원 파일·폴더: ${EXTRA}개(${EXTRA_M}명) — 옮기지 않습니다. 바뀐 뒤 회원은 내용 수정만 되고 이름 바꾸기·삭제는 못 합니다(옮기는 법: docs/ACCESS.md)"
+  case $SFT_STATE in off) echo "SFTPGo: 해당 없음(files 모듈 없음 또는 회원 없음)";; unreachable) echo "SFTPGo: API 에 닿지 않음 — 확인 못 함";;
+    *) echo "SFTPGo 홈 → workspace: ${#SFTW[@]}명(웹 첫 화면이 workspace 가 됩니다)";; esac
+  if [[ ! -f $SMB ]]; then echo "Samba: 해당 없음(smb 모듈 없음)"; elif [ "$SMB_TODO" = 1 ]; then echo "Samba [homes] 경로 → users/%S/workspace(드라이브 첫 화면이 workspace 가 됩니다)"; else echo "Samba: 이미 workspace(또는 사용자 지정 경로)"; fi
+  echo "실행 중 개발환경 $(running)개 — 최상위만 바꾸므로 멈추지 않습니다"
+}
+
+# 실제 변경(apply·enforce 공통). 바꾸기 전에 전부 기록하고, 회원마다 SFTPGo → 최상위 순서로 바꾼다.
+run(){
+  local kind=$1 u i=0 n p old new; local -A SW=()
+  D=$REC_BASE/$(date +%Y%m%d-%H%M%S); [ -e "$D" ] && D=$D-$$
+  install -d -m 0700 "$REC_BASE" && install -d -m 0700 "$D" || die "기록 폴더를 만들 수 없습니다: $D"
+  { echo "kind=$kind"; echo "flag_before=$(flag && echo 1 || echo 0)"; } > "$D/meta"
+  : > "$D/tops.tsv"; : > "$D/sftpgo.tsv"; cp -p "$SITE" "$D/site.env.bak"
+  for u in "${TOP[@]}"; do printf '%s\t%s\n' "$u" "$(stat -c '%u %g %a' "$USERS/$u")" >> "$D/tops.tsv"; done
+  if [ ${#TOP[@]} -gt 0 ]; then getfacl -p "${TOP[@]/#/$USERS/}" > "$D/tops.acl" 2>/dev/null || die "ACL 기록(getfacl) 실패 — 바뀐 것 없음"; fi
+  for p in "${SFTW[@]}"; do set -- $p; SW[$1]="$2 $3"; done
+  say "== $PFX-users-lock $kind — 기록: $D"
+  flag || { set_flag 1; say "  site.env: USERS_TOP_ROOT=1"; }
+  if [ "$SMB_TODO" = 1 ]; then cp -p "$SMB" "$D/smb.conf.bak"
+    sed -i "s#^${SMB_OLD}\$#${SMB_NEW}#" "$SMB" && say "  Samba [homes] path → users/%S/workspace"
+    command -v smbcontrol >/dev/null 2>&1 && { smbcontrol all reload-config >/dev/null 2>&1 || say "  경고: Samba 설정 다시 읽기 실패(새 연결부터 적용)"; }
+  fi
+  local todo=(); declare -A seen=()
+  for u in "${!SW[@]}" "${TOP[@]}"; do [ -n "${seen[$u]:-}" ] || { seen[$u]=1; todo+=("$u"); }; done
+  n=${#todo[@]}
+  for u in "${todo[@]}"; do i=$((i+1))
+    if [ -n "${SW[$u]:-}" ]; then read -r old new <<<"${SW[$u]}"; printf '%s\t%s\t%s\n' "$u" "$old" "$new" >> "$D/sftpgo.tsv"
+      sft_put_home "$u" "$new" || { say "실패: [$i/$n] $u — SFTPGo 홈 변경 실패(HTTP $SFT_CODE). 여기서 멈췄습니다. 되돌리기: sudo $PFX-users-lock rollback $D"; exit 1; }
+    fi
+    if [[ " ${TOP[*]} " == *" $u "* ]]; then p=$USERS/$u
+      acc_nolink "$p" || { say "실패: [$i/$n] $u — 최상위가 링크입니다. 되돌리기: sudo $PFX-users-lock rollback $D"; exit 1; }
+      chown -h "root:$PFX" "$p" && chmod 2750 "$p" && acc_member_top "$u" \
+        || { say "실패: [$i/$n] $u — 최상위 변경 실패. 되돌리기: sudo $PFX-users-lock rollback $D"; exit 1; }
+    fi
+    say "  [$i/$n] $u 완료"
+  done
+  echo "done=1" >> "$D/meta"
+  say "완료: 회원 ${n}명. 되돌리기: sudo $PFX-users-lock rollback $D"
+}
+
+rollback(){
+  local d u st uid gid mode old new rc=0
+  d=$(realpath -e -- "$1" 2>/dev/null) || die "기록 폴더가 없습니다: $1" 2
+  [[ $d == "$(realpath -m -- "$REC_BASE")"/* && -f $d/meta && -f $d/tops.tsv ]] || die "users-lock 기록 폴더가 아닙니다(${REC_BASE}/<시각>): $1" 2
+  maint; D=$d; say "== $PFX-users-lock rollback $d"
+  # 최상위: 소유자 → ACL(getfacl 기록) → 모드. users/ 는 root 소유라 회원이 최상위를 바꿔치지 못한다
+  while IFS=$'\t' read -r u st; do [ -n "$u" ] || continue; read -r uid gid mode <<<"$st"
+    acc_nolink "$USERS/$u" && [ -d "$USERS/$u" ] || { say "  경고: $u 최상위가 없거나 링크라 건너뜀"; rc=1; continue; }
+    chown -h "$uid:$gid" "$USERS/$u" || { say "  경고: $u 소유자 되돌리기 실패"; rc=1; }
+  done < "$d/tops.tsv"
+  if [ -s "$d/tops.acl" ]; then setfacl --restore="$d/tops.acl" || { say "  경고: ACL 되돌리기(setfacl --restore) 실패"; rc=1; }; fi
+  while IFS=$'\t' read -r u st; do [ -n "$u" ] || continue; read -r uid gid mode <<<"$st"
+    [ -d "$USERS/$u" ] && [ ! -L "$USERS/$u" ] || continue
+    chmod "$mode" "$USERS/$u"
+    [[ $(stat -c '%u %g %a' "$USERS/$u") == "$st" ]] && say "  $u 최상위 되돌림" || { say "  경고: $u 최상위가 기록과 다릅니다($(stat -c '%u %g %a' "$USERS/$u") ≠ $st)"; rc=1; }
+  done < "$d/tops.tsv"
+  while IFS=$'\t' read -r u old new; do [ -n "$u" ] || continue
+    sft_on && sft_put_home "$u" "$old" && say "  $u SFTPGo 홈 → $old" || { say "  경고: $u SFTPGo 홈 되돌리기 실패(HTTP ${SFT_CODE:-없음})"; rc=1; }
+  done < "$d/sftpgo.tsv"
+  if [ -f "$d/smb.conf.bak" ] && [ -f "$SMB" ]; then sed -i "s#^${SMB_NEW}\$#${SMB_OLD}#" "$SMB" && say "  Samba [homes] path → users/%S"
+    command -v smbcontrol >/dev/null 2>&1 && smbcontrol all reload-config >/dev/null 2>&1; fi
+  grep -qx 'flag_before=1' "$d/meta" || { set_flag 0; say "  site.env: USERS_TOP_ROOT 제거"; }
+  echo "rolled_back=$(date +%Y%m%d-%H%M%S)" >> "$d/meta"
+  [ "$rc" = 0 ] && say "완료: 되돌렸습니다" || say "일부 실패 — 위 경고를 확인하세요"
+  return "$rc"
+}
+
+case $CMD in
+  plan) scan; show_plan;;
+  apply)
+    maint; scan; show_plan
+    if flag && [ ${#TOP[@]} = 0 ] && [ ${#SFTW[@]} = 0 ] && [ "$SMB_TODO" = 0 ]; then echo "할 일 없음"; exit 0; fi
+    [ "$SFT_STATE" = unreachable ] && die "SFTPGo API 에 닿지 않습니다 — sftpgo 를 켠 뒤 다시 실행하세요(바뀐 것 없음)"
+    printf '\n계속하려면 확인 문구 users-lock 을 입력하세요: '
+    IFS= read -r ans || ans=""
+    [ "$ans" = users-lock ] || die "확인 문구가 달라 중단했습니다(바뀐 것 없음)" 2
+    run apply;;
+  enforce)
+    flag || { echo "안내: 회원 폴더 최상위 root 소유(5B)가 적용되지 않은 서버 — 건너뜀(적용하려면 sudo $PFX-users-lock plan)"; exit 0; }
+    maint; scan
+    [ "$SFT_STATE" = unreachable ] && echo "경고: SFTPGo API 에 닿지 않아 SFTPGo 홈은 확인하지 못했습니다 — sftpgo 를 켠 뒤 sudo $PFX-users-lock enforce 를 다시"
+    if [ ${#TOP[@]} = 0 ] && [ ${#SFTW[@]} = 0 ] && [ "$SMB_TODO" = 0 ]; then echo "성공: 회원 폴더 최상위 root 소유(${OK_N}명) — 고칠 것 없음"; exit 0; fi
+    run enforce;;
+  rollback) rollback "$2";;
+esac

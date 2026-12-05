@@ -215,7 +215,21 @@ wd=""; for d in "/opt/$PFX" "/srv/$PFX" "/srv/$PFX/users" "/srv/$PFX/public" "/s
   m=$(stat -c %a "$d" 2>/dev/null) || continue; [ $(( 0${m: -2:1} & 2 )) -ne 0 ] || [ $(( 0${m: -1} & 2 )) -ne 0 ] && wd="$wd $d($m)"
 done
 [ -z "$wd" ] && pass "/opt·/srv 최상위 폴더에 그룹/기타 쓰기 없음" || wrn "그룹/기타 쓰기가 남은 폴더:$wd — 회원이 남의 폴더 이름을 바꿀 수 있습니다(<접두어>-update 로 20 단계를 다시 실행하거나 docs/RECOVERY.md 의 모드 교정 명령)"
-u1=$(getent passwd 1000 | cut -d: -f1); [ -n "$u1" ] && [ -d "/srv/$PFX/users/$u1" ] && wrn "호스트 uid 1000 이 회원($u1)입니다 — 파일 서비스(SFTPGo, uid 1000)가 이 회원 권한으로 전원 데이터에 접근합니다(확인: sudo $PFX-uid-move plan — 읽기 전용 계획. 회원 uid 를 옮기거나 새로 만들어야 합니다)"
+u1=$(getent passwd 1000 | cut -d: -f1); [ -n "$u1" ] && [ -d "/srv/$PFX/users/$u1" ] && wrn "호스트 uid 1000 이 회원($u1)입니다 — 파일 서비스(SFTPGo, uid 1000)가 이 회원 권한으로 전원 데이터에 접근합니다(확인: sudo $PFX-uid-move plan → 옮기기: sudo $PFX-uid-move apply <회원ID>)"
+# >>> users-top
+# 5B(1.9.1): 회원 폴더 최상위(users/<ID>)가 root 소유인지 — 회원 소유면 회원이 SFTPGo·Samba·rootless docker 로 workspace 등을 이름 바꾸거나 링크로 바꿀 수 있다. 최상위에 남은 회원 파일은 개수만 센다(내용은 보지 않는다)
+UB=${DOCTOR_USERS:-/srv/$PFX/users}
+if [ -d "$UB" ]; then
+  ut=$(find "$UB" -mindepth 1 -maxdepth 1 -type d | wc -l); un=$(find "$UB" -mindepth 1 -maxdepth 1 -type d ! -uid "${DOCTOR_ROOT_UID:-0}" | wc -l)
+  ux=$(find "$UB" -mindepth 2 -maxdepth 2 ! -name workspace ! -name agent-config ! -name tmp ! -name home-cache 2>/dev/null | wc -l)
+  if [ "${USERS_TOP_ROOT:-0}" = 1 ]; then
+    [ "$un" = 0 ] && pass "회원 폴더 최상위 root 소유(${ut}개)" || wrn "회원 폴더 최상위 ${un}개가 root 소유가 아닙니다(이관·복원이 되살린 회원 소유 등) — 고치기: sudo $PFX-users-lock enforce"
+    [ "$ux" = 0 ] || wrn "회원 폴더 최상위에 회원 파일·폴더 ${ux}개가 남아 있습니다 — 회원이 이름 바꾸기·삭제를 못 합니다(내용 수정은 가능). 옮기는 방법: docs/ACCESS.md «최상위에 남은 파일»"
+  elif [ "$un" != 0 ]; then
+    wrn "회원 폴더 최상위 ${un}/${ut}개가 회원 소유입니다(5B 미적용 — 회원이 파일 서비스로 workspace 를 링크로 바꿔칠 수 있음). 계획: sudo $PFX-users-lock plan"
+  fi
+fi
+# <<< users-top
 # 페어링 파일(영구 접속 URL): n8n 채널이 아니면 root:root 0600 이어야 한다(그룹 $PFX 가 읽으면 회원끼리 서로의 링크를 읽을 수 있다) — 고치기: <접두어>-onboard-deliver deliver 가 조이거나 pair-refresh 를 다시 실행
 oc=${ONBOARD_CHANNELS:-}; [ -n "${oc// }" ] || { [ "${MAIL_MODE:-}" = n8n ] && oc=n8n; }
 case " $oc " in *" n8n "*) ;; *)

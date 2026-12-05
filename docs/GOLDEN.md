@@ -33,7 +33,7 @@ sudo <접두어>-member-update-all
 - `rc` 는 핀 숫자만 바꾸면 되는 항목(Claude Code · Codex · Paseo · Vercel · pnpm · Playwright · Bun · uv · Antigravity)만 채택합니다. ★major 는 노트를 읽고 `--with <이름>` 으로 명시하고, 서드파티 재료(superpowers · archify · agent-browser · ponytail · 커밋 핀)는 `golden/fetch-upstream.sh` 를 «손으로» 고칩니다. **여기서 멈춥니다** — 포인터·회원 컨테이너는 바뀌지 않습니다. 빌드 전에 `fetch-upstream.sh` 를 실행하고 음성 모델은 기본으로 뺍니다(포함하려면 `sudo GOLDEN_VOICE=1 <접두어>-golden rc …` — `GOLDEN_VOICE=1 sudo …` 는 sudo 가 변수를 지워 전달되지 않습니다).
 - `rc` 가 만드는 것: Dockerfile 백업 `Dockerfile.pre-<버전>` · RC 이미지 `<접두어>-dev:<버전>-rc1` · 로그 `/tmp/build-<버전>-rc1.log`.
 - `canary` 는 회원 데이터를 쓰지 않는 컨테이너 두 대로 기동·스킬·Paseo·MCP 등록을 봅니다. 기본은 임시 사용자 `canary`(호스트 계정 불필요). 특정 회원의 `~/.paseo/config.json` 보존까지 보려면 `sudo CANARY_USER=<회원> <접두어>-golden canary …`(Ubuntu 26.04 의 sudo 는 `-E` 를 무시합니다 — 변수는 sudo 뒤에 적습니다). 데이터는 `/srv/<접두어>/canary/<버전>` 에 만들어지고, 승격 뒤 `docker rm -f canary-<버전>-a canary-<버전>-b` 로 정리합니다.
-- 회차 전용 검증: `releases/<버전>.checks`(실행 권한, 인자로 RC 이미지 태그). 킷이 `releases/1.3.0.checks`(도구 버전 = Dockerfile ARG · Core 개수 · 회귀 방지 · tmux 트루컬러 · agent-browser 스모크 · Paseo 도구 설정 보존)를 싣습니다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고칩니다.
+- 회차 전용 검증: `releases/<버전>.checks`(실행 권한, 인자로 RC 이미지 태그). 킷이 `releases/1.3.1.checks`(도구 버전 = Dockerfile ARG · Core 개수 · 회귀 방지 · tmux 트루컬러 · agent-browser 스모크 · ping 파일 capability 없음·NET_RAW 없이 ping · Paseo 도구 설정 보존)를 싣습니다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고칩니다.
 - `releases/` 는 설치 때 빈 디렉터리로 만들어지고, `promote` 가 `<버전>.manifest` 를 남깁니다. `promote` 는 `releases/<버전>.changes`(이번 회차 변경 내용, 자유 텍스트)를 manifest 에 넣으므로 **`rc` 가 끝난 뒤 사람이 먼저 적어 둡니다** — 없으면 `promote`(`--plan` 제외)가 멈춥니다.
 
 ## 웹 관리 화면에서 하기 («Golden» 탭)

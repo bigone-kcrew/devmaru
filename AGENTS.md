@@ -49,7 +49,8 @@
 | `sudo <접두어>-restore list\|plan` | 백업 복원 계획(읽기 전용) |
 | `sudo <접두어>-firewall plan\|status` | 방화벽 계획·상태(읽기 전용) |
 | `sudo <접두어>-agent-key status` · `<접두어>-agent-setup status` · `<접두어>-agent-audit` | agent 모듈 키·계정 상태, 감사 로그(읽기 전용) |
-| `sudo <접두어>-uid-move plan [<회원ID>] [--json]` | 호스트 uid 1000 이 회원일 때 옮길 대상·새 uid 후보·바꿀 파일 수(읽기 전용, apply 없음) |
+| `sudo <접두어>-uid-move plan [<회원ID>] [--json]` | 호스트 uid 1000 이 회원일 때 옮길 대상·새 uid 후보·바꿀 파일 수(읽기 전용). `apply`·`rollback` 은 승인 필요 |
+| `sudo <접두어>-users-lock plan` | 회원 폴더 최상위 root 소유화(5B) 계획 — 바꿀 회원 수·최상위에 남은 회원 파일 수·SFTPGo·Samba 변경(읽기 전용). `apply`·`enforce`·`rollback` 은 승인 필요 |
 | `sudo <접두어>-crawlguard status [--json]` | 크롤링 방어(선택 모듈 `crawlguard`) 모드·허용·차단·표 상태(모듈이 꺼져 있으면 «꺼짐») |
 | `sudo python3 /opt/devmaru-kit/bin/devmaru-install --plan --config /etc/<접두어>/site.env` | 설치 계획만 표시(변경 없음) |
 | `docker ps -a` · `docker logs <컨테이너> --tail 50` | 컨테이너 상태 · 최근 로그 |
@@ -75,6 +76,8 @@
 | `<접두어>-geo set web\|allow\|unallow\|exempt\|refresh\|apply` | 웹 접속 지역 제한 변경 — 허용 대역이 틀리면 정상 사용자(관리자 포함)가 웹에 접속하지 못함(`ADMIN_CIDRS`·사설망은 항상 허용). `status`·`plan`·`refresh --plan` 은 읽기 전용. 웹 «접속 지역» 탭 위쪽 영역(웹/Caddy 만)의 모드 변경·예외 IP·사이트 예외·대역 목록 갱신도 같음 — 웹에서는 TOTP step-up + 사전 검사(진행 중인 geo 작업 없음, kr 계열은 대역 목록이 있고 30일 안, **허용 범위를 좁히는 변경은 `plan` 이 «지금 접속 허용» 일 때만**)를 통과해야 하고 목록 갱신은 백그라운드 job |
 | `<접두어>-geo set server\|rollback server\|confirm server\|apply server` | **서버 전체(SSH 포함) 접속 지역 제한 — 접속 불가 위험, 콘솔 접근 필요.** 좁히는 변경은 제한 시간(기본 120초) 안에 새 접속을 확인하고 `confirm server`, 없으면 자동 롤백. 허용 대역에 내 접속 IP·`ADMIN_CIDRS` 가 있어야 하고(우회 옵션 없음) `ssh-port` 진행 중에는 거부. `status`·`plan server` 는 읽기 전용. 웹 «접속 지역» 탭의 «서버 전체(SSH 포함)» 영역도 같음 — TOTP step-up + 사전 검사(확정 대기·ssh-port·geo 작업 중복 없음, 대역 목록, **브라우저 IP 와 «SSH 로 접속할 내 IP» 둘 다 새 허용 집합에 있을 때만**, 확인 문구 «서버 전체 제한»), 좁히면 «확정 대기»(웹 기본 300초) 후 새 SSH 접속 확인 체크 + step-up 으로 확정, 대기 중 되돌리기는 step-up 없음, `--console-ok` 는 웹에 없음(`ADMIN_CIDRS` 비면 CLI 로) |
 | `<접두어>-backup-retention set\|run` | **오래된 백업 스냅샷을 영구 삭제**(해당 태그 `<접두어>-dr` 만, 최소 3개는 보존). `set` 은 보관 일수(site.env)를 바꾸며 일수를 줄이면 다음 정리 때 더 많이 지워짐 — 먼저 `plan <일수>`·`set <일수> --plan` 으로 «지워질 수» 를 보고 사람 승인 후. `status`·`plan` 은 읽기 전용. 성공한 `backup-run` 뒤에는 자동 실행됨 |
+| `<접두어>-uid-move apply <회원ID>` · `rollback <기록>` | **회원 계정의 uid·gid 와 그 회원 파일 소유를 바꿈** — 그 회원 개발환경 정지·재생성. 관리자가 회원 ID 를 다시 입력해야 실행(`--yes` 없음). 기록 `/var/lib/<접두어>/uid-move/<시각>/`, rollback 은 apply 직후에만 권장 |
+| `<접두어>-users-lock apply` · `enforce` · `rollback <기록>` | **회원 폴더 최상위 소유·ACL, SFTPGo 홈, Samba 경로, `site.env` 를 바꿈**(회원의 웹 파일·드라이브 첫 화면이 workspace 로). `apply` 는 확인 문구 `users-lock` 재입력(`--yes` 없음). `enforce` 는 `USERS_TOP_ROOT=1` 서버에서만 동작(업데이트가 자동 실행). 기록 `/var/lib/<접두어>/users-lock/<시각>/` |
 | `<접두어>-member-db-setup --rotate` | DB 암호 교체(기존 앱이 끊길 수 있음) |
 | `<접두어>-mcp-remote enable/disable` | 회원에게 보이는 서비스 변경 |
 | `<접두어>-service-update … --apply` (웹 «서비스» 탭의 «업데이트» 포함) | 서비스 재시작(실패 시 자동 롤백, DB 데이터는 자동 복원 안 됨). 웹에서는 TOTP step-up + 서비스 이름 재입력 + 정비 락 idle·진행 중 서비스 업데이트 없음·직전 `--plan` 성공(30분·1회)·최근 백업 기록·디스크 여유일 때만, 서비스는 한 번에 하나(`--all` 적용 없음). 웹 «킷 업데이트 확인» 은 `update --check` 만(읽기 전용, 킷 적용은 웹에서 하지 않음) |

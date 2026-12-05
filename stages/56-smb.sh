@@ -49,6 +49,8 @@ install -d -m 0700 "$SB/private" "$SB/tls"
 IF=""; [ "${SERVER_IP:-0.0.0.0}" != 0.0.0.0 ] && IF="    interfaces = $SERVER_IP
     bind interfaces only = yes"
 awk -v tr="$TRANSPORTS" -v ifl="$IF" '{ if ($0=="__INTERFACES__") { if (ifl!="") print ifl } else { sub(/__TRANSPORTS__/, tr); print } }' "$O/samba/smb.conf.tmpl" > "$SB/smb.conf"
+# 5B(1.9.1): 회원 폴더 최상위가 root 소유(USERS_TOP_ROOT=1)면 회원 드라이브는 workspace 부터(최상위에는 새 파일을 만들 수 없다)
+grep -qx 'USERS_TOP_ROOT=1' "/etc/$PFX/site.env" 2>/dev/null && sed -i "s#^\(    path = /srv/$PFX/users/%S\)\$#\1/workspace#" "$SB/smb.conf"
 chmod 0644 "$SB/smb.conf"
 testparm -s "$SB/smb.conf" >/dev/null 2>/tmp/$PFX-testparm.err || { sed 's/^/  > /' /tmp/$PFX-testparm.err | tail -5; fail "smb.conf 검증 실패"; }
 echo "성공: smb.conf ($SB/smb.conf, 전송 $TRANSPORTS)"

@@ -8,6 +8,72 @@
 
 ---
 
+## 1.9.1 — 2026-12-05 — Golden 1.3.1(ping 파일 capability 제거) · 신규 설치 NET_RAW 제거 · 회원 폴더 최상위 root 소유(5B) · uid-move apply · 지역 제한 화면 2열 · README 정리
+
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.3.0 → 1.3.1, 회원 컨테이너 재생성 필요). 기존 서버의 NET_RAW 설정은 바뀌지 않습니다.
+
+### 🔄 동작이 바뀌는 점
+- **신규 설치는 회원 컨테이너에서 `NET_RAW` 를 뺍니다(`DEV_CAP_DROP_NET_RAW=1`).** 1.9.0 에서 기본 끔으로 미룬 이유(Golden 의 `/usr/bin/ping` 파일 capability 때문에 ping 이 실행되지 않음)를 Golden 1.3.1 에서 없앴습니다.
+  - **기존 서버는 그대로입니다.** 키가 없으면 0(제거 안 함)으로 보고, `update` 는 `dev-container.env` 를 다시 쓰지 않습니다(1.9.0 신규 설치는 `0` 이 적혀 있어 역시 그대로). 켜려면 `member-update-all` 로 Golden 1.3.1 이 된 뒤 `DEV_CAP_DROP_NET_RAW=1` 로 바꾸고 다시 `member-update-all` — [OPERATIONS.md](docs/OPERATIONS.md).
+  - `golden canary` 는 NET_RAW 를 뺀 상태에서도 ping 이 안 되면 이제 **FAIL** 입니다(1.9.0 은 INFO). 1.3.0 이하 Golden 에 `DEV_CAP_DROP_NET_RAW=1` 을 쓰면 canary 가 실패로 알려 줍니다.
+- **`update`(와 설치)의 마지막 점검 단계가 `<접두어>-paseo-caddy-sync` 를 한 번 부릅니다.** 1.9.0 에서는 Paseo 직접 연결 블록의 지역 제한 import 가 `member-update-all` 때에야 붙었는데, 이제 `update` 직후 붙습니다. 어긋난 블록만 다시 쓰고(`caddy validate` 뒤 reload, 실패하면 그 블록을 되돌림) 실패해도 설치는 멈추지 않고 경고만 냅니다. 블록이 없으면 아무것도 하지 않습니다. 킷은 여전히 sync 타이머를 켜지 않습니다.
+
+### ✨ 바뀐 것 — Golden 이미지 1.3.0 → 1.3.1
+- `/usr/bin/ping` 의 파일 capability(`cap_net_raw=ep`)를 OS 업데이트 레이어 뒤에서 뺍니다(`setcap -r`). ping 은 비특권 ICMP 소켓(컨테이너 `net.ipv4.ping_group_range`, Docker 기본 `0 2147483647`)으로 동작합니다. 도구 버전은 1.3.0 과 같습니다.
+- 회차 검사 `releases/1.3.1.checks`(1.3.0 판을 대신함): 1.3.0 항목 + «ping 에 파일 capability 없음» + «`--cap-drop NET_RAW`·비-root 로 `ping 127.0.0.1`».
+- **원본 운영 Golden(0.6.5)에는 이 변경이 없습니다** — 운영 Golden 은 다음 운영 릴리스에서 반영이 필요합니다(후속 과제). 킷 Golden 은 이 한 단계만큼 운영과 다릅니다.
+
+### 🐛 고친 것
+- 시험 `crawlguard_test.sh` 의 Caddyfile 템플릿 비교 기준을 1.9.0 tarball 에서 1.8.4 tarball 로 바꿨습니다(최종 1.9.0 tarball 에는 이미 import 2줄이 있어 비교가 늘 실패했음 — 시험만의 문제).
+
+### 🔒 회원 폴더 최상위 root 소유(5B) · uid-move apply/rollback
+
+**동작이 바뀌는 점**
+- **새로 설치하는 서버**는 회원 폴더 최상위 `/srv/<접두어>/users/<ID>` 가 `root:<접두어> 2750`(ACL: 회원·SFTPGo `r-x`, 마스크 `r-x`)입니다. 회원은 `workspace`·`agent-config`·`tmp`·`home-cache` **안쪽**에만 씁니다. 20 단계가 «회원 폴더 상위(users)가 아직 없는» 설치에만 `site.env` 에 `USERS_TOP_ROOT=1` 을 적고, 이 값이 user-add·SFTPGo 계정 생성·Samba 설정·doctor 의 기준입니다.
+  - 파일 서비스(SFTPGo 웹·SFTP 2022)의 홈과 Samba `[homes]` 경로가 `users/<ID>/workspace` 입니다 — 회원이 보는 첫 화면이 workspace.
+  - 회원이 SFTPGo·Samba·rootless docker 로 `workspace` 등을 이름 바꾸거나 링크로 바꿔치는 경로(설계 S3·S4·S8~S11, 재부팅 때 바인드 원본 바꿔치기 S10)가 닫힙니다.
+- **기존 서버는 업데이트가 바꾸지 않습니다.** 새 명령 `sudo <접두어>-users-lock plan|apply|rollback <기록>` 으로만 바꿉니다. `apply` 는 계획을 보여 준 뒤 확인 문구 `users-lock` 을 다시 입력해야 실행하고(`--yes` 없음), SFTPGo 가 꺼져 있으면 바꾸지 않고 멈춥니다. 회원마다 «SFTPGo 홈 → 최상위 잠금» 순서로 바꾸고 진행 `[i/n]` 을 출력합니다. 실행 중인 개발환경·tmux 는 멈추지 않습니다(컨테이너에는 최상위가 마운트되지 않음).
+- `<접두어>-users-lock enforce`: `USERS_TOP_ROOT=1` 인 서버에서 어긋난 것(이관 rsync·복원이 되살린 회원 소유 최상위, 옛 SFTPGo 홈)만 확인 없이 다시 맞춥니다. **업데이트(20 단계)가 매번 부릅니다** — `USERS_TOP_ROOT=1` 이 아니면 아무것도 하지 않습니다. 이관 안내 5-1(모드 교정)에도 추가.
+- `<접두어>-access apply` 는 최상위 **소유자**를 보고 권한을 정합니다(root 소유면 `r-x`, 회원 소유면 예전 `rwx`) — 기존 서버에서 접근 정책 재적용이 권한을 바꾸지 않습니다.
+- `doctor`: 회원 폴더 최상위 소유를 점검합니다 — `USERS_TOP_ROOT=1` 서버는 root 소유가 아닌 개수(→ `enforce`)와 최상위에 남은 회원 파일 개수를 경고, 그 밖의 서버는 «5B 미적용 — `users-lock plan`» 경고(기존 서버에서 업데이트 뒤 새 경고 1건이 생깁니다).
+- 최상위에 이미 있던 회원 파일·폴더는 **옮기지 않습니다**. 바뀐 뒤 회원은 내용은 고칠 수 있지만 이름 바꾸기·삭제는 못 합니다. 옮기는 방법은 docs/ACCESS.md «최상위에 남은 파일».
+- `<접두어>-uid-move apply <회원ID> [--uid N]` · `rollback <기록>` 추가(1.9.0 은 plan 만). 계획을 보여 준 뒤 **회원 ID 를 다시 입력해야** 실행합니다(`--yes` 없음). 순서: 사전 거부(컨테이너 밖 프로세스 — SSH 세션·rootless docker, tmux 작업 중, 새 uid 없음) → 그 회원 개발환경 정지(`running`·`restarting`) → 정지 뒤 **컨테이너 밖** 프로세스만 다시 확인(`usermod` 는 호스트 프로세스만 막고 다른 컨테이너 안 프로세스는 막지 않음 — sftpgo 등 uid 1000 으로 도는 다른 컨테이너는 멈추지 않음) → 바꿀 파일 목록 기록 → `usermod`·`groupmod` → 목록 파일 소유 변경(신뢰 폴더에서 O_NOFOLLOW 로 한 단계씩 — 중간 폴더 링크 바꿔치기를 따라가지 않음) → uid 1000 을 `<접두어>-files` 로 선점 → `access apply --all` → 개발환경 재생성·시작. `shared` 의 uid 1000 파일은 바꾸지 않고 개수만 출력합니다. 최근 24시간 백업이 없으면 경고. Samba 모듈이 있으면 apply·rollback 의 `usermod` 직후 Samba idmap 캐시를 비웁니다(`net -s <smb.conf> cache flush` — 캐시에 옛 uid 가 남으면 회원 Samba 로그인이 `NT_STATUS_LOGON_FAILURE`; 실패해도 멈추지 않고 경고·수동 명령 안내).
+- 이관 안내: 옛 서버의 uid 1000 이 회원이면 이관 **전에 옛 서버에서** `uid-move apply` 로 먼저 옮기면 `mig-accounts.sh` 의 «uid 불일치» 정지를 피합니다.
+
+**위험**
+- 5B 적용 직후 회원의 웹 파일·SFTP·네트워크 드라이브 첫 화면이 바뀝니다(회원 안내 필요). 이미 연결된 Samba 드라이브는 다시 연결해야 새 경로가 보일 수 있습니다.
+- 최상위에 회원 파일이 많은 서버는 사람이 정리해야 합니다(`doctor` 개수 경고).
+- `users-lock enforce` 는 확인 없이 돕니다 — 단, `USERS_TOP_ROOT=1`(새 설치 또는 관리자가 `apply` 로 확인한 서버)에서만이고 변경마다 기록을 남깁니다.
+- `uid-move apply` 는 그 회원의 개발환경을 재생성하는 동안 그 회원의 작업을 멈춥니다. rollback 은 apply **직후에만** 권장 — 그 사이 새로 생긴 파일은 새 uid 로 남습니다(개수를 알려 줌). **rollback 뒤 그 회원 개발환경은 뜨지 않을 수 있습니다** — Golden 이미지 안에 uid 1000 사용자가 있어 호스트 uid 1000 회원은 `useradd: UID 1000 is not unique` 로 초기화에 실패합니다. rollback 은 시작할 때 경고하고, 재생성이 실패하면 rc 1 로 알리되 호스트 uid·소유 복원은 유지하며 «새 uid 로 다시 apply» 를 안내합니다. 킷 밖 경로(회원이 호스트 다른 곳에 둔 파일, 외부 백업의 소유 정보)는 바꾸지 않습니다.
+- 회원 uid 를 옮긴 뒤 그 회원은 공용 sticky 폴더(`/shared/workspaces`)에서 자기 옛 파일(uid 1000)을 지우지 못합니다.
+
+**되돌리는 법**
+- 5B(기존 서버): `sudo <접두어>-users-lock rollback /var/lib/<접두어>/users-lock/<시각>` — 기록(바꾸기 전 소유·모드 `tops.tsv`, 바꾼 최상위의 `getfacl` 출력 `tops.acl`, `site.env.bak`·`smb.conf.bak`, SFTPGo 옛 홈 `sftpgo.tsv`)대로 최상위 소유·ACL·모드, SFTPGo 홈, Samba 경로, `USERS_TOP_ROOT` 를 되돌립니다. 여러 번 실행해도 결과가 같습니다. 되돌린 뒤에는 업데이트의 `enforce` 가 다시 잠그지 않습니다(`USERS_TOP_ROOT` 가 지워지므로) — 단, 새 설치 서버(원래 `USERS_TOP_ROOT=1`)에서 `enforce` 기록을 되돌리면 표시가 남아 다음 업데이트가 다시 잠급니다.
+- uid-move: `sudo <접두어>-uid-move rollback /var/lib/<접두어>/uid-move/<시각>` — 회원 ID 재입력. `<접두어>-files`(apply 가 만든 경우) 삭제 → `usermod -u 1000`·`groupmod -g 1000` → 기록(`files.jsonl`)의 원래 uid·gid 로 → 접근 정책 재적용 → 개발환경 재생성. 중간 실패 뒤에도 같은 명령으로 되돌립니다(이미 원래 값인 단계는 건너뜀).
+
+**아직 확인하지 못한 것**(나머지는 아래 «확인한 것»에 VM 결과를 적었습니다)
+- Paseo 앱 실기기 접속, rootless docker 를 쓰는 회원, `uid-move apply --uid N` 지정, apply 중간 실패 재현, 이미 연결돼 있던 Samba 드라이브가 설정을 다시 읽은 뒤 어떻게 보이는지.
+- `uid-move` 가 uid 변경 직후 Samba idmap 캐시를 비우는 동작(`net cache flush`)은 가짜 `net` 으로만 시험했습니다 — VM 에서는 캐시를 수동으로 비운 뒤 로그인되는 것만 확인했고, 자동 호출 경로는 다시 확인하지 않았습니다. apply 방향에서 캐시의 옛 uid 가 다른 계정으로 풀려 세션 그룹이 섞일 가능성도 확인하지 못했습니다.
+- 이전 문서의 «`setfacl --restore` 가 owner·group·setgid 를 되살리는지», «SFTPGo 홈을 workspace 로 바꾼 뒤 웹·SFTP·`/shared`», «Samba `[homes]` 쓰기», «`usermod` 가 컨테이너 정지 뒤 거부되지 않는지», «5B apply 중 실행 중 컨테이너가 멈추지 않는지» 는 VM 에서 확인했습니다(아래).
+
+### 🖥️ 화면 · 문서
+- 웹 관리 화면: 접속 지역 «웹(A)»·«서버 전체» 폼이 왼쪽 일부 폭만 쓰던 것을 2열 배치로 바꿨습니다(좁은 화면은 1열). 다른 폼은 그대로입니다.
+- README: 설명 중심으로 위쪽을 다시 구성하고 스크린샷을 줄였으며, 깨진 문장·표·긴 줄과 낡은 문장(메일·SMB·보안 스캔)을 바로잡았습니다. `docs/ARCHITECTURE.md` 의 보안 스캔 문단도 현재 방식에 맞췄습니다.
+
+### 🧪 확인한 것 · 못 한 것
+- 시험 VM(LXD, Ubuntu 26.04 x86_64) — **1.8.4(회원 4명) → 1.9.1 업데이트**: Golden 1.3.1 빌드(포인터 1.2.2→1.3.1) · `dev-container.env` 에 `DEV_CAP_DROP_NET_RAW` 키가 생기지 않음(= 0) · `member-update-all` 뒤 회원 컨테이너 4개 `CapDrop` 비어 있음(동작 변화 없음) · 미리 만든 옛 Paseo 직접 연결 블록(지역 제한 import 없음)에 **`update` 직후** import 가 붙고 `caddy validate` 통과·Caddy active.
+- 같은 VM 에서 `DEV_CAP_DROP_NET_RAW=1` 로 회원 4명 재생성: `CapDrop=[CAP_NET_RAW]`·PID 1 bounding set 에 net_raw 없음 · Golden ping 파일 capability 없음 · 회원 권한 `ping 127.0.0.1`(4명)·`ping 8.8.8.8` 성공 · 컨테이너 root 의 AF_PACKET raw 소켓 거부 · **`golden canary` PASS 24 · FAIL 0**(ping OK, canary 컨테이너도 NET_RAW 없음) · `golden selftest` 30·0 · `releases/1.3.1.checks` OK 31 · FAIL 0 · Playwright 1.65.2 `chromium.launch()` 로 페이지 열기·agent-browser 열기/snapshot · `codex sandbox` 명령 · `claude --version` · Paseo 데몬(4명) · kordoc `/health` 200·`kordoc-api health` · 회원 DB `psql select 1` · netiso 종단 시험(회원 A→B 앱 포트 차단·공용 도구 포트 허용·재생성·docker 재시작·off/apply) 54/0. 비교: Golden 1.2.2 는 `ping` 에 `cap_net_raw=ep` 가 있어 `--cap-drop NET_RAW` 에서 ping 이 126(실행 불가), 1.3.1 은 0.
+- 같은 VM 에서 키를 원래대로(없음) 되돌리고 재생성 → `CapDrop` 비어 있음.
+- **clean-26.04 깨끗한 설치**(1.9.1): `dev-container.env` 에 `DEV_CAP_DROP_NET_RAW=1` · Golden 1.3.1 처음부터 빌드 · canary PASS 24 · FAIL 0(NET_RAW 없음) · 기존 회귀 묶음 **17/17**(방화벽 SSH 포트·방화벽 off·내부망 웹 설치 2·접속 지역 B 2·TOTP 최초 등록·웹 화면 5·관리 핵심 2·백업 보관·초기 비밀번호 2). 방화벽 SSH 포트 시험 중 시험용 임시 스냅샷 때문에 시험 호스트 여유가 일시 31G 까지 내려갔다가 100G 로 돌아왔습니다.
+- bubblewrap 의 `--unshare-net`(«loopback: Failed RTM_NEWADDR: Operation not permitted»)·`--unshare-user`(uid map 거부)는 **NET_RAW 를 뺀 상태와 뺀 적 없는 상태 모두** 같은 오류로 실패합니다 — 이번 변경과 무관한 기존 상태입니다(회원 컨테이너에 NET_ADMIN 이 없음). `codex sandbox` 는 두 상태 모두 동작합니다.
+- **5B(회원 폴더 최상위 root 소유)**: 새 설치(최상위 `root:<접두어> 2750`·ACL)·기존 서버 `users-lock apply`·`enforce`·`rollback` 왕복, 적용 상태에서 SFTPGo(웹·SFTP)·Samba 드라이브·5A sftp(컨테이너 안)·tmux·Paseo 프로세스 정상, 이관 모의(rsync 로 회원 소유 최상위가 되살아난 상태 → `enforce` 로 복구).
+- **uid-move**: files 모듈 서버(sftpgo 가 uid 1000 으로 도는 상태)에서 `apply` 성공 · `restarting` 상태 회원도 정지 후 새 uid 로 재생성·기동 · 다른 회원 개발환경·sftpgo 무중단 · `rollback` 왕복 · rollback 뒤 다시 `apply` 로 정상 복귀. rollback 은 Golden 이미지의 uid 1000 사용자와 겹쳐 그 회원 개발환경이 뜨지 않을 수 있어(실측) 시작할 때 경고하고 «새 uid 로 다시 apply» 를 안내합니다. rollback 뒤 Samba 로그인 실패(idmap 캐시)는 `net cache flush` 로 풀리는 것을 확인해 자동 처리로 넣었습니다.
+- **화면 2열**: 접속 지역 폼이 1280px 에서 2열·400px 에서 1열, 라이트·다크 모두 확인.
+- 못 한 것(5B·uid-move·화면): 실제 Paseo 앱(기기) 접속 · rootless docker 를 쓰는 회원의 uid-move · `uid-move apply --uid N` 지정 · apply 중간 실패 재현 · 이미 연결돼 있던 Samba 드라이브의 동작 · **Samba 캐시 자동 비우기는 가짜 `net` 으로만 시험했고 VM 에서 다시 확인하지 않았습니다.**
+- 못 한 것: 로그인한 Claude Code 의 샌드박스 명령 실행(계정 없음 — bwrap 결과는 위와 같음) · 실제 Paseo 앱 접속 · arm64 빌드 · `golden rc` 전체 흐름 · 1.9.0 신규 설치(`=0` 이 적힌 서버)에서의 1.9.1 업데이트(코드상 `mk` 가 기존 파일을 다시 쓰지 않음을 시험으로 고정) · 운영 Golden(0.6.5)에 같은 변경 반영.
+
+---
+
 ## 1.9.0 — 2026-12-04 — Golden 1.3.0 · sftp 를 개발환경 안으로 · 앱·Paseo 지역 제한 · 크롤링 방어(선택) · 재부팅 점검
 
 > **업데이트 순서**: `sudo <접두어>-update` 직후 **`sudo <접두어>-member-update-all`** 까지 이어 하세요. 새 Golden 이미지와 sftp 경로 변경은 회원 컨테이너를 다시 만들어야 적용됩니다(작업 중인 회원은 `--check` 로 먼저 확인).

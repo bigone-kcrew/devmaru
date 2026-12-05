@@ -99,8 +99,8 @@ flowchart LR
 
 ## 보안 스캔과 예외 (투명성)
 
-이 저장소는 푸시할 때 서버가 **Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft** 로 검사합니다.
-한 가지 규칙만 저장소 루트의 `.trivyignore` 로 **근거를 적고 억제**했습니다.
+1.2.1 까지는 GitLab 서버가 푸시할 때 **Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft** 로 검사했습니다. GitHub 로 옮긴 뒤의 릴리스는 `check-release.sh`(비밀 패턴 · 조직 이름 잔여 · 렌더링 점검)를 통과한 것만 올리며, 위 다섯 스캐너는 이 저장소에서 돌리지 않았습니다.
+그때 한 가지 규칙만 저장소 루트의 `.trivyignore` 로 **근거를 적고 억제**했습니다.
 
 > **Trivy `DS-0002` — 이미지 기본 사용자가 root**
 >
