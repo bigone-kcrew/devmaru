@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Guide · @@BRAND@@</title>
+<title>Guide&nbsp;· @@BRAND@@</title>
 <meta name="description" content="@@BRAND@@ Guide. 처음 접속부터 프로젝트 서버까지, 읽는 순서대로.">
 <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
@@ -13,11 +13,1278 @@
 <meta property="og:description" content="처음 접속부터 프로젝트 서버까지, 읽는 순서대로 정리한 회원 안내.">
 <meta property="og:url" content="https://@@PORTAL_HOST@@/guide/">
 <meta name="twitter:card" content="summary">
-{{FAVICON}}
-{{THEME_INIT}}
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23171717'/%3E%3Ccircle%20cx='16'%20cy='16'%20r='3.6'%20fill='%23ffffff'/%3E%3Ccircle%20cx='16'%20cy='6.5'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='7.4'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='24.6'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Cpath%20d='M16%2012.4V8.9M13.4%2018.1l-4%202.4M18.6%2018.1l4%202.4'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+/* @@BRAND@@ theme control. Byte-identical on all four pages.
+
+   Deliberately the same control as @@PORTAL_HOST@@/ops/: the same three-state
+   cycle (system -> light -> dark), the same labels, the same icon, the same
+   `data-theme` contract on <html>. A member who has seen one has seen both.
+   The only difference is the storage key, which is namespaced per surface
+   exactly as the ops page namespaces its own.
+
+   It runs in <head>, before first paint. The ops copy runs at the end of the
+   body, which costs it a flash of the system theme on every load for anyone
+   whose stored choice differs from it; there is no reason to copy that. This
+   is also why it is inline rather than in shared.js — an external script
+   cannot beat the first paint. */
+(function () {
+  var root = document.documentElement;
+  var THEMES = ["system", "light", "dark"];
+  var LABELS = { system: "테마: 시스템 설정", light: "테마: 밝게", dark: "테마: 어둡게" };
+  var STORE = "aiclub-theme";
+
+  /* Every page's CSS hides JS-only controls until this lands. */
+  root.classList.add("js");
+
+  function readStored() {
+    try {
+      var v = window.localStorage.getItem(STORE);
+      return THEMES.indexOf(v) > -1 ? v : "system";
+    } catch (err) {
+      return "system";
+    }
+  }
+
+  var theme = readStored();
+
+  function applyTheme(name) {
+    if (name === "system") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", name);
+    }
+
+    var button = document.getElementById("theme-btn");
+    if (button) {
+      button.setAttribute("aria-label", LABELS[name] + " (눌러서 변경)");
+      button.setAttribute("title", LABELS[name]);
+    }
+
+    try {
+      window.localStorage.setItem(STORE, name);
+    } catch (err) { /* private mode or blocked storage: keep the runtime choice */ }
+  }
+
+  /* Paint the attribute now; the button does not exist yet. */
+  applyTheme(theme);
+
+  function wire() {
+    var button = document.getElementById("theme-btn");
+    if (!button) return;
+
+    applyTheme(theme);
+
+    button.addEventListener("click", function () {
+      theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+      applyTheme(theme);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", wire);
+  } else {
+    wire();
+  }
+})();
+</script>
 <style>
 
-{{SHARED_CSS}}
+/* ==========================================================================
+   @@BRAND@@ design system — shared layer
+   This block is byte-identical on ai / skills / tools / status.
+   Layers: primitive -> semantic -> component.
+   Edit once, then re-copy to all four pages.
+   ========================================================================== */
+
+/* --- Layer 1: primitives ------------------------------------------------
+   Neutrals are tinted, not pure grey: warm/olive in light, cool/blue in dark.
+   That is what keeps an achromatic palette from reading as flat. Values are
+   taken from the GovScope reference the operator pointed at; the type stack
+   uses the shared Pretendard webfont with system fallbacks.
+   ------------------------------------------------------------------------ */
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css");
+:root {
+  /* Light ramp — olive-tinted neutrals. The page sits a shade darker than the
+     cards, so a card lifts off the paper instead of merging into it. */
+  --ac-gray-0:    #ffffff;
+  --ac-gray-25:   #fcfcfa;
+  --ac-gray-50:   #f4f5f1;
+  --ac-gray-100:  #f1f3ee;
+  --ac-gray-150:  #eaede6;
+  --ac-gray-200:  #e7eae2;
+  --ac-gray-300:  #d5d9d1;
+  --ac-gray-400:  #b9bfb4;
+  /* 3.36:1 on --soft, 3.56:1 on --bg, 3.87:1 on --card — the only neutral that
+     clears WCAG 1.4.11 for a control boundary. Named here so it stops being a
+     bare literal in the semantic layer. */
+  --ac-gray-500:  #7a8275;
+  --ac-gray-600:  #5c6672;
+  --ac-gray-700:  #414b57;
+  --ac-gray-900:  #141b22;
+
+  /* OPS surface — cooler slate variant of the light ramp, distinct from the
+     warm gray used by Portal/Skills/Tools. Dark mode reuses --ac-ink-800, so
+     there is no slate primitive for the dark ramp. */
+  --ac-slate-50:  #edf0f5;
+  --ac-slate-25:  #f7f9fc;
+
+  /* Dark ramp — blue-tinted neutrals */
+  --ac-ink-900:   #070b12;
+  --ac-ink-800:   #0e1626;
+  --ac-ink-700:   #111c30;
+  --ac-ink-600:   #16223a;
+  --ac-ink-550:   #223354;
+  --ac-ink-500:   #2a3f66;
+  --ac-ink-400:   #4f75b7;
+  --ac-ink-300:   #93a3bc;
+  --ac-ink-200:   #b8c4d6;
+  --ac-ink-50:    #eaf0f8;
+
+  /* Accent and status. -700 carries light mode, -300 carries dark. */
+  --ac-blue-800:  #24509f;
+  --ac-blue-700:  #2f5fe0;
+  --ac-blue-300:  #6fa8ff;
+  --ac-teal-700:  #0d6d60;
+  --ac-teal-300:  #4fd8c0;
+  --ac-amber-700: #865809;
+  --ac-amber-300: #f5b13d;
+  --ac-red-700:   #b42318;
+  --ac-red-300:   #ff9d94;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Radius scale — v2: 각진 쪽으로 절충(2026-10-02). 이름은 v1 과 같아 기존 마크업이 깨지지 않는다.
+       sm 4  = 태그 · 입력 · 작은 컨트롤      md 6 = 버튼 · 칩 · 타일      lg 8 = 카드 · 패널
+       pill  = 폐기(v2 에는 알약 모양이 없다). 값을 sm 에 맞춰 두어 옛 마크업의 알약이 자연스럽게 각진 태그가 된다. */
+  /* 2026-10 룩 C(shadcn, 현재 ui.shadcn.com 화면에서 측정): 카드 24 · 컨트롤·행 18 · 작은 요소 12 · 메뉴 8 · 버튼/배지 = 알약. */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Type scale — the only sizes allowed. Everything is rem, never em, so a
+     nested <code> cannot compound its parent's size: an audit found 34
+     distinct size/weight/family combinations, most of them accidents of
+     `font-size: .88em` inside already-scaled text (12.672px, 11.8272px …). */
+  --text-xs:   0.75rem;    /* 12px — labels, tags, captions (Tailwind text-xs) */
+  --text-sm:   0.875rem;   /* 14px — body, notes */
+  --text-base: 1rem;       /* 16px — lead body, sub-headings */
+  --text-md:   1.125rem;   /* 18px — section intros */
+  --text-lg:   1.25rem;    /* 20px — stage headings */
+  --text-xl:   1.5rem;     /* 24px — phase headings */
+  --text-2xl:  1.875rem;   /* 30px — page-level (Tailwind text-3xl) */
+  --text-code: 0.875rem;   /* 14px — every monospace run, fixed (shadcn code text-sm) */
+
+  /* Weights — three, by role. */
+  --w-body: 400;
+  --w-med:  500;   /* shadcn: 라벨·버튼·내비·카드 제목 = 500 */
+  --w-bold: 600;   /* shadcn: h1·h2 = 600 */
+
+  --font-sans: "Pretendard", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo",
+               "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+               "Liberation Mono", "D2Coding", monospace;
+
+  --duration-fast: 150ms;
+  --ease: ease-in-out;
+}
+
+/* 모션: UI 요소 --m-dur, 데이터 그래픽 --m-dur-data. 합성 속성만, overshoot 없음. */
+:root { --m-ease: cubic-bezier(.22, 1, .36, 1); --m-dist: 12px; --m-dur: 360ms; --m-dur-data: 800ms; --m-step: 50ms; --m-fade: 200ms; }
+
+/* --- Layer 2: semantic (light) ------------------------------------------ */
+:root {
+  color-scheme: light dark;
+
+  /* 2026-10 룩 C: shadcn/ui neutral 테마(공식 문서 theming)의 값 그대로 + 접근성 예외 4건(표시). 이름은 기존 토큰을 유지한다 — 대응: bg=background · card=card · text=foreground · soft=muted(면) · muted=muted-foreground · line=border · primary=primary */
+  --bg: oklch(1 0 0);
+  --card: oklch(1 0 0);
+  --elev: oklch(1 0 0);
+  --text: oklch(0.145 0 0);
+  --text-2: oklch(0.371 0 0);
+  --muted: oklch(0.54 0 0);        /* 예외 ④ shadcn 0.556 은 회색 면(--soft) 위 4.35:1 → 0.54 = 4.61:1 */
+  --line: oklch(0.922 0 0);
+  --line-soft: oklch(0.955 0 0);
+  --line-strong: oklch(0.87 0 0);
+  /* 예외 ① shadcn input(0.922)은 흰 바탕 위 1.26:1 — 컨트롤 경계는 WCAG 1.4.11(3:1) 이므로 진하게 */
+  --control-line: oklch(0.6 0 0);
+  --soft: oklch(0.97 0 0);
+
+  --stale: oklch(0.54 0 0);
+  --ops-surface: var(--bg);
+
+  --accent: oklch(0.488 0.243 264.376);
+  --accent-contrast: oklch(0.985 0 0);
+  --ring: oklch(0.488 0.243 264.376);    /* 예외 ② 포커스는 반투명 50% 링이 아니라 실선 윤곽 + 링(.sc-* 참고) */
+
+  --primary: oklch(0.205 0 0);
+  --primary-fg: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-fg: oklch(0.205 0 0);
+
+  /* 예외 ③ 상태 글자색(ok·hold·danger)은 우리 값 유지 — shadcn destructive 는 흰 바탕 위 4.5:1 에 못 미친다 */
+  --ok: var(--ac-teal-700);
+  --hold: var(--ac-amber-700);
+  --danger: var(--ac-red-700);
+
+  /* Highlight band behind key sentences — tinted, never the only signal. */
+  --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+
+  /* 진행 링 호: primary → 인디고(원반 위 그래픽 대비 5.5:1 이상) */
+  --ring-a: oklch(0.205 0 0);
+  --ring-b: oklch(0.488 0.243 264.376);
+}
+
+/* --- Layer 2: semantic (dark) -------------------------------------------
+   Two selectors carry the same ramp, and the header toggle decides which one
+   applies:
+
+     system preference, unless the reader has explicitly asked for light
+     the reader explicitly asked for dark
+
+   The declarations are duplicated because CSS has no way to name a block and
+   apply it to two selectors. check_theme_control() in assemble.py diffs them
+   on every build, so the pair cannot drift apart unnoticed. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(0.145 0 0);
+    --card: oklch(0.205 0 0);
+    --elev: oklch(0.205 0 0);
+    --text: oklch(0.985 0 0);
+    --text-2: oklch(0.87 0 0);
+    --muted: oklch(0.708 0 0);
+    --line: oklch(1 0 0 / 10%);
+    --line-soft: oklch(1 0 0 / 6%);
+    --line-strong: oklch(1 0 0 / 20%);
+    /* 흰색 40% 알파: 바탕·카드·회색 면 위 3.3~3.8:1 */
+    --control-line: oklch(1 0 0 / 40%);
+    --soft: oklch(0.269 0 0);
+
+    --stale: oklch(0.708 0 0);
+    --ops-surface: var(--bg);
+
+    --accent: oklch(0.707 0.165 254.624);
+    --accent-contrast: oklch(0.145 0 0);
+    --ring: oklch(0.707 0.165 254.624);
+
+    --primary: oklch(0.922 0 0);
+    --primary-fg: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-fg: oklch(0.985 0 0);
+
+    --ok: var(--ac-teal-300);
+    --hold: var(--ac-amber-300);
+    --danger: var(--ac-red-300);
+
+    --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+
+    --ring-a: oklch(0.6 0.2 264);
+    --ring-b: oklch(0.8 0.1 250);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: oklch(0.145 0 0);
+  --card: oklch(0.205 0 0);
+  --elev: oklch(0.205 0 0);
+  --text: oklch(0.985 0 0);
+  --text-2: oklch(0.87 0 0);
+  --muted: oklch(0.708 0 0);
+  --line: oklch(1 0 0 / 10%);
+  --line-soft: oklch(1 0 0 / 6%);
+  --line-strong: oklch(1 0 0 / 20%);
+  /* 흰색 40% 알파: 바탕·카드·회색 면 위 3.3~3.8:1 */
+  --control-line: oklch(1 0 0 / 40%);
+  --soft: oklch(0.269 0 0);
+
+  --stale: oklch(0.708 0 0);
+  --ops-surface: var(--bg);
+
+  --accent: oklch(0.707 0.165 254.624);
+  --accent-contrast: oklch(0.145 0 0);
+  --ring: oklch(0.707 0.165 254.624);
+
+  --primary: oklch(0.922 0 0);
+  --primary-fg: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-fg: oklch(0.985 0 0);
+
+  --ok: var(--ac-teal-300);
+  --hold: var(--ac-amber-300);
+  --danger: var(--ac-red-300);
+
+  --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+
+  --ring-a: oklch(0.6 0.2 264);
+  --ring-b: oklch(0.8 0.1 250);
+}
+
+/* Form controls, scrollbars and the canvas the UA paints outside the page must
+   follow the chosen theme, not the system one. */
+:root[data-theme="dark"]  { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+
+/* --- Layer 3: component tokens ----------------------------------------- */
+:root {
+  --card-pad: var(--space-6);
+  --card-radius: var(--radius-xl);
+  --control-pad-y: 10px;
+  --control-pad-x: var(--space-3);
+  --control-radius: var(--radius-lg);
+  --card-pad-sm: var(--space-4);      /* v2: 촘촘한 카드(OPS · 카탈로그 카드). 기존 --card-pad(24px)는 그대로 */
+  --card-shadow: var(--shadow-1);
+  --card-shadow-hover: var(--shadow-2);
+  --select-ring: 0 0 0 2px var(--accent);   /* 선택 = 테두리가 아니라 2px 링 */
+  --tint: 10%;                        /* 상태 태그 배경 = 상태색 10% + 카드색 */
+  --lift: -1px;                       /* 호버 시 위로 */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --tap-min: 44px;
+  --wrap-max: 1120px;
+
+  /* Sticky header height. Single source of truth: the header rule and the
+     scroll offset below both read it, so they can never drift apart. */
+  --head-h: 61px;
+}
+
+/* --- Layer 3b: components — shadcn/ui 재현 (sc-*) + 기존 클래스의 shadcn 매핑 ---------------------
+   한 곳에서 정의하고 sync-foundation.py 로 OPS 에도 같은 블록을 넣는다. 본문 마크업(바이트 보존 대상)은 클래스를 바꾸지 않고 이 매핑으로 모양만 입는다. */
+/* ==========================================================================
+   sc — shadcn/ui 컴포넌트의 «순수 CSS» 재현 (React·Tailwind 없음)
+   기준: 저장소 apps/v4/registry/new-york-v4/ui/*.tsx 의 클래스 구성(2026-10 확인). Tailwind 값 → rem: 1=0.25rem · 1.5=0.375 · 2=0.5 · 3=0.75 · 4=1 · 6=1.5
+   토큰은 룩 C 의 것(--bg --card --text --muted --soft --line --control-line --primary --primary-fg --secondary --ring --radius-*) 을 쓴다. 색을 직접 쓰지 않는다.
+   shadcn 의 --accent(= 호버 면)는 우리 --soft 로 대응한다(우리 --accent 는 링크 색이라 이름이 겹친다).
+   의도적 예외(접근성): 입력 경계는 --control-line(3:1), 포커스는 반투명 링 + 실선 윤곽, muted 글자 0.54, 상태색은 우리 값.
+   ========================================================================== */
+/* 2026-10 큼직한 판: 현재 ui.shadcn.com 화면에서 측정한 값 — 카드 24px · 컨트롤 18px(알약에 가까움) · 버튼/배지 알약 · 카드 제목 16/500 · 입력은 회색 면(우리는 접근성 때문에 얇은 경계 유지) */
+.sc, .sc * { box-sizing: border-box; }
+.sc-focus, .sc-focusable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ---- Button ---- */
+.sc-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.5rem; height: 2.5rem; padding: 0 1.25rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--primary); color: var(--primary-fg); font: inherit; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: all .15s; outline: none; }
+.sc-button:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+.sc-button:focus-visible, .sc-button.is-focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+.sc-button:disabled, .sc-button[aria-disabled="true"] { pointer-events: none; opacity: .5; }
+.sc-button svg { width: 1rem; height: 1rem; flex-shrink: 0; pointer-events: none; }
+.sc-button--destructive { background: var(--danger); color: var(--bg); }
+.sc-button--destructive:hover { background: color-mix(in oklab, var(--danger) 90%, transparent); }
+.sc-button--outline { border-color: var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xs); }
+.sc-button--outline:hover { background: var(--soft); color: var(--text); }
+.sc-button--secondary { border-color: transparent; background: var(--secondary); color: var(--secondary-fg); }
+.sc-button--secondary:hover { background: color-mix(in oklab, var(--secondary) 80%, transparent); }
+.sc-button--ghost { background: transparent; color: var(--text); }
+.sc-button--ghost:hover { background: var(--soft); }
+.sc-button--link { background: transparent; color: var(--primary); text-underline-offset: 4px; }
+.sc-button--link:hover { background: transparent; text-decoration: underline; }
+.sc-button--xs { height: 1.75rem; gap: 0.25rem; padding: 0 0.75rem; font-size: 0.75rem; line-height: 1rem; }
+.sc-button--sm { height: 2.25rem; gap: 0.375rem; padding: 0 1rem; }
+.sc-button--lg { height: 2.75rem; padding: 0 1.75rem; font-size: 0.9375rem; }
+.sc-button--icon { width: 2.5rem; padding: 0; }
+@media (pointer: coarse) { .sc-button, .sc-button--sm, .sc-button--lg { min-height: 44px; } .sc-button--icon { min-width: 44px; } }
+/* ---- Button Group ---- */
+.sc-button-group { display: flex; width: fit-content; align-items: stretch; }
+.sc-button-group > * { border-radius: 0; }
+.sc-button-group > :first-child { border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.sc-button-group > :last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.sc-button-group > :not(:first-child) { border-left-width: 0; }
+/* ---- Badge ---- */
+.sc-badge { display: inline-flex; width: fit-content; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.25rem; overflow: hidden; padding: 0.1875rem 0.625rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--primary); color: var(--primary-fg); font-size: 0.75rem; line-height: 1rem; font-weight: 500; white-space: nowrap; text-decoration: none; }
+.sc-badge svg { width: .75rem; height: .75rem; }
+.sc-badge--secondary { background: var(--secondary); color: var(--secondary-fg); }
+.sc-badge--destructive { background: var(--danger); color: var(--bg); }
+.sc-badge--outline { border-color: var(--line); background: transparent; color: var(--text); }
+.sc-badge--ok { background: color-mix(in oklab, var(--ok) 12%, var(--bg)); color: var(--ok); border-color: color-mix(in oklab, var(--ok) 35%, transparent); }
+.sc-badge--hold { background: color-mix(in oklab, var(--hold) 12%, var(--bg)); color: var(--hold); border-color: color-mix(in oklab, var(--hold) 35%, transparent); }
+a.sc-badge:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+/* ---- Card ---- */
+.sc-card { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.5rem 0; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-card-header { display: grid; grid-auto-rows: min-content; grid-template-rows: auto auto; align-items: start; gap: 0.5rem; padding: 0 1.5rem; }
+.sc-card-header:has(.sc-card-action) { grid-template-columns: 1fr auto; }
+.sc-card-header.has-border { padding-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+.sc-card-title { margin: 0; font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+.sc-card-description { margin: 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--muted); }
+.sc-card-action { grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; }
+.sc-card-content { padding: 0 1.5rem; }
+.sc-card-footer { display: flex; align-items: center; padding: 0 1.5rem; }
+/* ---- Alert ---- */
+.sc-alert { position: relative; display: grid; width: 100%; grid-template-columns: 0 1fr; align-items: start; row-gap: 0.125rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; }
+.sc-alert:has(> svg) { grid-template-columns: 1rem 1fr; column-gap: 0.75rem; }
+.sc-alert > svg { width: 1rem; height: 1rem; transform: translateY(0.125rem); color: currentColor; }
+.sc-alert-title { grid-column: 2; min-height: 1rem; font-weight: 500; letter-spacing: -0.025em; }
+.sc-alert-description { grid-column: 2; display: grid; justify-items: start; gap: 0.25rem; color: var(--muted); }
+.sc-alert-description p { margin: 0; line-height: 1.625; }
+.sc-alert--destructive { color: var(--danger); }
+.sc-alert--destructive .sc-alert-description { color: color-mix(in oklab, var(--danger) 90%, transparent); }
+.sc-alert--hold { color: var(--hold); border-color: color-mix(in oklab, var(--hold) 45%, var(--line)); }
+.sc-alert--hold .sc-alert-description { color: var(--text-2); }
+/* ---- Label · Input · Textarea · Native Select · Input Group ---- */
+.sc-label { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; line-height: 1; font-weight: 500; user-select: none; }
+.sc-input, .sc-textarea, .sc-native-select select { display: block; width: 100%; min-width: 0; height: 2.5rem; padding: 0.25rem 1rem; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); color: var(--text); font: inherit; font-size: 1rem; line-height: 1.5rem; box-shadow: var(--shadow-xs); outline: none; transition: color .15s, box-shadow .15s; }
+.sc-input::placeholder, .sc-textarea::placeholder { color: var(--muted); }
+.sc-input::selection, .sc-textarea::selection { background: var(--primary); color: var(--primary-fg); }
+@media (min-width: 768px) { .sc-input, .sc-textarea, .sc-native-select select { font-size: 0.875rem; line-height: 1.25rem; } }
+.sc-input:focus-visible, .sc-textarea:focus-visible, .sc-native-select select:focus-visible, .sc-input.is-focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+.sc-input[aria-invalid="true"], .sc-textarea[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 20%, transparent); }
+.sc-input:disabled, .sc-textarea:disabled, .sc-native-select select:disabled { pointer-events: none; cursor: not-allowed; opacity: .5; }
+.sc-textarea { height: auto; min-height: 5rem; padding: 0.625rem 1rem; field-sizing: content; }
+.sc-native-select { position: relative; width: fit-content; }
+.sc-native-select select { appearance: none; padding-right: 2.25rem; font-size: 0.875rem; background-image: none; cursor: pointer; }
+.sc-native-select::after { content: ""; position: absolute; top: 50%; right: 0.9rem; width: 0.5rem; height: 0.5rem; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.sc-input-group { position: relative; display: flex; width: 100%; min-width: 0; height: 2.5rem; align-items: center; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); box-shadow: var(--shadow-xs); transition: color .15s, box-shadow .15s; }
+.sc-input-group:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-input-group .sc-input { flex: 1; height: 100%; border: 0; box-shadow: none; outline: none !important; background: transparent; }
+.sc-input-group-addon { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 1rem; color: var(--muted); font-size: 0.875rem; font-weight: 500; user-select: none; }
+.sc-input-group-addon + .sc-input { padding-left: 0.5rem; } .sc-input + .sc-input-group-addon { padding-left: 0; }
+/* ---- Field ---- */
+.sc-field-group { display: flex; flex-direction: column; gap: 1.5rem; }
+.sc-field { display: flex; width: 100%; flex-direction: column; gap: 0.75rem; }
+.sc-field--horizontal { flex-direction: row; align-items: center; }
+.sc-field-description { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--muted); }
+.sc-field-error { margin: 0; font-size: 0.875rem; font-weight: 400; color: var(--danger); }
+.sc-field[data-invalid="true"] { color: var(--danger); }
+.sc-field-legend { margin-bottom: 0.75rem; font-size: 1rem; font-weight: 500; }
+/* ---- Checkbox · Radio · Switch (네이티브 input 을 꾸민다 — 키보드·스크린리더 동작은 브라우저 기본) ---- */
+.sc-checkbox, .sc-radio { appearance: none; position: relative; flex-shrink: 0; width: 1rem; height: 1rem; margin: 0; border: 1px solid var(--control-line); background: transparent; box-shadow: var(--shadow-xs); cursor: pointer; outline: none; transition: box-shadow .15s; }
+.sc-checkbox { border-radius: 5px; } .sc-radio { border-radius: 9999px; }
+.sc-checkbox:checked { background: var(--primary); border-color: var(--primary); }
+.sc-checkbox:checked::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--primary-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.sc-radio:checked { border-color: var(--primary); } .sc-radio:checked::after { content: ""; position: absolute; inset: 3px; border-radius: 9999px; background: var(--primary); }
+.sc-checkbox:focus-visible, .sc-radio:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-checkbox:disabled, .sc-radio:disabled { cursor: not-allowed; opacity: .5; }
+.sc-radio-group { display: grid; gap: 0.75rem; }
+.sc-check-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; font-weight: 500; }
+.sc-switch { appearance: none; position: relative; flex-shrink: 0; width: 2.25rem; height: 1.375rem; margin: 0; border: 1px solid transparent; border-radius: 9999px; background: var(--control-line); box-shadow: var(--shadow-xs); cursor: pointer; transition: background .15s; outline: none; }
+.sc-switch::after { content: ""; position: absolute; top: 50%; left: 2px; width: 1.125rem; height: 1.125rem; border-radius: 9999px; background: var(--bg); transform: translateY(-50%); transition: transform .15s; }
+.sc-switch:checked { background: var(--primary); } .sc-switch:checked::after { transform: translate(calc(2.25rem - 1.125rem - 6px), -50%); }
+.sc-switch:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-switch:disabled { cursor: not-allowed; opacity: .5; }
+/* ---- Toggle · Toggle Group ---- */
+.sc-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; height: 2.5rem; min-width: 2.5rem; padding: 0 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--text); font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; outline: none; transition: color .15s, box-shadow .15s; }
+.sc-toggle:hover { background: var(--soft); color: var(--muted); }
+.sc-toggle[aria-pressed="true"] { background: var(--soft); color: var(--text); font-weight: 600; }
+.sc-toggle--outline { border-color: var(--control-line); box-shadow: var(--shadow-xs); }
+.sc-toggle--outline[aria-pressed="true"] { border-color: var(--primary); }
+.sc-toggle:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); position: relative; z-index: 1; }
+.sc-toggle:disabled { pointer-events: none; opacity: .5; }
+.sc-toggle-group { display: flex; width: fit-content; align-items: center; border-radius: var(--radius-pill); }
+.sc-toggle-group--outline { box-shadow: var(--shadow-xs); }
+.sc-toggle-group--joined > .sc-toggle { border-radius: 0; box-shadow: none; }
+.sc-toggle-group--joined > .sc-toggle:first-child { border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.sc-toggle-group--joined > .sc-toggle:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.sc-toggle-group--joined.sc-toggle-group--outline > .sc-toggle:not(:first-child) { border-left-width: 0; }
+.sc-toggle-group:not(.sc-toggle-group--joined) { gap: 0.25rem; flex-wrap: wrap; }
+/* ---- Tabs ---- */
+.sc-tabs { display: flex; flex-direction: column; gap: 0.5rem; }
+.sc-tabs-list { display: inline-flex; width: fit-content; height: 2.5rem; align-items: center; justify-content: center; padding: 4px; border-radius: var(--radius-pill); background: var(--soft); color: var(--muted); }
+.sc-tabs-trigger { position: relative; display: inline-flex; height: calc(100% - 1px); flex: 1; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: all .15s; }
+.sc-tabs-trigger:hover { color: var(--text); }
+.sc-tabs-trigger[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-tabs-trigger:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-tabs-trigger:disabled { pointer-events: none; opacity: .5; }
+.sc-tabs-content { flex: 1; outline: none; } .sc-tabs-content:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-md); }
+.sc-tabs--line .sc-tabs-list { gap: 0.25rem; background: transparent; border-radius: 0; }
+.sc-tabs--line .sc-tabs-trigger[aria-selected="true"] { background: transparent; box-shadow: none; }
+.sc-tabs--line .sc-tabs-trigger::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 2px; background: var(--text); opacity: 0; transition: opacity .15s; }
+.sc-tabs--line .sc-tabs-trigger[aria-selected="true"]::after { opacity: 1; }
+/* ---- Segmented (Tabs 모양의 필터 선택 — 패널이 없는 선택이라 role=tab 이 아니라 aria-pressed 토글 그룹) ---- */
+.sc-segmented { display: inline-flex; width: fit-content; height: 2.5rem; align-items: center; justify-content: center; padding: 4px; border-radius: var(--radius-pill); background: var(--soft); color: var(--muted); }
+.sc-segment { position: relative; display: inline-flex; height: calc(100% - 1px); align-items: center; justify-content: center; gap: 0.375rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: all .15s; }
+.sc-segment:hover { color: var(--text); }
+.sc-segment[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-segment:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+@media (pointer: coarse) { .sc-segmented { height: 2.75rem; } .sc-toggle, .sc-button--sm { min-height: 44px; } }
+/* ---- Radio 카드(Radio Group 의 카드형 선택지): 선택 = 진한 테두리 + 회색 면 ---- */
+.sc-option { display: flex; align-items: flex-start; gap: 0.75rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; cursor: pointer; transition: background .15s, border-color .15s; }
+.sc-option:hover { background: var(--soft); }
+.sc-option:has(input:checked) { border-color: var(--primary); background: var(--soft); }
+.sc-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sc-option input { margin-top: 0.125rem; }
+.sc-option small { display: block; margin-top: 0.125rem; color: var(--muted); font-size: 0.75rem; font-weight: 400; line-height: 1rem; }
+.sc-option-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+/* ---- Accordion · Collapsible (네이티브 details) ---- */
+.sc-accordion-item { border-bottom: 1px solid var(--line); } .sc-accordion-item:last-child { border-bottom: 0; }
+.sc-accordion-item > summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-radius: var(--radius-md); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; text-align: left; cursor: pointer; list-style: none; outline: none; transition: all .15s; }
+.sc-accordion-item > summary::-webkit-details-marker { display: none; }
+.sc-accordion-item > summary:hover { text-decoration: underline; }
+.sc-accordion-item > summary::after { content: ""; flex-shrink: 0; width: 0.5rem; height: 0.5rem; margin: 0.35rem 0.25rem 0 0; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .2s; }
+.sc-accordion-item[open] > summary::after { transform: rotate(-135deg); margin-top: 0.6rem; }
+.sc-accordion-item > summary:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-accordion-content { padding: 0 0 1rem; font-size: 0.875rem; line-height: 1.5; }
+/* ---- Separator · Progress · Skeleton · Spinner · Kbd ---- */
+.sc-separator { flex-shrink: 0; height: 1px; width: 100%; margin: 0; border: 0; background: var(--line); }
+.sc-separator--vertical { height: 100%; width: 1px; align-self: stretch; }
+.sc-progress { position: relative; height: 0.5rem; width: 100%; overflow: hidden; border-radius: 9999px; background: color-mix(in oklab, var(--primary) 20%, transparent); }
+.sc-progress > span { display: block; height: 100%; background: var(--primary); transition: width .3s; }
+.sc-skeleton { display: block; border-radius: var(--radius-md); background: var(--soft); animation: sc-pulse 2s cubic-bezier(.4, 0, .6, 1) infinite; }
+@keyframes sc-pulse { 50% { opacity: .5; } }
+.sc-spinner { width: 1rem; height: 1rem; border: 2px solid color-mix(in oklab, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 9999px; animation: sc-spin 1s linear infinite; display: inline-block; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+.sc-kbd { display: inline-flex; height: 1.25rem; width: fit-content; min-width: 1.25rem; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; border-radius: var(--radius-sm); background: var(--soft); color: var(--muted); font: inherit; font-size: 0.75rem; font-weight: 500; user-select: none; }
+.sc-kbd-group { display: inline-flex; align-items: center; gap: 0.25rem; }
+@media (prefers-reduced-motion: reduce) { .sc-skeleton, .sc-spinner { animation: none; } .sc-spinner { border-top-color: currentColor; } }
+/* ---- Breadcrumb · Pagination ---- */
+.sc-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--muted); }
+@media (min-width: 640px) { .sc-breadcrumb ol { gap: 0.625rem; } }
+.sc-breadcrumb li { display: inline-flex; align-items: center; gap: 0.375rem; }
+.sc-breadcrumb a { color: inherit; text-decoration: none; transition: color .15s; } .sc-breadcrumb a:hover { color: var(--text); }
+.sc-breadcrumb [aria-current="page"] { color: var(--text); font-weight: 400; }
+.sc-breadcrumb li + li::before { content: "›"; color: var(--muted); }
+.sc-pagination ul { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.sc-pagination a, .sc-pagination span { display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; min-width: 2.25rem; height: 2.25rem; padding: 0 0.5rem; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--text); font-size: 0.875rem; font-weight: 500; text-decoration: none; }
+.sc-pagination a:hover { background: var(--soft); }
+.sc-pagination a[aria-current="page"] { border-color: var(--line); background: var(--bg); box-shadow: var(--shadow-xs); }
+/* ---- Avatar · Aspect Ratio ---- */
+.sc-avatar { position: relative; display: inline-flex; flex-shrink: 0; width: 2rem; height: 2rem; overflow: hidden; border-radius: 9999px; user-select: none; }
+.sc-avatar-fallback { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; background: var(--soft); color: var(--muted); font-size: 0.875rem; }
+.sc-aspect { position: relative; width: 100%; overflow: hidden; }
+/* ---- Table ---- */
+.sc-table-wrap { position: relative; width: 100%; overflow-x: auto; }
+.sc-table { width: 100%; caption-side: bottom; border-collapse: collapse; font-size: 0.875rem; }
+.sc-table thead th { height: 2.5rem; padding: 0.5rem; text-align: left; vertical-align: middle; font-weight: 500; white-space: nowrap; color: var(--text); border-bottom: 1px solid var(--line); }
+.sc-table tbody td { padding: 0.5rem; vertical-align: middle; border-bottom: 1px solid var(--line); }
+.sc-table tbody tr:last-child td { border-bottom: 0; } .sc-table tbody tr:hover { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+.sc-table caption { margin-top: 1rem; font-size: 0.875rem; color: var(--muted); }
+/* ---- Item · Empty ---- */
+.sc-item-group { display: flex; flex-direction: column; }
+.sc-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.875rem; padding: 0.875rem 1rem; border: 1px solid transparent; border-radius: var(--radius-lg); font-size: 0.875rem; color: inherit; text-decoration: none; transition: colors .1s; }
+.sc-item--outline { border-color: var(--line); } .sc-item--muted { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+a.sc-item:hover { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+.sc-item-media { display: flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.5rem; }
+.sc-item-media--icon { width: 2.25rem; height: 2.25rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--soft); }
+.sc-item-content { display: flex; flex: 1; flex-direction: column; gap: 0.25rem; }
+.sc-item-title { display: flex; width: fit-content; align-items: center; gap: 0.5rem; font-size: 0.875rem; line-height: 1.375; font-weight: 500; }
+.sc-item-description { margin: 0; font-size: 0.875rem; line-height: 1.5; font-weight: 400; color: var(--muted); }
+.sc-item-actions { display: flex; align-items: center; gap: 0.5rem; }
+.sc-empty { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; padding: 1.5rem; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); text-align: center; text-wrap: balance; }
+@media (min-width: 768px) { .sc-empty { padding: 3rem; } }
+.sc-empty-header { display: flex; max-width: 24rem; flex-direction: column; align-items: center; gap: 0.5rem; }
+.sc-empty-media { display: flex; width: 2.5rem; height: 2.5rem; align-items: center; justify-content: center; margin-bottom: 0.5rem; border-radius: var(--radius-lg); background: var(--soft); color: var(--text); }
+.sc-empty-title { margin: 0; font-size: 1.125rem; line-height: 1.75rem; font-weight: 500; letter-spacing: -0.025em; }
+.sc-empty-description { margin: 0; font-size: 0.875rem; line-height: 1.625; color: var(--muted); }
+/* ---- Tooltip (CSS: 호버·키보드 포커스에서 나타남. 내용은 aria-describedby 로도 연결) ---- */
+.sc-tooltip-wrap { position: relative; display: inline-flex; }
+.sc-tooltip { position: absolute; z-index: 50; bottom: calc(100% + 6px); left: 50%; width: max-content; max-width: 16rem; padding: 0.375rem 0.75rem; border-radius: var(--radius-md); background: var(--text); color: var(--bg); font-size: 0.75rem; line-height: 1rem; text-wrap: balance; transform: translateX(-50%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s, visibility .15s; }
+.sc-tooltip-wrap:hover .sc-tooltip, .sc-tooltip-wrap:focus-within .sc-tooltip { opacity: 1; visibility: visible; }
+/* ---- Slider(네이티브 range) · Scroll Area ---- */
+.sc-slider { appearance: none; width: 100%; height: 1rem; margin: 0; background: transparent; cursor: pointer; }
+.sc-slider::-webkit-slider-runnable-track { height: 0.375rem; border-radius: 9999px; background: var(--soft); }
+.sc-slider::-webkit-slider-thumb { appearance: none; width: 1rem; height: 1rem; margin-top: -0.3125rem; border: 1px solid var(--primary); border-radius: 9999px; background: var(--bg); box-shadow: var(--shadow-xs); }
+.sc-slider::-moz-range-track { height: 0.375rem; border-radius: 9999px; background: var(--soft); }
+.sc-slider::-moz-range-thumb { width: 1rem; height: 1rem; border: 1px solid var(--primary); border-radius: 9999px; background: var(--bg); box-shadow: var(--shadow-xs); }
+.sc-slider:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 9999px; }
+.sc-scroll-area { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* ---- Sonner(토스트) ---- */
+.sc-toaster { position: fixed; z-index: 100; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-end; pointer-events: none; }
+.sc-toast { display: flex; align-items: center; gap: 0.75rem; max-width: min(22rem, calc(100vw - 2rem)); padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); color: var(--text); box-shadow: var(--shadow-2); font-size: 0.875rem; line-height: 1.25rem; pointer-events: auto; animation: sc-toast-in .25s ease-out; }
+.sc-toast b { font-weight: 500; }
+@keyframes sc-toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .sc-toast { animation: none; } }
+/* ---- Sidebar(레이아웃 패턴) ---- */
+.sc-sidebar { display: flex; flex-direction: column; gap: 0.5rem; width: 16rem; padding: 0.5rem; border-right: 1px solid var(--line); background: var(--soft); }
+.sc-sidebar-group { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; }
+.sc-sidebar-group-label { padding: 0 0.5rem; height: 2rem; display: flex; align-items: center; font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.sc-sidebar-menu { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.sc-sidebar-button { display: flex; align-items: center; gap: 0.5rem; width: 100%; height: 2.25rem; padding: 0 0.75rem; border-radius: var(--radius-md); color: var(--text); font-size: 0.875rem; text-decoration: none; outline: none; transition: all .15s; }
+.sc-sidebar-button:hover { background: var(--bg); } .sc-sidebar-button[aria-current="page"] { background: var(--bg); font-weight: 500; box-shadow: var(--shadow-xs); }
+.sc-sidebar-button:focus-visible { box-shadow: 0 0 0 2px var(--ring); outline: 2px solid var(--ring); }
+
+/* 기존 클래스의 shadcn 매핑(룩 C 확정). 선택자 접두 `html:root` = 페이지 CSS 의 `.x` 규칙을 이기기 위함 */
+/* ===== 룩 C — shadcn/ui 스타일(순수 CSS 재현). 토큰은 공식 문서 neutral 테마, 컴포넌트 구성은 저장소 new-york-v4 소스를 따른다 ===== */
+html:root {
+  --bg: oklch(1 0 0); --card: oklch(1 0 0); --elev: oklch(1 0 0);
+  --text: oklch(0.145 0 0); --text-2: oklch(0.371 0 0); --muted: oklch(0.54 0 0);                         /* shadcn muted-foreground(0.556)는 muted 면(0.97) 위에서 4.35:1 → 4.5:1 미달이라 0.54(4.61:1)로 */
+  --soft: oklch(0.97 0 0); --line: oklch(0.922 0 0); --line-soft: oklch(0.955 0 0); --line-strong: oklch(0.87 0 0);
+  --control-line: oklch(0.6 0 0);                     /* shadcn input(0.922)은 흰 바탕 위 1.26:1 → 컨트롤 경계 3:1 기준으로 진하게 */
+  --accent: oklch(0.488 0.243 264.376); --accent-contrast: oklch(0.985 0 0); --ring: oklch(0.488 0.243 264.376);
+  --primary: oklch(0.205 0 0); --primary-fg: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-fg: oklch(0.205 0 0);
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 18px; --radius-xl: 24px; --radius-pill: 9999px;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05); --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1); --card-shadow: var(--shadow-1); --card-shadow-hover: var(--shadow-2);
+  --select-ring: 0 0 0 2px var(--primary);
+  --ring-a: oklch(0.205 0 0); --ring-b: oklch(0.488 0.243 264.376);
+  color-scheme: light; }
+html:root[data-theme="dark"] {
+  --bg: oklch(0.145 0 0); --card: oklch(0.205 0 0); --elev: oklch(0.205 0 0);
+  --text: oklch(0.985 0 0); --text-2: oklch(0.87 0 0); --muted: oklch(0.708 0 0);
+  --soft: oklch(0.269 0 0); --line: oklch(1 0 0 / 10%); --line-soft: oklch(1 0 0 / 6%); --line-strong: oklch(1 0 0 / 20%);
+  --control-line: oklch(1 0 0 / 40%);
+  --accent: oklch(0.707 0.165 254.624); --accent-contrast: oklch(0.145 0 0); --ring: oklch(0.707 0.165 254.624);
+  --primary: oklch(0.922 0 0); --primary-fg: oklch(0.205 0 0); --secondary: oklch(0.269 0 0); --secondary-fg: oklch(0.985 0 0);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3); --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+  --ring-a: oklch(0.6 0.2 264); --ring-b: oklch(0.8 0.1 250);
+  color-scheme: dark; }
+/* B 의 구조 요소(아이콘·번호 배지·링)를 그대로 */
+
+/* --- 표면: 카드 = rounded-xl + 1px border + shadow-sm (Card) --- */
+html:root .ac-card, html:root .card, html:root .task, html:root .row, html:root .callout, html:root .ref-details, html:root .destination, html:root .route, html:root .ac-help, html:root .s-card, html:root .summary a, html:root .usage,
+html:root .resume, html:root .pt-resume, html:root .door { border: 1px solid var(--line); box-shadow: var(--shadow-xs); border-radius: var(--radius-xl); background: var(--card); }
+html:root .row, html:root .task, html:root .callout, html:root .ref-details, html:root .destination, html:root .s-card, html:root .summary a, html:root .usage { border-radius: var(--radius-lg); }
+html:root .door:hover, html:root .route:hover { box-shadow: var(--shadow-2); }
+html:root .cmd, html:root .cmd-plain, html:root .command { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--soft); box-shadow: none; }
+html:root .stage-alt .stage-head { border-left: 0; padding-left: 0; }
+/* --- 버튼: h-9 rounded-md text-sm font-medium. 터치(coarse)에서는 44px 유지 --- */
+html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button { min-height: 40px; padding: 0 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: var(--text); font-size: var(--text-sm); font-weight: 500; box-shadow: none; }
+html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); line-height: 1.25; text-decoration: none; }
+html:root .pt-status, html:root .status { border: 1px solid var(--line); border-radius: var(--radius-pill); box-shadow: var(--shadow-xs); background: var(--bg); }
+html:root .ac-btn:hover, html:root .button:hover, html:root .js .copy:hover, html:root .step-done:hover, html:root .copy-button:hover { background: var(--soft); box-shadow: none; }
+html:root .ac-btn--primary, html:root .button-primary, html:root a.ac-btn--primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+html:root .ac-btn--primary:hover, html:root .button-primary:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+html:root .step-done[aria-pressed="true"] { background: var(--soft); border-color: var(--ok); color: var(--ok); box-shadow: none; }
+@media (pointer: coarse) { html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button, html:root .ac-chip, html:root .ph-opt { min-height: 44px; } }
+/* --- 토글 그룹/칩: outline Button 과 같은 모양, 선택 = accent 면 + 진한 테두리(색만으로 구분하지 않는다) --- */
+html:root .ac-chip, html:root .ph-opt, html:root .pt-chips a, html:root .chip { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: var(--text); box-shadow: none; font-weight: 500; }
+html:root .ac-chip:hover, html:root .ph-opt:hover, html:root .pt-chips a:hover { background: var(--soft); box-shadow: none; }
+html:root .ac-chip[aria-pressed="true"], html:root .ph-opt[aria-pressed="true"] { background: var(--soft); border-color: var(--primary); box-shadow: none; font-weight: 600; }
+/* --- 쓰는 방법 선택 = Tabs: 회색 트랙(bg-muted, rounded-lg, p-[3px]) 안에서 선택 항목이 흰 칩(shadow-sm) --- */
+html:root .track-bar .tb-label { color: var(--muted); }
+html:root .track-bar { gap: var(--space-2); }
+html:root .track-bar [data-track-set] { border: 1px solid transparent; background: transparent; box-shadow: none; color: var(--muted); border-radius: var(--radius-pill); }
+html:root .track-bar [data-track-set][aria-pressed="true"] { background: var(--bg); color: var(--text); border-color: var(--line); box-shadow: var(--shadow-1); }
+/* --- 배지/태그: rounded-full px-2 py-0.5 text-xs font-medium --- */
+html:root .ac-tag, html:root .tag, html:root .badge, html:root .rt-in { border-radius: var(--radius-pill); }
+html:root .ac-tag, html:root .badge { padding: 2px 8px; font-size: var(--text-xs); font-weight: 500; }
+/* --- 입력: h-9 rounded-md border shadow-xs, 포커스 = border + 3px 링 --- */
+html:root input[type="text"], html:root input[type="search"], html:root select, html:root .ac-input { min-height: 40px; padding-inline: 1rem; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); box-shadow: none; color: var(--text); }
+html:root input:focus-visible, html:root select:focus-visible, html:root .ac-input:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+html:root :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* --- 알림(Alert): rounded-lg border px-4 py-3 text-sm. 상태색은 우리 값(대비) --- */
+html:root .license-note { border: 1px solid var(--hold); outline: 0; box-shadow: none; border-radius: var(--radius-lg); background: var(--card); }
+html:root .secure, html:root .envbox, html:root .row.is-hold, html:root .row.is-replace { outline: 0; border: 1px solid var(--hold); }
+html:root .envbox, html:root .row.is-keep { border: 1px solid var(--ok); }
+html:root .row.is-internal { outline: 0; border: 1px dashed var(--line-strong); }
+/* --- 링: 원반 = 카드 모양(border + shadow-sm), 호는 primary → 인디고 --- */
+html:root .ring { border: 1px solid var(--line); box-shadow: var(--shadow-1); }
+/* --- 목차(rail): 선택 항목은 배경색 대신 글자 굵기·색 --- */
+html:root .rail-list a[aria-current="true"] { background: transparent; color: var(--text); font-weight: 600; }
+html:root .rail-list a:hover { background: var(--soft); }
+/* --- 표: 행 아래 구분선만, 머리는 muted --- */
+html:root .project-type-table th, html:root .project-type-table td { border: 0; border-bottom: 1px solid var(--line); }
+html:root .project-type-table th { color: var(--muted); font-weight: 500; }
+/* --- 제목: font-semibold tracking-tight --- */
+html:root h1, html:root h2, html:root h3 { letter-spacing: -0.02em; }
+html:root .group-eyebrow::before, html:root .door::before { background: var(--text); }
+html:root .stage-num { border-radius: var(--radius-pill); min-width: 28px; height: 28px; background: var(--secondary); color: var(--secondary-fg); border: 1px solid var(--line); }
+html:root .stage[data-done="true"] .stage-num { background: color-mix(in oklab, var(--ok) 12%, var(--bg)); color: var(--ok); border-color: var(--ok); }
+
+/* ===== 글자·간격 — shadcn/Tailwind 스케일 =====
+   크기: xs 12/16 · sm 14/20 · base 16/24 · lg 18/28 · xl 20/28 · 2xl 24/32 · 3xl 30/36 · 4xl 36/40 (우리 토큰은 xs 13→12, 2xl 32→30 만 다르다).
+   제목(shadcn Typography): h1 text-4xl extrabold tracking-tight · h2 text-3xl semibold + border-b pb-2 · h3 text-2xl semibold · h4 text-xl semibold · p leading-7 · 보조 text-sm muted.
+   글꼴: Pretendard 유지 — Geist 는 한글 글리프가 없고(대체 글꼴로 떨어짐) 새 외부 호스트나 페이지당 ~100KB 인라인이 필요하다. Pretendard 의 라틴은 Inter 계열이라 shadcn 기본 인상과 가깝다. */
+html:root body { font-size: var(--text-sm); }
+html:root .hero h1, html:root h1.view-title { font-size: clamp(1.875rem, 1.1rem + 2.4vw, 3rem); line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; text-wrap: balance; color: var(--text); }
+html:root .hero .subtitle, html:root .mast p { font-size: 1.125rem; line-height: 1.75rem; color: var(--text-2); max-width: 62ch; font-weight: 400; }
+html:root .phase { border-bottom: 1px solid var(--line); padding-bottom: 0.75rem; margin-top: var(--space-16); }
+html:root .phase h2 { font-size: 1.875rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root .phase-intro { font-size: 1.125rem; line-height: 1.75rem; color: var(--text-2); }
+html:root .stage h3, html:root .help-stage h3 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root h4, html:root .sub, html:root .ph-q h4 { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.015em; }
+html:root .ac-help h2, html:root .route-head b { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .stage-body p, html:root .row-body, html:root .stage-lead, html:root .callout p { line-height: 1.75rem; }
+html:root .note, html:root .stage-body .note, html:root small { font-size: var(--text-sm); line-height: 1.25rem; color: var(--muted); }
+html:root .rt-in, html:root .rail .rt, html:root .jindex .rt, html:root .route-list .rt { font-size: var(--text-xs); line-height: 1; color: var(--muted); }
+html:root .group-eyebrow { font-size: 0.75rem; font-weight: 500; line-height: 1rem; letter-spacing: 0.05em; color: var(--muted); text-transform: uppercase; }
+html:root .group-eyebrow span { color: var(--muted); }
+html:root .rail-h, html:root .chips-h { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+html:root code, html:root .cmd-text { font-size: 0.875rem; }
+html:root p code, html:root li code, html:root dd code, html:root td code, html:root .note code { padding: 0.2rem 0.3rem; border-radius: 0.25rem; background: var(--soft); font-weight: 600; }
+html:root input[type="text"], html:root input[type="search"], html:root .ac-input { font-family: inherit; font-size: 1rem; }
+@media (min-width: 768px) { html:root input[type="text"], html:root input[type="search"], html:root .ac-input { font-size: 0.875rem; } }
+/* --- 간격: Card py-6 px-6 gap-6 · 칩/버튼 px-4 · 배지 px-2 py-0.5 · Alert px-4 py-3 --- */
+html:root .door { padding: 1.5rem; gap: 0.5rem; }
+html:root .door b { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .door small { font-size: 0.875rem; line-height: 1.25rem; color: var(--muted); }
+html:root .ac-help, html:root .resume, html:root .pt-resume { padding: 1.5rem; gap: 1.5rem; }
+html:root .pt-resume h2, html:root .resume h2 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.015em; }
+html:root .callout, html:root .license-note { padding: 0.75rem 1rem; }
+html:root .ac-chip, html:root .ph-opt, html:root .pt-chips a { padding: 0 1.25rem; }
+
+/* ===== Skills · Tools · OPS 의 기존 클래스 매핑(룩 C) — 왼쪽 강조 막대 제거, 상태는 색 + 기호 + 글자, 컨트롤은 알약 ===== */
+html:root .what-is { border-left: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 1rem 1.25rem; color: var(--text-2); font-size: var(--text-sm); line-height: 1.5rem; }
+/* 배지: 상태 기호(색만으로 구분하지 않는다) */
+html:root .badge-active::before { content: "✓ "; font-weight: 600; }
+html:root .badge-hold::before { content: "! "; font-weight: 600; }
+html:root .card.is-hold { border: 1px dashed var(--line-strong); box-shadow: none; }
+html:root .card.is-hold .badge-hold::before { content: "– "; }
+html:root .badge, html:root .badge-type, html:root .badge-version, html:root .badge-internal { border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0; }
+html:root .badge-internal { background: transparent; box-shadow: none; border: 1px solid var(--line); color: var(--muted); }
+/* 카탈로그 도구줄 */
+html:root .toolbar, html:root .result-bar { gap: var(--space-3); }
+html:root .field-label { font-size: var(--text-sm); font-weight: 500; }
+html:root .reset-button, html:root .button { min-height: 40px; }
+html:root .skip-link { border-radius: var(--radius-pill); }
+html:root .icon-btn, html:root #theme-btn { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); }
+html:root .icon-btn:hover, html:root #theme-btn:hover { background: var(--soft); }
+html:root .site-nav a, html:root nav a[aria-current="page"] { border-radius: var(--radius-pill); }
+/* OPS: 서비스 · 명령 · 콜아웃 · 접기 · 복사 */
+html:root .svc, html:root .cmd { border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: none; }
+html:root .svc { border-left-width: 1px; } html:root .svc:hover { background: var(--soft); }
+html:root .svc[data-state="down"], html:root .cmd[data-risk="prod"], html:root .cmd[data-risk="sudo"], html:root .cmd[data-risk="rollback"] { border-color: color-mix(in oklab, var(--danger) 55%, var(--line)); }
+html:root .callout { border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 1rem 1.25rem; box-shadow: none; }
+html:root .callout.warn { border-color: color-mix(in oklab, var(--hold) 55%, var(--line)); }
+html:root .copy { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); font-weight: 500; min-height: 32px; padding: 0 0.875rem; }
+html:root .copy:hover { background: var(--soft); }
+html:root .pre-block, html:root .table-scroll { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+html:root .fold > summary { font-weight: 600; }
+html:root .masthead h1 { font-size: clamp(1.875rem, 1.1rem + 2.4vw, 3rem); line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; text-wrap: balance; }
+html:root .sec-nav a, html:root .subnav a { border-radius: var(--radius-pill); font-weight: 500; }
+html:root .sec-nav a[aria-current="true"], html:root .sec-nav a.active { background: var(--primary); color: var(--primary-fg); }
+
+/* ===== 큼직한 위계(측정 기준: shadcn 홈페이지 — 큰 숫자 36/40·500, 카드 제목 16/500, 설명 14/20 muted, 카드 안쪽 여백 20~24px) ===== */
+html:root .summary { gap: var(--space-4); }
+html:root .summary a { padding: 1.25rem 1.5rem; gap: 0.25rem; }
+html:root .summary b { font-size: 2.25rem; line-height: 2.5rem; font-weight: 500; letter-spacing: -0.025em; }
+html:root .summary-name { font-size: 0.875rem; font-weight: 500; }
+html:root .summary-sub { font-size: 0.75rem; color: var(--muted); }
+html:root .s-section { margin-top: var(--space-16); padding-top: var(--space-8); }
+html:root .s-section h2, html:root .section > h2, html:root .sec > h2, html:root .fold > summary h2 { font-size: 1.875rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root .s-card { padding: 1.25rem 1.5rem; gap: 0.5rem; }
+html:root .s-card p, html:root .s-card .s-desc { font-size: 0.875rem; line-height: 1.375rem; }
+html:root .card { padding: 1.5rem; }
+html:root .card .description, html:root .card p { font-size: 0.875rem; line-height: 1.375rem; }
+html:root .card h2, html:root .card h3 { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .grid, html:root .s-grid { gap: var(--space-4); }
+html:root .svc, html:root .cmd { padding: 1rem 1.25rem; }
+html:root .svc-name { font-size: 0.875rem; font-weight: 500; }
+html:root .sec { margin-top: var(--space-12); }
+html:root .callout p, html:root .prose p { line-height: 1.5rem; }
+
+
+/* --- Base --------------------------------------------------------------- */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+
+/* Every anchor jump and every scroll-to-focus clears the sticky header
+   (WCAG 2.4.11 Focus Not Obscured). */
+html { scroll-padding-top: calc(var(--head-h) + var(--space-4)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+  /* Korean line breaking. Without `keep-all` the UA may break between any two
+     Hangul syllables, which splits a word across two lines ("브 / 라우저") and
+     is what a Korean reader reads as a broken layout. `break-word` is kept as
+     the escape hatch so a single token longer than the line (a URL, a Windows
+     path) still wraps instead of overflowing. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Code carries long unbreakable tokens; there, breaking mid-token is correct
+   and `overflow-wrap: anywhere` (set per component) must not be held back by
+   the inherited `keep-all`. */
+code, pre, kbd, samp { word-break: normal; }
+
+/* Hostnames, package names and other long Latin identifiers must break at
+   their own dots and hyphens; `keep-all` suppresses those opportunities and
+   the emergency break then lands mid-token ("national-assembly-tracke / r"). */
+.host, .link-button, .id-token {
+  word-break: normal;
+  /* `break-word`, not `anywhere`: the hyphen and dot inside the identifier are
+     tried first, and a mid-token break is the last resort. */
+  overflow-wrap: break-word;
+}
+
+/* Wrapping quality. `pretty` keeps a lone word off the last line of a
+   paragraph; `balance` evens the lines of the short blocks where a one-word
+   last line is most visible (headings, subtitles, notes). Both fall back to
+   the normal greedy algorithm where the browser does not support them. */
+p, li, dd, figcaption, summary, blockquote { text-wrap: pretty; }
+
+h1, h2, h3, h4,
+.subtitle, .note, .section-intro, .meta-line, .field-label { text-wrap: balance; }
+
+.wrap {
+  max-width: var(--wrap-max);
+  margin: 0 auto;
+  padding: var(--space-12) var(--space-6) var(--space-16);
+}
+
+code, .mono, kbd { font-family: var(--font-mono); }
+
+a { color: var(--accent); }
+
+/* Visible focus for every interactive element. Never remove without replacing. */
+:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+/* Keep a focused element clear of the viewport edge (WCAG 2.4.11). */
+a, button, input, select, summary, [tabindex] { scroll-margin: var(--space-8); }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: fixed;
+  left: var(--space-4);
+  top: -100px;
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-weight: var(--w-med);
+}
+
+.skip-link:focus { top: var(--space-4); }
+
+/* --- Site header + canonical navigation -------------------------------- */
+/* Sticky, not fixed: it stays in normal flow, so there is no content jump and
+   no body padding to keep in sync. Opaque background required, since content
+   scrolls underneath. */
+.site-head {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* The header only earns a shadow once there is content behind it. Driven by
+   scroll position rather than a scroll listener, and the height never changes
+   because --head-h is what scroll-padding-top is derived from. */
+@keyframes head-lift {
+  from { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0) }
+  to   { box-shadow: 0 2px 14px -6px rgba(20, 27, 34, .30) }
+}
+
+@supports (animation-timeline: scroll(root block)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .site-head {
+      animation: head-lift linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 120px;
+    }
+  }
+}
+
+/* Inner row shares the content column's max-width and gutters. */
+.site-head-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-width: var(--wrap-max);
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-6);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  gap: var(--space-2);
+  color: inherit;
+  text-decoration: none;
+  font-weight: var(--w-bold);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  font-weight: var(--w-bold);
+  letter-spacing: 0;
+}
+
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+  transition: background-color var(--duration-fast) var(--ease),
+              color var(--duration-fast) var(--ease);
+}
+
+.site-nav a:hover { background: var(--soft); color: var(--text); }
+
+/* --- theme toggle -------------------------------------------------------
+   Matched to the ops page's .icon-btn, down to the 40px box and the hover:
+   the two surfaces share one control. --control-line rather than ops'
+   --line-strong, because on this light ramp --line-strong measures 1.68:1
+   and would give the button no visible boundary (WCAG 1.4.11). */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  margin-left: var(--space-1);
+  padding: 0;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.icon-btn:hover { background: var(--soft); }
+
+@media (max-width: 640px) {
+  .icon-btn { width: var(--tap-min); height: var(--tap-min); }
+}
+
+/* No JS, no working toggle — so do not advertise one. */
+.icon-btn { display: none; }
+.js .icon-btn { display: inline-grid; }
+
+.site-nav a[aria-current="page"] {
+  background: var(--soft);
+  color: var(--text);
+  /* The most-repeated control state in the system. Its --soft fill is 1.06:1
+     against the page, so this outline is the only non-colour cue that says
+     which site you are on - it has to clear 1.4.11's 3:1. */
+  box-shadow: inset 0 0 0 1px var(--control-line);
+}
+
+/* The header is sticky, so on small screens it must stay one short row. The
+   brand keeps its mark and drops the wordmark (the accessible name is kept in
+   .sr-only text), which frees the width the five nav labels need. */
+@media (max-width: 640px) {
+  /* Desktop padding was applied at every width: 24px of .wrap either side plus
+     24px of card padding either side left a 390px phone with 292px of content.
+     Stepping both down one notch returns 34px of line length without breaking
+     the 4px scale. The gutter drops with the padding so cards stacked in one
+     column keep an even rhythm. */
+  :root { --head-h: 53px; --card-pad: var(--space-4); }
+
+  .wrap { padding: var(--space-6) var(--space-4) var(--space-12); }
+
+  .site-head-inner {
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+  }
+
+  /* Touch target 44x44: the mark stays where the 12px gutter puts it, the hit
+     area grows 9px each side (negative margin cancels the layout cost). */
+  .brand { min-width: var(--tap-min); min-height: var(--tap-min); justify-content: center; margin-left: -9px; }
+  .brand-text { display: none; }
+  .icon-btn { margin-left: 0; }
+
+  .site-nav {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 0;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .site-nav a {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    justify-content: center;
+    padding: 0 var(--space-3);
+  }
+}
+
+/* Very narrow phones: tighten padding further so nothing wraps at 320px.
+   The header row is deliberately nowrap (wrapping would double its height and
+   desync --head-h, which scroll-padding-top depends on), so the row must fit
+   by construction rather than by luck. Measured at 320px with system-ui the
+   five nav labels ended 6px short of the viewport — correct, but too thin a
+   margin to survive a client whose UI font is wider (Segoe UI, Malgun Gothic,
+   Apple SD Gothic Neo). These values restore a usable buffer. */
+@media (max-width: 400px) {
+  .site-nav a { padding: 0 var(--space-2); font-size: var(--text-xs); }
+}
+
+/* --- Page masthead ------------------------------------------------------ */
+.masthead { margin-bottom: var(--space-8); }
+
+h1 {
+  margin: 0 0 var(--space-2);
+  font-size: clamp(var(--text-2xl), 5vw, 3rem);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+
+/* No per-element reading measure. The layout column is already the measure:
+   content maxes out at --wrap-max (1120px, i.e. ~1072px of text) and stage
+   bodies at 816px, so a line can never run away. Capping again inside that
+   column only forced text to wrap while the column still had room. */
+.subtitle {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: var(--text-md);
+  line-height: 1.65;
+}
+
+.meta-line {
+  margin-top: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* --- Cards, badges, buttons -------------------------------------------- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  padding: var(--card-pad);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.badge {
+  display: inline-block;
+  padding: var(--space-1) 9px;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--w-med);
+}
+
+.badge-ok { color: var(--ok); }
+.badge-hold { color: var(--hold); }
+
+.badge-internal {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--muted);
+}
+
+/* Keycap. A shortcut has to read as a physical key: a real edge plus a heavier
+   bottom border does that, where the previous inset shadow left it flat against
+   --soft with no outline at all. inline-block so the vertical padding cannot
+   bleed into neighbouring lines, and line-height 1.4 keeps the cap inside the
+   1.6 body line box. Size comes from --text-code (fixed rem), never em, so a
+   <kbd> nested in already-scaled text cannot compound. */
+kbd {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--control-line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--text);
+  font-size: var(--text-code);
+  font-weight: var(--w-med);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease),
+              border-color var(--duration-fast) var(--ease);
+}
+
+.button:hover { background: var(--soft); }
+.button:active { background: var(--line); }
+
+.button-primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.button-primary:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.button-primary:active { background: var(--accent); }
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* --- Form controls ----------------------------------------------------- */
+input, select, button { font: inherit; }
+
+/* type="text" was missing, so the one text input in the system (#member-id)
+   fell through to the UA control: 28px tall, 2px inset bevel, square corners,
+   and a mid-grey box in dark mode. */
+input[type="search"], input[type="text"], select {
+  min-height: var(--tap-min);
+  padding: var(--control-pad-y) var(--control-pad-x);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: var(--text);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+}
+
+/* --- Section rhythm ---------------------------------------------------- */
+.section { margin-top: var(--space-12); }
+
+.section > h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xl);
+  letter-spacing: -0.02em;
+}
+
+.section-intro {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+}
+
+/* min() keeps the track from forcing overflow on very narrow phones:
+   below ~300px of available width the column collapses to 100% instead. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-6);
+}
+
+/* Must sit after .grid, not up in the 640px block near the header: same
+   specificity means source order decides, and a media query earlier in the
+   file loses to the unconditional rule below it. On one column the gutter is
+   pure vertical rhythm, so it tracks the reduced --card-pad. */
+@media (max-width: 640px) {
+  .grid { gap: var(--space-4); }
+}
+
+.note {
+  max-width: 72ch;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+/* --- Footer ------------------------------------------------------------ */
+footer {
+  margin-top: var(--space-12);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+footer a { color: var(--accent); }
+
+/* Secondary footer navigation. Quiet by design: these are reference
+   destinations, not part of the onboarding path. No separator character —
+   a wrapped "·" would start a line, which reads as broken in Korean. */
+.foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.foot-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  font-size: var(--text-sm);
+  /* No resting underline: two accent-coloured labels under a rule already read
+     as links, and the underline made this quiet row shout. The underline comes
+     back on hover and keyboard focus, so the affordance is not lost. */
+  text-decoration: none;
+}
+
+.foot-links a:hover,
+.foot-links a:focus-visible { text-decoration: underline; }
+
+/* --- Motion preference ------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+    /* A scroll-driven animation takes its progress from scroll position, not
+       from time, so animation-duration above does not stop it. Measured: with
+       only the duration override a scroll() progress bar still tracked scroll
+       1:1 under `reduce`. Cutting the timeline is what actually stops it — and
+       anything driven this way must also declare a usable static state, since
+       a bar left at scaleX(0) reads as broken rather than as "no motion". */
+    animation-timeline: none !important;
+  }
+}
 /* ==========================================================================
    Portal — onboarding journey
    Register: Swiss/minimal documentation. Hierarchy is carried by type scale,
@@ -1390,7 +2657,41 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 </head>
 
 <body>
-{{NAV}}
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+<header class="site-head">
+<div class="site-head-inner">
+  <a class="brand" href="https://@@PORTAL_HOST@@/" aria-label="@@BRAND@@ 홈">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle cx="16" cy="16" r="3.6" fill="currentColor"/>
+        <circle cx="16" cy="6.5" r="2.4" fill="currentColor"/>
+        <circle cx="7.4" cy="22" r="2.4" fill="currentColor"/>
+        <circle cx="24.6" cy="22" r="2.4" fill="currentColor"/>
+        <path d="M16 12.4V8.9M13.4 18.1l-4 2.4M18.6 18.1l4 2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span class="brand-text">@@BRAND@@</span>
+  </a>
+
+  <nav class="site-nav" aria-label="@@BRAND@@ 사이트">
+    <a href="https://@@PORTAL_HOST@@/">Portal</a>
+    <a href="https://@@PORTAL_HOST@@/guide/" aria-current="page">Guide</a>
+    <a href="https://@@PORTAL_HOST@@/skills/">Skills</a>
+    <a href="https://@@PORTAL_HOST@@/tools/">Tools</a>
+    <a href="https://@@FILES_HOST@@/">Files</a>
+  </nav>
+
+  <!-- Same control, same icon, same three-state cycle as @@PORTAL_HOST@@/ops/. -->
+  <button type="button" class="icon-btn" id="theme-btn" aria-label="테마 변경">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.4" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"
+            stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+  </button>
+</div>
+</header>
 <div class="readbar" aria-hidden="true"></div>
 
 <div class="wrap">
@@ -1405,7 +2706,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
          spellcheck="false" placeholder="발급받은 ID" aria-describedby="member-id-help">
   <output for="member-id" id="member-id-state" aria-live="polite"></output>
   <p class="note" id="member-id-help">
-    입력하면 이 페이지의 <code>&lt;ID&gt;</code>가 모두 내 ID로 바뀝니다.
+    입력하면 이 페이지의 <code>&lt;ID&gt;</code>&#8288;가 모두 내 ID로 바뀝니다.
     선택 사항이고 내 브라우저에만 저장됩니다.
   </p>
 </div>
@@ -1423,13 +2724,13 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 <p class="chips-h">내 작업공간 <small class="rt">약 4분</small></p>
 <ul class="chips"><li><a href="#workspace">내 작업공간 이해하기</a></li><li><a href="#project-space">프로젝트 폴더 만들기</a></li></ul>
 <p class="chips-h">Agent 설정 <small class="rt">약 21분</small></p>
-<ul class="chips"><li><a href="#capabilities">Skills · Tools · MCP</a></li><li><a href="#agent-defaults">Agent 기본 지침</a></li><li><a href="#github">GitHub 연결 (선택)</a></li><li><a href="#gitlab">GitLab 연결 (선택)</a></li></ul>
-<p class="chips-h">파일·서비스 <small class="rt">약 3분</small></p>
-<ul class="chips"><li><a href="#s10">Files · 서비스 상태</a></li><li><a href="#net-drive">Windows 네트워크 드라이브</a></li></ul>
-<p class="chips-h">웹 공개 · 프로젝트 서버 <small class="rt">약 12분</small></p>
+<ul class="chips"><li><a href="#capabilities">Skills&nbsp;· Tools&nbsp;· MCP</a></li><li><a href="#agent-defaults">Agent 기본 지침</a></li><li><a href="#github">GitHub 연결 (선택)</a></li><li><a href="#gitlab">GitLab 연결 (선택)</a></li></ul>
+<p class="chips-h">파일&#8288;·서비스 <small class="rt">약 3분</small></p>
+<ul class="chips"><li><a href="#s10">Files&nbsp;· 서비스 상태</a></li><li><a href="#net-drive">Windows 네트워크 드라이브</a></li></ul>
+<p class="chips-h">웹 공개&nbsp;· 프로젝트 서버 <small class="rt">약 12분</small></p>
 <ul class="chips"><li><a href="#web-publish">웹으로 공개하기</a></li><li><a href="#project-helper">프로젝트 시작 도우미</a></li><li><a href="#project-access">프로젝트 서버 사용</a></li><li><a href="#project-request">Agent에게 맡길 프로젝트 준비</a></li></ul>
-<p class="chips-h">문제 해결·안전 <small class="rt">약 7분</small></p>
-<ul class="chips"><li><a href="#trouble">잘 안 될 때 — 자가 점검 7항</a></li><li><a href="#security">보안 수칙</a></li><li><a href="#reference">더 알아보기 (tmux · 설정)</a></li></ul>
+<p class="chips-h">문제 해결&#8288;·안전 <small class="rt">약 7분</small></p>
+<ul class="chips"><li><a href="#trouble">잘 안 될 때 — 자가 점검 7항</a></li><li><a href="#security">보안 수칙</a></li><li><a href="#reference">더 알아보기 (tmux&nbsp;· 설정)</a></li></ul>
 </nav>
 <div class="doc">
 <nav class="rail" aria-labelledby="rail-h">
@@ -1440,16 +2741,16 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 <p class="rail-h">내 작업공간 <small class="rt">약 4분</small></p>
 <ol class="rail-list rail-plain"><li><a href="#workspace">내 작업공간 이해하기</a></li><li><a href="#project-space">프로젝트 폴더 만들기</a></li></ol>
 <p class="rail-h">Agent 설정 <small class="rt">약 21분</small></p>
-<ol class="rail-list rail-plain"><li><a href="#capabilities">Skills · Tools · MCP</a></li><li><a href="#agent-defaults">Agent 기본 지침</a></li><li><a href="#github">GitHub 연결 (선택)</a></li><li><a href="#gitlab">GitLab 연결 (선택)</a></li></ol>
-<p class="rail-h">파일·서비스 <small class="rt">약 3분</small></p>
-<ol class="rail-list rail-plain"><li><a href="#s10">Files · 서비스 상태</a></li><li><a href="#net-drive">Windows 네트워크 드라이브</a></li></ol>
-<p class="rail-h">웹 공개 · 프로젝트 서버 <small class="rt">약 12분</small></p>
+<ol class="rail-list rail-plain"><li><a href="#capabilities">Skills&nbsp;· Tools&nbsp;· MCP</a></li><li><a href="#agent-defaults">Agent 기본 지침</a></li><li><a href="#github">GitHub 연결 (선택)</a></li><li><a href="#gitlab">GitLab 연결 (선택)</a></li></ol>
+<p class="rail-h">파일&#8288;·서비스 <small class="rt">약 3분</small></p>
+<ol class="rail-list rail-plain"><li><a href="#s10">Files&nbsp;· 서비스 상태</a></li><li><a href="#net-drive">Windows 네트워크 드라이브</a></li></ol>
+<p class="rail-h">웹 공개&nbsp;· 프로젝트 서버 <small class="rt">약 12분</small></p>
 <ol class="rail-list rail-plain"><li><a href="#web-publish">웹으로 공개하기</a></li><li><a href="#project-helper">프로젝트 시작 도우미</a></li><li><a href="#project-access">프로젝트 서버 사용</a></li><li><a href="#project-request">Agent에게 맡길 프로젝트 준비</a></li></ol>
-<p class="rail-h">문제 해결·안전 <small class="rt">약 7분</small></p>
-<ol class="rail-list rail-plain"><li><a href="#trouble">잘 안 될 때 — 자가 점검 7항</a></li><li><a href="#security">보안 수칙</a></li><li><a href="#reference">더 알아보기 (tmux · 설정)</a></li></ol>
+<p class="rail-h">문제 해결&#8288;·안전 <small class="rt">약 7분</small></p>
+<ol class="rail-list rail-plain"><li><a href="#trouble">잘 안 될 때 — 자가 점검 7항</a></li><li><a href="#security">보안 수칙</a></li><li><a href="#reference">더 알아보기 (tmux&nbsp;· 설정)</a></li></ol>
 </nav>
 <div class="doc-body">
-<div class="unit" data-sec="start-choose" data-group="start" id="start"><p class="group-eyebrow"><span>1 · 시작하기</span> <small>약 18분</small></p><div class="track-bar" role="group" aria-label="쓰는 방법">
+<div class="unit" data-sec="start-choose" data-group="start" id="start"><p class="group-eyebrow"><span>1&nbsp;· 시작하기</span> <small>약 18분</small></p><div class="track-bar" role="group" aria-label="쓰는 방법">
   <span class="tb-label">쓰는 방법</span>
   <div class="sc-segmented" role="group" aria-label="쓰는 방법 선택">
     <button type="button" class="sc-segment" data-track-set="terminal">터미널</button>
@@ -1469,14 +2770,14 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 <ul class="model" data-track="terminal">
     <li>
       <b>ssh &lt;ID&gt;@@@SSH_HOST@@ -p @@SSH_PORT@@</b>
-      <span>회사·집 PC에서 접속합니다.</span>
+      <span>회사&#8288;·집 PC에서 접속합니다.</span>
     </li>
     <li>
       <b>dev-&lt;ID&gt;:/workspace</b>
       <span>내 전용 개발환경 안으로 자동 입장합니다.</span>
     </li>
     <li>
-      <b>claude · codex · agy · paseo</b>
+      <b>claude&nbsp;· codex&nbsp;· agy&nbsp;· paseo</b>
       <span>바로 실행해서 작업을 시작합니다.</span>
     </li>
   </ul>
@@ -1503,7 +2804,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
       <button class="copy" type="button">복사</button>
     </div>
     <p class="cmd-caption">
-      <code>&lt;ID&gt;</code>는 발급받은 본인 회원 ID로 바꿉니다. 이 페이지 전체에서 같은 뜻입니다.
+      <code>&lt;ID&gt;</code>&#8288;는 발급받은 본인 회원 ID로 바꿉니다. 이 페이지 전체에서 같은 뜻입니다.
       맨 위 <a href="#member-id">내 회원 ID</a>에 한 번 입력하면 모든 명령이 내 ID로 바뀝니다.
     </p>
     <p class="muted">
@@ -1533,7 +2834,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
       <li>이메일로 받은 <b>6자리 초기 비밀번호</b>를 입력합니다.</li>
       <li><b>비밀번호를 바꿔야 한다는 한국어 안내</b>가 먼저 나옵니다.
         (변경이 필요한 첫 로그인에서만 나옵니다.)</li>
-      <li>이어서 SSH · 리눅스가 직접 띄우는 <b>영문 입력 화면</b>이 나옵니다.
+      <li>이어서 SSH&nbsp;· 리눅스가 직접 띄우는 <b>영문 입력 화면</b>이 나옵니다.
         아래 세 줄은 <strong>원래 영문</strong>이며 오류가 아닙니다.</li>
       <li><b lang="en">Current password</b> — 방금 쓴 초기 비밀번호를 다시 입력합니다.</li>
       <li><b lang="en">New password</b> — 새 비밀번호를 입력합니다.</li>
@@ -1577,7 +2878,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
     </div>
     <p class="cmd-caption">
       <code>-C</code> 뒤는 이 키가 어느 PC의 것인지 알아보기 위한 메모입니다.
-      <code>company-pc</code>, <code>home-pc</code>, <code>laptop</code>처럼 본인이 구분하기 쉬운 이름을 씁니다.
+      <code>company-pc</code>, <code>home-pc</code>, <code>laptop</code>&#8288;처럼 본인이 구분하기 쉬운 이름을 씁니다.
     </p>
     <p>
       저장 위치를 물으면 그대로 Enter를 눌러 기본값을 씁니다. 파일 두 개가 만들어집니다.
@@ -1585,8 +2886,8 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
     <pre class="cmd-text cmd-plain">$HOME\.ssh\id_ed25519       <span class="cmd-ko">개인키 (private key)</span>
 $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></pre>
     <p class="muted">
-      <strong><code>.pub</code>이 붙은 파일만</strong> 서버에 등록합니다.
-      확장자 없는 <code>id_ed25519</code>는 <strong>개인키</strong>이며, 서버에도 관리자에게도 절대 보내지 않습니다.
+      <strong><code>.pub</code>&#8288;이 붙은 파일만</strong> 서버에 등록합니다.
+      확장자 없는 <code>id_ed25519</code>&#8288;는 <strong>개인키</strong>이며, 서버에도 관리자에게도 절대 보내지 않습니다.
       자세한 내용은 <a href="#security">보안 수칙</a>을 확인하세요.
     </p>
     <p class="muted">
@@ -1620,10 +2921,10 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div class="callout">
       <p>
         <strong class="hl">내 PC의 경로와 개발환경 안의 경로는 다릅니다.</strong>
-        <code>@@PFX@@-ssh-key-add</code>가 읽는 파일은 <strong>접속해 들어간 개발환경 안의 파일</strong>입니다.
-        내 PC의 <code>$HOME\.ssh\id_ed25519.pub</code>를 대신 찾아 주지 않습니다.
-        그래서 <code>@@PFX@@-ssh-key-add ~/.ssh/id_ed25519.pub</code>를 그대로 실행하면
-        개발환경 안의 <code>/home/&lt;ID&gt;/.ssh/id_ed25519.pub</code>를 찾다가
+        <code>@@PFX@@-ssh-key-add</code>&#8288;가 읽는 파일은 <strong>접속해 들어간 개발환경 안의 파일</strong>입니다.
+        내 PC의 <code>$HOME\.ssh\id_ed25519.pub</code>&#8288;를 대신 찾아 주지 않습니다.
+        그래서 <code>@@PFX@@-ssh-key-add ~/.ssh/id_ed25519.pub</code>&#8288;를 그대로 실행하면
+        개발환경 안의 <code>/home/&lt;ID&gt;/.ssh/id_ed25519.pub</code>&#8288;를 찾다가
         <strong>«SSH 공개키 파일을 찾을 수 없습니다»</strong>로 끝납니다.
         아래 <strong>붙여넣기</strong> 방식은 파일을 옮기지 않으므로 이 문제가 없습니다.
       </p>
@@ -1635,7 +2936,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="row-body">
             위에서 출력한 공개키 <strong>한 줄을 복사</strong>해 두고, 개발환경에서
-            <code>@@PFX@@-ssh-key-add</code>를 <strong>인자 없이</strong> 실행해 붙여넣습니다.
+            <code>@@PFX@@-ssh-key-add</code>&#8288;를 <strong>인자 없이</strong> 실행해 붙여넣습니다.
             파일을 옮길 필요가 없습니다.
           </p>
         </div>
@@ -1674,8 +2975,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <pre class="cmd-text cmd-plain">SSH 공개키 한 줄을 붙여넣으세요.
 공개키: </pre>
     <p class="cmd-caption">
-      등록되면 <code>SSH 키를 등록했습니다: SHA256:…</code>가 나옵니다.
-      같은 키를 다시 넣으면 <code>이미 등록된 SSH 키입니다: SHA256:…</code>가 나오며 이것도 정상입니다.
+      등록되면 <code>SSH 키를 등록했습니다: SHA256:…</code>&#8288;가 나옵니다.
+      같은 키를 다시 넣으면 <code>이미 등록된 SSH 키입니다: SHA256:…</code>&#8288;가 나오며 이것도 정상입니다.
     </p>
 
     <p class="cmd-lead">
@@ -1701,12 +3002,12 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div class="secure section-block">
       <h3>개인키는 올리지 않습니다</h3>
       <p>
-        등록에 쓰는 파일은 <code>.pub</code>으로 끝나는 <strong>공개키</strong> 하나뿐입니다.
+        등록에 쓰는 파일은 <code>.pub</code>&#8288;으로 끝나는 <strong>공개키</strong> 하나뿐입니다.
       </p>
       <ul>
         <li><code>id_ed25519.pub</code> — 공개키. 서버에 등록하는 것이 이 파일입니다.</li>
         <li><code>id_ed25519</code> — <strong>개인키. 서버에 올리지 않고 내 PC에만 둡니다.</strong>
-          붙여넣기 방식에서도 붙여넣는 것은 <code>.pub</code>의 내용 한 줄입니다.</li>
+          붙여넣기 방식에서도 붙여넣는 것은 <code>.pub</code>&#8288;의 내용 한 줄입니다.</li>
       </ul>
     </div>
 
@@ -1714,7 +3015,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <summary>공개키 파일로 등록하기 — 대체 방법</summary>
       <p class="cmd-lead">
         공개키 파일을 개발환경으로 먼저 보낸 뒤 그 경로를 넘기는 방식입니다.
-        <code>@@PFX@@-ssh-key-add</code>는 <strong>개발환경 안에 실제로 있는 파일</strong>만 읽으므로
+        <code>@@PFX@@-ssh-key-add</code>&#8288;는 <strong>개발환경 안에 실제로 있는 파일</strong>만 읽으므로
         전송이 먼저입니다.
       </p>
       <p class="cmd-lead"><strong>내 PC(PowerShell)</strong> — 공개키 파일을 작업공간으로 보냅니다.</p>
@@ -1723,7 +3024,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <button class="copy" type="button">복사</button>
       </div>
       <p class="cmd-caption">
-        <code>scp</code>는 대문자 <code>-P</code>, <code>ssh</code>는 소문자 <code>-p</code>로 포트를 지정합니다.
+        <code>scp</code>&#8288;는 대문자 <code>-P</code>, <code>ssh</code>&#8288;는 소문자 <code>-p</code>&#8288;로 포트를 지정합니다.
         아직 키 등록 전이라 비밀번호를 묻습니다.
       </p>
       <p class="cmd-lead"><strong>내 PC(PowerShell)</strong> — 접속합니다.</p>
@@ -1742,10 +3043,10 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <button class="copy" type="button">복사</button>
       </div>
       <p class="cmd-caption">
-        <code>/workspace/id_ed25519.pub</code>는 등록용 임시 파일이고,
-        내 PC의 <code>$HOME\.ssh\id_ed25519.pub</code>와는 <strong>다른 파일</strong>입니다.
+        <code>/workspace/id_ed25519.pub</code>&#8288;는 등록용 임시 파일이고,
+        내 PC의 <code>$HOME\.ssh\id_ed25519.pub</code>&#8288;와는 <strong>다른 파일</strong>입니다.
       </p>
-      <p class="cmd-lead">macOS·Linux에서는 경로 표기만 다릅니다.</p>
+      <p class="cmd-lead">macOS&#8288;·Linux에서는 경로 표기만 다릅니다.</p>
       <div class="cmd">
 <pre class="cmd-text">scp -P @@SSH_PORT@@ ~/.ssh/id_ed25519.pub &lt;ID&gt;@@@SSH_HOST@@:/workspace/id_ed25519.pub</pre>
         <button class="copy" type="button">복사</button>
@@ -1753,8 +3054,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </details>
 
     <p class="cmd-caption">
-      등록된 공개키는 본인 계정의 <code>~/.ssh/authorized_keys</code>에 들어가며,
-      <code>.ssh</code>와 <code>authorized_keys</code>의 권한도 함께 맞춰집니다.
+      등록된 공개키는 본인 계정의 <code>~/.ssh/authorized_keys</code>&#8288;에 들어가며,
+      <code>.ssh</code>&#8288;와 <code>authorized_keys</code>&#8288;의 권한도 함께 맞춰집니다.
       파일을 직접 편집할 필요는 없습니다.
     </p>
     <ul class="cmd-list">
@@ -1787,7 +3088,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <div>
         <h4>내 개인 키 지문</h4>
         <p>
-          내가 만든 <code>id_ed25519.pub</code>의 식별값입니다.
+          내가 만든 <code>id_ed25519.pub</code>&#8288;의 식별값입니다.
           위 명령으로 언제든 다시 확인할 수 있습니다.
         </p>
       </div>
@@ -1829,19 +3130,19 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <button class="copy" type="button">복사</button>
     </div>
     <p class="cmd-caption">
-      <code>&lt;ID&gt;</code>는 본인 회원 ID로 바꿉니다. Windows에서도
-      <code>IdentityFile</code>에는 <code>~/.ssh/id_ed25519</code> 표기를 쓸 수 있습니다.
+      <code>&lt;ID&gt;</code>&#8288;는 본인 회원 ID로 바꿉니다. Windows에서도
+      <code>IdentityFile</code>&#8288;에는 <code>~/.ssh/id_ed25519</code> 표기를 쓸 수 있습니다.
     </p>
     <p class="muted">
       이미 <code>config</code> 파일이 있다면 <strong>전체를 덮어쓰지 말고</strong>
       기존 <code>Host</code> 항목 아래에 위 블록만 덧붙입니다. 파일이 없으면 새로 만듭니다.
     </p>
     <p class="muted">
-      <code>Host</code> 뒤의 <code>kunion</code>은 <strong>내가 정하는 별명</strong>입니다.
-      이 값을 <code>aiclub</code>이나 <code>work</code>처럼 바꿔 두면
-      <code>ssh aiclub</code>, <code>ssh work</code>로 접속합니다.
-      <code>HostName</code>·<code>User</code>·<code>Port</code>는 서버가 정한 값이라 그대로 두고,
-      별명만 바꾸면 됩니다. 이 페이지는 <code>kunion</code>을 예로 씁니다.
+      <code>Host</code> 뒤의 <code>kunion</code>&#8288;은 <strong>내가 정하는 별명</strong>입니다.
+      이 값을 <code>aiclub</code>&#8288;이나 <code>work</code>&#8288;처럼 바꿔 두면
+      <code>ssh aiclub</code>, <code>ssh work</code>&#8288;로 접속합니다.
+      <code>HostName</code>&#8288;·<code>User</code>&#8288;·<code>Port</code>&#8288;는 서버가 정한 값이라 그대로 두고,
+      별명만 바꾸면 됩니다. 이 페이지는 <code>kunion</code>&#8288;을 예로 씁니다.
     </p>
     <p class="muted">
       서버를 여러 개 쓰고 있다면 별명이 겹치지 않게만 정하세요.
@@ -1880,9 +3181,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
   </div>
   <div class="stage-body">
     <ol class="flow">
-      <li>SSH 로그인 → <code>@@PFX@@-server</code>에서 인증</li>
+      <li>SSH 로그인 → <code>@@PFX@@-server</code>&#8288;에서 인증</li>
       <li>인증되면 자동으로 <b>내 전용 개발환경 <code>dev-&lt;ID&gt;</code></b>로 들어감</li>
-      <li>작업 폴더 <code>/workspace</code>에서 <b>일반 bash 셸</b>이 시작됨</li>
+      <li>작업 폴더 <code>/workspace</code>&#8288;에서 <b>일반 bash 셸</b>이 시작됨</li>
     </ol>
 
     <div class="envbox">
@@ -1907,7 +3208,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       여러 창을 쓰는 작업 화면이 필요할 때만 <a href="#s08">08 tmx</a>를 실행합니다.
     </p>
     <p class="muted">
-      이 상태에서 <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>paseo</code>를 바로 실행할 수 있습니다.
+      이 상태에서 <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>paseo</code>&#8288;를 바로 실행할 수 있습니다.
       회원이 컨테이너를 직접 다루거나 별도 명령으로 진입할 필요는 없습니다.
     </p>
 
@@ -1917,9 +3218,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       대신 <strong>한국어 @@BRAND@@ 개발환경 안내</strong>가 짧게 나오고 바로 작업 폴더로 들어갑니다.
     </p>
     <ul class="keep">
-      <li>지금 바로 쓸 수 있는 것: <code>claude</code> · <code>codex</code> · <code>tmx</code></li>
+      <li>지금 바로 쓸 수 있는 것: <code>claude</code>&nbsp;· <code>codex</code>&nbsp;· <code>tmx</code></li>
       <li><strong>GitHub는 선택 기능</strong>입니다 — 필요할 때만
-        «GitHub 연결해줘»라고 말하거나 <code>@@PFX@@-github-connect</code>를 실행합니다.
+        «GitHub 연결해줘»라고 말하거나 <code>@@PFX@@-github-connect</code>&#8288;를 실행합니다.
         자세한 내용은 <a href="#github">GitHub 연결</a>에 있습니다.</li>
       <li>정부 GitLab(<code>gitlab.aigov.go.kr</code>)을 쓴다면 <a href="#gitlab">GitLab 연결</a>을 보세요 —
         GitHub와 달리 연결 명령이 없고 토큰으로 직접 연결합니다.</li>
@@ -1927,7 +3228,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <p class="muted">
       로그인할 때마다 긴 안내가 반복되지는 않습니다.
       첫 로그인에서만 비밀번호 변경 안내가 나오고, 그다음부터는 짧은 안내와 함께
-      바로 <code>/workspace</code>에서 시작합니다.
+      바로 <code>/workspace</code>&#8288;에서 시작합니다.
     </p>
   </div>
 </section>
@@ -1938,7 +3239,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
 </div>
 <p class="phase-intro" data-track="terminal">
   개발환경에 들어왔다면 여기서부터가 실제 작업입니다.
-  간단한 일은 셸에서 Agent를 바로 실행하고, 프로젝트 단위 작업은 <code>tmx</code>로 엽니다.
+  간단한 일은 셸에서 Agent를 바로 실행하고, 프로젝트 단위 작업은 <code>tmx</code>&#8288;로 엽니다.
 </p>
 
 <section class="stage" data-track="terminal" id="s07" aria-labelledby="s07-h">
@@ -1958,8 +3259,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
           <code class="task-cmd">claude</code>
         </div>
         <div>
-          <p class="task-note">코드 작성·분석과 문서 작업에 쓰는 coding · agent 워크플로 도구입니다.</p>
-          <p class="task-note">사용할 수 있는 Skill 목록은 실행 후 <code>/skills</code>로 확인합니다.</p>
+          <p class="task-note">코드 작성&#8288;·분석과 문서 작업에 쓰는 coding&nbsp;· agent 워크플로 도구입니다.</p>
+          <p class="task-note">사용할 수 있는 Skill 목록은 실행 후 <code>/skills</code>&#8288;로 확인합니다.</p>
         </div>
       </li>
       <li class="task">
@@ -1986,12 +3287,12 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
           <code class="task-cmd">paseo</code>
         </div>
         <div>
-          <p class="task-note">@@BRAND@@의 agent · session 관련 워크플로에 사용합니다.</p>
+          <p class="task-note">@@BRAND@@의 agent&nbsp;· session 관련 워크플로에 사용합니다.</p>
         </div>
       </li>
     </ul>
     <p>
-      <strong>Claude · Codex · Antigravity는 모두 같은 개발환경에서 돌아가는 회원 도구입니다.</strong>
+      <strong>Claude&nbsp;· Codex&nbsp;· Antigravity는 모두 같은 개발환경에서 돌아가는 회원 도구입니다.</strong>
       같은 <code>/workspace</code> 파일을 보고, <a href="#s08">tmx</a> 작업 화면에서 나란히 띄워 쓸 수 있습니다.
       셋 중 무엇을 쓸지는 회원이 정하면 됩니다.
     </p>
@@ -2009,7 +3310,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </div>
 
     <p class="muted">
-      설치되어 있는지 확인하려면 각 명령에 <code>--version</code>을 붙여 실행합니다.
+      설치되어 있는지 확인하려면 각 명령에 <code>--version</code>&#8288;을 붙여 실행합니다.
       예: <code>claude --version</code>. 버전은 환경 업데이트에 따라 달라집니다.
     </p>
     <p class="muted">
@@ -2023,7 +3324,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div>
       <h3 id="s08-h"><span class="stage-num" aria-hidden="true">08</span>tmx 프로젝트</h3>
       <p class="stage-lead">
-        <code>tmx</code>는 프로젝트별 작업 화면(workstation)을 여는 도구입니다.
+        <code>tmx</code>&#8288;는 프로젝트별 작업 화면(workstation)을 여는 도구입니다.
         필요할 때만 실행하면 됩니다.
       </p>
     </div>
@@ -2070,7 +3371,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </div>
         <div>
           <p class="task-note">
-            <code>--no-git</code>은 <strong>새 프로젝트를 만들 때만</strong> 쓸 수 있습니다.
+            <code>--no-git</code>&#8288;은 <strong>새 프로젝트를 만들 때만</strong> 쓸 수 있습니다.
             이미 있는 프로젝트에 붙이면 오류가 납니다.
           </p>
         </div>
@@ -2083,7 +3384,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="task-note">
             <kbd>Ctrl</kbd>+<kbd>a</kbd> 를 누른 뒤 <kbd>d</kbd>. 작업은 서버에서 계속 진행되고,
-            다음에 <code>tmx &lt;project&gt;</code>로 그대로 돌아옵니다.
+            다음에 <code>tmx &lt;project&gt;</code>&#8288;로 그대로 돌아옵니다.
           </p>
         </div>
       </li>
@@ -2098,10 +3399,10 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </ul>
     <p class="cmd-caption">
       창 이동은 <kbd>Ctrl</kbd>+<kbd>a</kbd> 를 누른 뒤 창 번호 <kbd>1</kbd>–<kbd>4</kbd>.
-      작업 화면의 이름은 <code>p-&lt;project&gt;</code>입니다.
+      작업 화면의 이름은 <code>p-&lt;project&gt;</code>&#8288;입니다.
     </p>
     <p class="muted">
-      이미 작업 화면 안에 있을 때 다른 프로젝트로 <code>tmx</code>를 실행하면,
+      이미 작업 화면 안에 있을 때 다른 프로젝트로 <code>tmx</code>&#8288;를 실행하면,
       화면이 중첩되지 않고 해당 프로젝트 화면으로 <strong>전환</strong>됩니다.
     </p>
 
@@ -2111,7 +3412,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <dt>공유 프로젝트</dt>
         <dd>
           <code>smx &lt;project&gt;</code> — 여러 회원이 함께 쓰는 공유 프로젝트를 엽니다.
-          이름 없이 <code>smx</code>만 실행하면 공유 프로젝트 목록을 보여 줍니다.
+          이름 없이 <code>smx</code>&#8288;만 실행하면 공유 프로젝트 목록을 보여 줍니다.
         </dd>
         <dt>공유 Git 저장소</dt>
         <dd>
@@ -2120,9 +3421,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </dd>
         <dt>작업 화면 이름</dt>
         <dd>
-          <code>tmx</code>는 <code>p-&lt;project&gt;</code>,
-          <code>smx</code>는 <code>s-&lt;project&gt;</code>,
-          <code>smw</code>는 <code>w-&lt;project&gt;</code> 이름을 씁니다.
+          <code>tmx</code>&#8288;는 <code>p-&lt;project&gt;</code>,
+          <code>smx</code>&#8288;는 <code>s-&lt;project&gt;</code>,
+          <code>smw</code>&#8288;는 <code>w-&lt;project&gt;</code> 이름을 씁니다.
         </dd>
       </dl>
     </details>
@@ -2181,25 +3482,25 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </div>
       </li>
       <li class="row">
-        <p class="row-name">Apple <span class="tag">Mac · iPhone · iPad</span></p>
+        <p class="row-name">Apple <span class="tag">Mac&nbsp;· iPhone&nbsp;· iPad</span></p>
         <div>
           <p class="row-body">
-            Mac은 같은 페이지에서 <code>.dmg</code>를 내려받습니다 (Apple Silicon용 · Intel용).
+            Mac은 같은 페이지에서 <code>.dmg</code>&#8288;를 내려받습니다 (Apple Silicon용&nbsp;· Intel용).
           </p>
           <p class="row-body">
-            iPhone · iPad는 App Store에서 <strong>Paseo</strong>를 설치합니다.
+            iPhone&nbsp;· iPad는 App Store에서 <strong>Paseo</strong>를 설치합니다.
           </p>
         </div>
       </li>
       <li class="row">
-        <p class="row-name">Android <span class="tag">휴대폰 · 태블릿</span></p>
+        <p class="row-name">Android <span class="tag">휴대폰&nbsp;· 태블릿</span></p>
         <div>
           <p class="row-body">Play 스토어에서 <strong>Paseo</strong>를 설치합니다.</p>
         </div>
       </li>
     </ul>
     <p class="cmd-caption">
-      Linux는 같은 페이지에 AppImage · DEB · RPM이 있습니다.
+      Linux는 같은 페이지에 AppImage&nbsp;· DEB&nbsp;· RPM이 있습니다.
       설치 없이 잠깐 확인만 하려면 브라우저로 <a href="https://app.paseo.sh/">app.paseo.sh</a>에 접속해도 됩니다.
     </p>
 
@@ -2207,11 +3508,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <p>
       <strong>pairing URL을 복사</strong>해서 Paseo 앱의
       <strong>Pairing Link 입력란에 붙여 넣습니다</strong>.
-      PC 앱 · 휴대폰 · 브라우저 모두 같은 방법입니다.
+      PC 앱&nbsp;· 휴대폰&nbsp;· 브라우저 모두 같은 방법입니다.
     </p>
     <p class="muted">
       이메일의 링크를 눌러도 Paseo 앱이 자동으로 열리지는 않습니다. 복사해서 앱에 붙여 넣어야 합니다.
-      QR로 연결하고 싶다면 <code>@@PFX@@-paseo-pair</code>로 QR을 다시 확인할 수 있습니다.
+      QR로 연결하고 싶다면 <code>@@PFX@@-paseo-pair</code>&#8288;로 QR을 다시 확인할 수 있습니다.
       터미널에서 QR이 깨져 보이면 <strong>pairing 링크를 그대로 쓰면 됩니다.</strong>
     </p>
     <p class="muted">
@@ -2219,8 +3520,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       Paseo 원래 프로그램의 출력이므로 오류가 아닙니다.
     </p>
     <p class="muted">
-      연결되면 앱에 <code>dev-&lt;ID&gt;</code>가 보이고, 서버에서 돌고 있는
-      Claude · Codex · Antigravity를 그대로 이어서 쓸 수 있습니다.
+      연결되면 앱에 <code>dev-&lt;ID&gt;</code>&#8288;가 보이고, 서버에서 돌고 있는
+      Claude&nbsp;· Codex&nbsp;· Antigravity를 그대로 이어서 쓸 수 있습니다.
       여기서부터는 터미널 없이 앱에서 작업을 지시할 수 있습니다.
     </p>
 
@@ -2237,17 +3538,17 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </p>
 
     <p>
-      <code>claude</code> · <code>codex</code> · <code>agy</code>는
+      <code>claude</code>&nbsp;· <code>codex</code>&nbsp;· <code>agy</code>&#8288;는
       <strong>그냥 실행하면</strong> 처음에 로그인 안내가 나옵니다. 안내를 따라가면 인증이 끝납니다.
     </p>
     <p>
-      <strong>Claude · Codex · Antigravity는 모두 터미널에서 한 번 인증하면 됩니다.</strong>
+      <strong>Claude&nbsp;· Codex&nbsp;· Antigravity는 모두 터미널에서 한 번 인증하면 됩니다.</strong>
       Antigravity는 개발환경 0.4.28부터 <code>agy</code> 로그인 하나로 Paseo의 Antigravity provider가 준비되고,
       예전의 별도 앱용 로그인(<code>@@PFX@@-agy-acp-login</code>)은 <strong>0.4.28에서 제거되었습니다</strong>.
     </p>
     <p>
       <strong>인증은 영구적이지 않습니다.</strong> 시간이 지나면 만료될 수 있습니다(우리 서버에서 Claude는 약 4주 안팎으로 만료되는 것을 확인했습니다).
-      앱에서 provider가 다시 인증을 요구하거나 <code>claude auth status</code>가 <code>loggedIn: false</code>로 나오면
+      앱에서 provider가 다시 인증을 요구하거나 <code>claude auth status</code>&#8288;가 <code>loggedIn: false</code>&#8288;로 나오면
       위와 같은 명령으로 다시 로그인하면 됩니다.
     </p>
 
@@ -2256,9 +3557,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Claude Code</p>
         <div>
           <p class="row-body">
-            <code>claude</code>를 실행하고 안내를 따릅니다.
+            <code>claude</code>&#8288;를 실행하고 안내를 따릅니다.
             바로 로그인만 하려면 <code>claude auth login</code>,
-            지금 상태는 <code>claude auth status</code>로 확인합니다.
+            지금 상태는 <code>claude auth status</code>&#8288;로 확인합니다.
             앱에서도 이 인증이 그대로 쓰입니다.
           </p>
         </div>
@@ -2267,9 +3568,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Codex</p>
         <div>
           <p class="row-body">
-            <code>codex</code>를 실행하고 안내를 따릅니다.
+            <code>codex</code>&#8288;를 실행하고 안내를 따릅니다.
             바로 로그인만 하려면 <code>codex login</code>,
-            지금 상태는 <code>codex login status</code>로 확인합니다.
+            지금 상태는 <code>codex login status</code>&#8288;로 확인합니다.
             앱에서도 이 인증이 그대로 쓰입니다.
           </p>
         </div>
@@ -2279,12 +3580,12 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="row-body">
             <strong>터미널의 <code>agy</code> 로그인 하나만 하면 됩니다.</strong>
-            <code>agy</code>를 실행하고 안내를 따릅니다. 절차는 <a href="#agy-login">아래에 따로</a> 적었습니다.
+            <code>agy</code>&#8288;를 실행하고 안내를 따릅니다. 절차는 <a href="#agy-login">아래에 따로</a> 적었습니다.
           </p>
           <p class="row-body">
-            <strong>0.4.28에서 바뀐 점</strong> — 예전의 앱용 로그인 명령 <code>@@PFX@@-agy-acp-login</code>과
+            <strong>0.4.28에서 바뀐 점</strong> — 예전의 앱용 로그인 명령 <code>@@PFX@@-agy-acp-login</code>&#8288;과
             별도 앱용 인증 파일은 0.4.28에서 제거되었습니다. 앱에서 Antigravity가 보이지 않으면
-            터미널에서 <code>agy</code>로 로그인했는지 먼저 확인하세요.
+            터미널에서 <code>agy</code>&#8288;로 로그인했는지 먼저 확인하세요.
           </p>
         </div>
       </li>
@@ -2320,22 +3621,22 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       주소를 내 PC에서 직접 열고 받은 코드를 터미널에 붙여 넣는 방식입니다.
     </p>
     <ol class="flow">
-      <li>터미널에서 <code>agy</code>를 실행합니다(대화형).</li>
+      <li>터미널에서 <code>agy</code>&#8288;를 실행합니다(대화형).</li>
       <li>로그인 방식을 물으면 <b>Google OAuth</b>를 고릅니다.</li>
       <li>화면에 출력된 <b>Google 로그인 주소</b>를 <b>내 PC 브라우저</b>에서 열어 Google 계정으로 인증합니다.</li>
       <li>인증이 끝나면 나오는 <b>코드</b>를 복사해 터미널의 입력 칸에 붙여 넣습니다. 일부만 복사하면 실패합니다.</li>
-      <li>끝나면 <code>agy models</code>로 쓸 수 있는 모델 목록이 나오는지 확인합니다.</li>
+      <li>끝나면 <code>agy models</code>&#8288;로 쓸 수 있는 모델 목록이 나오는지 확인합니다.</li>
     </ol>
     <p class="muted">
       Antigravity가 출력하는 문구는 영문이며 오류가 아닙니다.
-      다시 하고 싶으면 <code>agy</code>를 한 번 더 실행하면 됩니다.
+      다시 하고 싶으면 <code>agy</code>&#8288;를 한 번 더 실행하면 됩니다.
       복사해서 붙여 넣는 주소와 코드에는 <strong>내 인증 정보</strong>가 들어 있습니다.
       비밀번호와 같게 취급하고 누구에게도 보내지 마세요.
     </p>
     <p class="muted">
       <strong>Antigravity의 앱(Paseo) 제약</strong> — Paseo에 내장된 Antigravity provider는
       <strong>Full access 모드 하나뿐</strong>입니다. 셸 명령이 권한 확인 없이 실행되므로
-      믿을 수 있는 작업에만 쓰고, 중요한 작업은 Claude · Codex나 터미널의 <code>agy</code>(권한 확인이 켜져 있음)를 쓰세요.
+      믿을 수 있는 작업에만 쓰고, 중요한 작업은 Claude&nbsp;· Codex나 터미널의 <code>agy</code>(권한 확인이 켜져 있음)를 쓰세요.
       Paseo의 MCP 도구 주입과 중간 개입(steering)은 이 provider에서 지원되지 않습니다
       (<code>agy</code> 자체의 MCP 설정은 동작하고, 앱 Chat의 Antigravity에 @@BRAND@@ MCP 도구가 자동으로 붙는지는 아직 확인되지 않았습니다). <code>agy -p</code>(비대화형)는 로그인이 안 되어 있으면
       60초 동안 로그인을 기다립니다.
@@ -2370,19 +3671,19 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <ol class="flow">
       <li>앱 <strong>호스트</strong> 화면에서 <strong>Add host</strong>를 누릅니다.</li>
       <li><strong>직접 연결</strong>을 고릅니다.</li>
-      <li>호스트에 <code>&lt;내ID&gt;.paseo.@@DOMAIN@@</code>, 포트에 <code>443</code>을 입력하고 <strong>SSL 사용</strong>에 체크합니다.</li>
+      <li>호스트에 <code>&lt;내ID&gt;.paseo.@@DOMAIN@@</code>, 포트에 <code>443</code>&#8288;을 입력하고 <strong>SSL 사용</strong>에 체크합니다.</li>
       <li>위에서 정한 <strong>비밀번호</strong>를 입력하고 <strong>연결</strong>을 누릅니다.</li>
     </ol>
     <p class="muted">
-      <code>&lt;내ID&gt;</code>는 SSH 아이디와 같습니다. 내 주소는 <code>@@PFX@@-paseo-host status</code>로도 확인합니다.
-      주소는 앱의 <strong>Advanced</strong> 입력란이 아니라 위의 <strong>호스트·포트 칸</strong>에 넣으세요(Advanced 칸에 주소 형식으로 넣으면 앱 오류로 연결이 안 될 수 있습니다).
-      끄려면 <code>@@PFX@@-paseo-host off</code>를 실행합니다(암호는 남고 직접 연결만 닫힙니다).
+      <code>&lt;내ID&gt;</code>&#8288;는 SSH 아이디와 같습니다. 내 주소는 <code>@@PFX@@-paseo-host status</code>&#8288;로도 확인합니다.
+      주소는 앱의 <strong>Advanced</strong> 입력란이 아니라 위의 <strong>호스트&#8288;·포트 칸</strong>에 넣으세요(Advanced 칸에 주소 형식으로 넣으면 앱 오류로 연결이 안 될 수 있습니다).
+      끄려면 <code>@@PFX@@-paseo-host off</code>&#8288;를 실행합니다(암호는 남고 직접 연결만 닫힙니다).
     </p>
     <p class="muted">
       <strong>알아둘 점</strong> — 직접 연결은 <strong>한국 IP에서만</strong> 접속됩니다(해외에서는 안 됩니다).
-      이 암호는 pairing 링크처럼 <strong>내 Agent·터미널·파일에 접근하는 자격증명</strong>이니 공유하지 마세요.
+      이 암호는 pairing 링크처럼 <strong>내 Agent&#8288;·터미널&#8288;·파일에 접근하는 자격증명</strong>이니 공유하지 마세요.
       암호 없이 켤 수는 없습니다. SSH 비밀번호를 바꿔도 이 암호는 <strong>자동으로 바뀌지 않으니</strong>,
-      바꾸고 싶으면 <code>@@PFX@@-paseo-host on</code>에서 새로 입력하세요.
+      바꾸고 싶으면 <code>@@PFX@@-paseo-host on</code>&#8288;에서 새로 입력하세요.
     </p>
 
     <h4 class="sub">영상으로 보기</h4>
@@ -2392,7 +3693,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </p>
     <ul class="destinations">
       <li class="destination">
-        <a href="https://www.youtube.com/watch?v=zj0v5Czme3w">윈도우 · macOS 유저를 위한 Paseo 입문 가이드</a>
+        <a href="https://www.youtube.com/watch?v=zj0v5Czme3w">윈도우&nbsp;· macOS 유저를 위한 Paseo 입문 가이드</a>
         <p>외부에서 만든 영상입니다. @@BRAND@@ 자료가 아닙니다.</p>
         <span class="host">youtube.com</span>
       </li>
@@ -2410,7 +3711,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             <strong>기기 연결 화면</strong>(14:56 부근)과
             <strong>모바일에서 진행 중인 세션 이어 작업하기</strong>(17:24 부근).
             화면은 같지만, @@BRAND@@은 <strong>pairing URL 붙여넣기</strong>가 기본입니다.
-            QR은 <code>@@PFX@@-paseo-pair</code>로 따로 확인합니다.
+            QR은 <code>@@PFX@@-paseo-pair</code>&#8288;로 따로 확인합니다.
           </p>
         </div>
       </li>
@@ -2422,13 +3723,13 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             @@BRAND@@은 <strong>서버가 호스트</strong>라 이미 준비되어 있습니다.
           </p>
           <p class="row-body">
-            따라서 <strong>Claude Code · Codex · Git을 내 PC에 설치하는 부분(4:15–8:00 부근)</strong>,
+            따라서 <strong>Claude Code&nbsp;· Codex&nbsp;· Git을 내 PC에 설치하는 부분(4:15–8:00 부근)</strong>,
             프로젝트 폴더를 직접 추가하는 부분, PC 간 호스트를 연결하는 부분(12:18 부근)은
             <strong>하지 않아도 됩니다.</strong>
           </p>
           <p class="row-body">
             연결 링크도 영상처럼 호스트를 직접 만들어 발급하지 않습니다.
-            @@BRAND@@에서는 위 1번처럼 <strong>온보딩 이메일</strong>과 <code>@@PFX@@-paseo-pair</code>로 확인합니다.
+            @@BRAND@@에서는 위 1번처럼 <strong>온보딩 이메일</strong>과 <code>@@PFX@@-paseo-pair</code>&#8288;로 확인합니다.
           </p>
         </div>
       </li>
@@ -2463,7 +3764,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </div>
       </li>
       <li class="task">
-        <div><p class="task-what">중단 · 정리</p></div>
+        <div><p class="task-what">중단&nbsp;· 정리</p></div>
         <div>
           <p class="task-note">잘못 가고 있는 작업을 멈추거나, 끝난 작업을 보관 처리합니다.</p>
         </div>
@@ -2505,9 +3806,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
           </p>
           <p class="row-body">
             개발환경이 0.5.4로 바뀐 뒤 앱에 저장해 둔 호스트가 연결되지 않으면,
-            <code>@@PFX@@-paseo-pair</code>로 새 pairing 링크를 확인해 앱에서 호스트를 다시 추가하세요.
+            <code>@@PFX@@-paseo-pair</code>&#8288;로 새 pairing 링크를 확인해 앱에서 호스트를 다시 추가하세요.
             이 개발환경부터 Paseo는 데몬에 암호가 설정돼 있으면 pairing(릴레이) 연결에도 그 암호를 요구합니다.
-            (Paseo 버전은 이 페이지에 적지 않습니다 — <code>paseo --version</code>으로 확인합니다.)
+            (Paseo 버전은 이 페이지에 적지 않습니다 — <code>paseo --version</code>&#8288;으로 확인합니다.)
           </p>
         </div>
       </li>
@@ -2530,13 +3831,13 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <p class="muted">
       Paseo 연결은 <strong>비밀번호와 별개</strong>입니다.
       <a href="#s02">02단계</a>에서 SSH 비밀번호를 바꿔도 기존 Paseo 연결에는 영향이 없고,
-      다시 연결할 필요도 없습니다. 링크나 QR이 필요하면 <code>@@PFX@@-paseo-pair</code>로 다시 확인하세요.
+      다시 연결할 필요도 없습니다. 링크나 QR이 필요하면 <code>@@PFX@@-paseo-pair</code>&#8288;로 다시 확인하세요.
     </p>
   </div>
 </section>
 
 </div>
-<div class="unit" data-sec="workspace" data-group="space"><p class="group-eyebrow"><span>2 · 내 작업공간</span> <small>약 4분</small></p><div class="phase" id="workspace">
+<div class="unit" data-sec="workspace" data-group="space"><p class="group-eyebrow"><span>2&nbsp;· 내 작업공간</span> <small>약 4분</small></p><div class="phase" id="workspace">
   <h2>내 작업공간 이해하기</h2>
   <a class="phase-top" href="#main">↑ 맨 위</a>
 </div>
@@ -2554,7 +3855,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div>
       <p class="row-body">
         내가 만든 문서, 자료, 프로젝트가 들어가는 곳입니다.
-        화면에는 <code>/workspace</code>라고 표시됩니다.
+        화면에는 <code>/workspace</code>&#8288;라고 표시됩니다.
       </p>
       <p class="row-body">
         회사 PC의 <strong>「내 문서」 폴더</strong>라고 생각하면 됩니다. 지우지 않는 한 남아 있습니다.
@@ -2569,7 +3870,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div>
       <p class="row-body">
         내 계정에만 적용되는 설정이 저장되는 곳입니다.
-        화면에는 <code>/home/&lt;ID&gt;</code>라고 표시됩니다.
+        화면에는 <code>/home/&lt;ID&gt;</code>&#8288;라고 표시됩니다.
       </p>
       <p class="row-body">
         한 번 해 둔 설정을 다시 하지 않아도 되는 이유가 이것입니다.
@@ -2583,8 +3884,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </p>
     <div>
       <p class="row-body">
-        Claude·Codex 같은 프로그램이 설치되어 있는 <strong>작업 공간의 틀</strong>입니다.
-        화면에는 <code>dev-&lt;ID&gt;</code>라고 표시됩니다.
+        Claude&#8288;·Codex 같은 프로그램이 설치되어 있는 <strong>작업 공간의 틀</strong>입니다.
+        화면에는 <code>dev-&lt;ID&gt;</code>&#8288;라고 표시됩니다.
       </p>
       <p class="row-body">
         프로그램을 최신으로 올릴 때 관리자가 이 틀을 통째로 새것으로 바꿉니다.
@@ -2621,7 +3922,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
 <details class="ref-details">
   <summary>왜 개발환경을 새것으로 바꾸나요?</summary>
   <p class="cmd-lead">
-    Claude·Codex 같은 AI 프로그램은 자주 새 버전이 나옵니다.
+    Claude&#8288;·Codex 같은 AI 프로그램은 자주 새 버전이 나옵니다.
     회원마다 하나씩 고쳐 넣는 대신, 최신 프로그램이 담긴 <strong>깨끗한 틀</strong>을 새로 만들어
     갈아 끼우는 방식이 더 빠르고 안전합니다. 사무실의 낡은 PC를 새 PC로 바꾸되
     <strong>내 문서 폴더는 그대로 옮겨 주는 것</strong>과 같습니다.
@@ -2667,9 +3968,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             <button class="copy" type="button">복사</button>
           </div>
           <p class="cmd-caption">
-            <code>&lt;project&gt;</code>에는 프로젝트 이름을 넣습니다 —
-            <code>/workspace/&lt;project&gt;</code>에 만들어집니다.
-            Git 없이 폴더만 만들려면 <code>--no-git</code>을 붙입니다.
+            <code>&lt;project&gt;</code>&#8288;에는 프로젝트 이름을 넣습니다 —
+            <code>/workspace/&lt;project&gt;</code>&#8288;에 만들어집니다.
+            Git 없이 폴더만 만들려면 <code>--no-git</code>&#8288;을 붙입니다.
           </p>
         </div>
       </li>
@@ -2685,8 +3986,8 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             <button class="copy" type="button">복사</button>
           </div>
           <p class="cmd-caption">
-            <code>/shared/workspaces/&lt;project&gt;</code>에 만들어집니다.
-            여기서도 <code>--no-git</code>을 쓸 수 있습니다.
+            <code>/shared/workspaces/&lt;project&gt;</code>&#8288;에 만들어집니다.
+            여기서도 <code>--no-git</code>&#8288;을 쓸 수 있습니다.
           </p>
         </div>
       </li>
@@ -2703,7 +4004,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
           </div>
           <p class="cmd-caption">
             내 작업 폴더는 <code>/shared/worktrees/&lt;project&gt;/&lt;ID&gt;</code>,
-            내 branch는 <code>users/&lt;ID&gt;</code>로 준비됩니다.
+            내 branch는 <code>users/&lt;ID&gt;</code>&#8288;로 준비됩니다.
           </p>
         </div>
       </li>
@@ -2721,7 +4022,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
   </div>
 </section>
 </div>
-<div class="unit" data-sec="capabilities" data-group="agent"><p class="group-eyebrow"><span>3 · Agent 설정</span> <small>약 24분</small></p><div class="phase" id="capabilities">
+<div class="unit" data-sec="capabilities" data-group="agent"><p class="group-eyebrow"><span>3&nbsp;· Agent 설정</span> <small>약 24분</small></p><div class="phase" id="capabilities">
   <h2>Skills &amp; Tools</h2>
   <a class="phase-top" href="#main">↑ 맨 위</a>
 </div>
@@ -2734,7 +4035,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
 <section class="stage" id="s09" aria-labelledby="s09-h">
   <div class="stage-head">
     <div>
-      <h3 id="s09-h">Skills · Tools · MCP</h3>
+      <h3 id="s09-h">Skills&nbsp;· Tools&nbsp;· MCP</h3>
       <p class="stage-lead">
         회원이 직접 서버를 띄우거나 연결을 설정할 일은 없습니다.
         하려는 일을 자연어로 요청하면 Agent가 필요한 것을 사용합니다.
@@ -2747,14 +4048,14 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <li class="row">
         <p class="row-name">Golden</p>
         <div>
-          <p class="row-body">모든 회원이 공통으로 쓰는 실행환경입니다. 개발환경 <code>dev-&lt;ID&gt;</code>는 여기서 만들어집니다.</p>
+          <p class="row-body">모든 회원이 공통으로 쓰는 실행환경입니다. 개발환경 <code>dev-&lt;ID&gt;</code>&#8288;는 여기서 만들어집니다.</p>
         </div>
       </li>
       <li class="row">
         <p class="row-name">Core Skill <span class="tag">24개</span></p>
         <div>
           <p class="row-body">
-            모든 회원에게 기본 제공되는 공통 workflow · policy Skill입니다.
+            모든 회원에게 기본 제공되는 공통 workflow&nbsp;· policy Skill입니다.
             설치하지 않아도 바로 사용되며 중앙에서 관리됩니다.
             <strong>Claude와 Codex/Agents 양쪽에 동일하게 배포</strong>됩니다.
           </p>
@@ -2772,7 +4073,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Superpowers <span class="tag">Plugin</span></p>
         <div>
           <p class="row-body">
-            Golden에 포함된 <strong>plugin · extension 번들</strong>입니다.
+            Golden에 포함된 <strong>plugin&nbsp;· extension 번들</strong>입니다.
             계획 수립, 체계적 디버깅, 테스트 주도 개발, 코드 리뷰 같은 개발 워크플로 Skill이 들어 있습니다.
           </p>
           <p class="row-body">
@@ -2794,7 +4095,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       </li>
     </ul>
     <p class="muted">
-      Claude Code에서 <code>/skills</code>를 실행하면 Core Skill과 plugin의 Skill이 함께 보입니다.
+      Claude Code에서 <code>/skills</code>&#8288;를 실행하면 Core Skill과 plugin의 Skill이 함께 보입니다.
       이 중 <code>@@PFX@@-skill</code> 명령으로 관리하는 대상은 <strong>Catalog Skill뿐</strong>입니다.
     </p>
 
@@ -2847,11 +4148,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       </ul>
     </details>
 
-    <h4 class="sub section-block">Tool · MCP — 실제 기능</h4>
+    <h4 class="sub section-block">Tool&nbsp;· MCP — 실제 기능</h4>
     <p class="muted">
-      Tool은 실제 REST · MCP · 공용 기능입니다.
-      MCP는 Claude·Codex 같은 Agent가 그 기능을 Tool로 사용하는 연결 방식이며,
-      plugin 목록이 아니라 Agent의 MCP · tool 등록에서 확인하는 대상입니다.
+      Tool은 실제 REST&nbsp;· MCP&nbsp;· 공용 기능입니다.
+      MCP는 Claude&#8288;·Codex 같은 Agent가 그 기능을 Tool로 사용하는 연결 방식이며,
+      plugin 목록이 아니라 Agent의 MCP&nbsp;· tool 등록에서 확인하는 대상입니다.
     </p>
     <p class="muted">
       <a href="https://@@PORTAL_HOST@@/tools/">Tools Hub</a>는 사용할 수 있는 기능을 모아 둔 목록(registry)이며,
@@ -2864,9 +4165,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Kordoc <span class="tag">관리형 MCP</span></p>
         <div>
           <p class="row-body">
-            한글 · HWPX · 공문서를 읽고 작성 · 변환 · 검증하는 기능입니다.
-            <strong>PDF · HWP · HWPX와 공문서는 Kordoc이 먼저입니다.</strong>
-            문서 파싱 · 생성 · 편집 · 검증 · 비교 · 개인정보 마스킹까지 여기서 다룹니다.
+            한글&nbsp;· HWPX&nbsp;· 공문서를 읽고 작성&nbsp;· 변환&nbsp;· 검증하는 기능입니다.
+            <strong>PDF&nbsp;· HWP&nbsp;· HWPX와 공문서는 Kordoc이 먼저입니다.</strong>
+            문서 파싱&nbsp;· 생성&nbsp;· 편집&nbsp;· 검증&nbsp;· 비교&nbsp;· 개인정보 마스킹까지 여기서 다룹니다.
           </p>
           <p class="row-body">
             중앙 <strong>REST 서비스</strong>가 원본이고, 회원용 <strong>thin MCP</strong>가 함께 제공되며,
@@ -2877,14 +4178,10 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             이미 열려 있던 세션은 <strong>다시 시작</strong>해야 새 이름이 보입니다.
           </p>
           <p class="row-body">
-            문서 작업은 Agent에게 그대로 요청하면 됩니다. API를 직접 호출할 때만
-            <a href="https://@@API_HOST@@/kordoc/docs/">Kordoc API 문서</a>를 참고합니다.
-            이 문서 주소는 <strong>토큰 없이 열립니다.</strong> 토큰은 API를 실제로 호출할 때 필요합니다.
+            문서 작업은 Agent에게 그대로 요청하면 됩니다. 관리형 MCP와 <code>kordoc</code> Core Skill이 대신 호출합니다.
           </p>
           <p class="row-body">
-            개발환경 <strong>밖</strong>의 서버나 개인 PC에서도 같은 중앙 Kordoc을
-            REST API로 부를 수 있습니다 —
-            <a href="#kordoc-external">Kordoc 외부 API</a>를 보세요.
+            이 서버에는 Kordoc 외부 공개 주소가 없습니다 — 개발환경 안에서만 씁니다.
           </p>
         </div>
       </li>
@@ -2892,13 +4189,13 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">MarkItDown <span class="tag">관리형 MCP</span></p>
         <div>
           <p class="row-body">
-            <strong>DOCX · XLSX · PPTX · HTML · TXT</strong> 같은 일반 파일을
+            <strong>DOCX&nbsp;· XLSX&nbsp;· PPTX&nbsp;· HTML&nbsp;· TXT</strong> 같은 일반 파일을
             <strong>Markdown으로 변환</strong>해 읽어 오는 기능입니다.
             Kordoc까지 갈 필요가 없는 파일을 빠르게 텍스트로 만들 때 씁니다.
           </p>
           <p class="row-body">
-            <strong>PDF · HWP · HWPX에는 사용하지 않습니다</strong> — 그건 Kordoc이 먼저입니다.
-            회원 개발환경의 Claude · Codex에 이미 연결되어 있고,
+            <strong>PDF&nbsp;· HWP&nbsp;· HWPX에는 사용하지 않습니다</strong> — 그건 Kordoc이 먼저입니다.
+            회원 개발환경의 Claude&nbsp;· Codex에 이미 연결되어 있고,
             <strong>별도 token이나 header를 입력할 일은 없습니다.</strong>
           </p>
         </div>
@@ -2911,10 +4208,10 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
             주소를 아는 페이지를 가져오는 것뿐 아니라,
             <strong>같은 사이트의 내부 링크를 따라가며</strong> 모을 수 있고
             «무엇을 찾는지»를 함께 주면 <strong>관련된 페이지를 먼저</strong> 봅니다.
-            조사 · 자료 수집 · 정리와 정기적으로 모으는 수집기의 뒷단으로 씁니다.
+            조사&nbsp;· 자료 수집&nbsp;· 정리와 정기적으로 모으는 수집기의 뒷단으로 씁니다.
           </p>
           <p class="row-body">
-            <strong>중앙 Crawl API가 원본</strong>이고, Claude · Codex에는 얇은 MCP로
+            <strong>중앙 Crawl API가 원본</strong>이고, Claude&nbsp;· Codex에는 얇은 MCP로
             함께 등록되어 있습니다. 그래서 <strong>Agent에게 그대로 요청</strong>해도 되고,
             <strong>스크립트나 정기 수집기에서 같은 중앙 API를 직접 호출</strong>해도 됩니다.
             원본 엔진을 직접 다룰 일은 없습니다.
@@ -2922,7 +4219,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
           <p class="row-body">
             <strong>인터넷 전체를 검색하지는 않습니다</strong> — 지정한 사이트 안을 따라가는
             탐색은 되지만, 어떤 사이트를 볼지 고르는 것은 Agent나 회원입니다.
-            <strong>로그인 · 클릭 · 폼 입력 같은 조작도 하지 않습니다</strong> —
+            <strong>로그인&nbsp;· 클릭&nbsp;· 폼 입력 같은 조작도 하지 않습니다</strong> —
             그건 아래 <a href="#capabilities">agent-browser</a> Skill이 합니다.
             <strong>회원이 token을 알거나 설정할 일은 없습니다.</strong>
           </p>
@@ -2932,11 +4229,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Korean Law <span class="tag">관리형 MCP</span></p>
         <div>
           <p class="row-body">
-            대한민국 법령 · 조문 · 판례를 조회하는 <strong>MCP 서비스</strong>입니다.
+            대한민국 법령&nbsp;· 조문&nbsp;· 판례를 조회하는 <strong>MCP 서비스</strong>입니다.
             공개 DNS 서비스가 아니라 별도 주소가 없습니다.
           </p>
           <p class="row-body">
-            회원 개발환경의 <strong>Claude · Codex에 이미 연결되어 있습니다.</strong>
+            회원 개발환경의 <strong>Claude&nbsp;· Codex에 이미 연결되어 있습니다.</strong>
             <strong>별도 token이나 header를 입력할 일은 없습니다.</strong>
             법령을 찾아 달라고 Agent에게 그대로 요청하면 됩니다.
           </p>
@@ -2957,11 +4254,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <div class="callout">
       <p>
         <strong class="hl">무엇을 어디에 맡기나.</strong>
-        국내 문서 · 공문서 · PDF는 <strong>Kordoc</strong>,
+        국내 문서&nbsp;· 공문서&nbsp;· PDF는 <strong>Kordoc</strong>,
         그 밖의 일반 파일을 Markdown으로 읽는 것은 <strong>MarkItDown</strong>,
         웹 페이지를 받아 오고 사이트 안을 훑는 것은 <strong>Crawl4AI</strong>(중앙 API + MCP),
-        로그인 · 클릭 · 폼 입력처럼 <strong>웹을 조작</strong>하는 것은
-        <strong>agent-browser</strong> Skill, 법령 · 판례는 <strong>Korean Law</strong>입니다.
+        로그인&nbsp;· 클릭&nbsp;· 폼 입력처럼 <strong>웹을 조작</strong>하는 것은
+        <strong>agent-browser</strong> Skill, 법령&nbsp;· 판례는 <strong>Korean Law</strong>입니다.
         고를 필요는 없습니다 — 하려는 일을 그대로 말하면 Agent가 맞는 것을 씁니다.
       </p>
     </div>
@@ -2971,12 +4268,12 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       Paseo의 Codex 기본 권한(<strong>Default Permissions</strong>)은 쓸 수 있는 폴더와 네트워크를
       제한해서, 브라우저가 홈 폴더에 소켓을 만들거나 웹에 접속하지 못합니다.
       브라우저가 필요한 작업만 그 세션의 모드를 <strong>Full Access</strong>로 바꿔서 실행하세요.
-      Full Access는 승인 없이 파일 · 명령 · 네트워크를 쓰므로, 필요한 작업에서만 켜고
+      Full Access는 승인 없이 파일&nbsp;· 명령&nbsp;· 네트워크를 쓰므로, 필요한 작업에서만 켜고
       끝나면 기본 권한으로 되돌리는 것을 권합니다.
     </p>
 
     <p class="muted section-block">
-      Kordoc · MarkItDown · Crawl4AI · Korean Law는 <strong>관리형 MCP</strong>라
+      Kordoc&nbsp;· MarkItDown&nbsp;· Crawl4AI&nbsp;· Korean Law는 <strong>관리형 MCP</strong>라
       개발환경에 이미 등록되어 있습니다.
       Agent에서 등록이 빠져 보이면 아래 명령으로 다시 맞출 수 있습니다.
     </p>
@@ -2985,97 +4282,21 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <button class="copy" type="button">복사</button>
     </div>
     <p class="cmd-caption">
-      Kordoc · MarkItDown · Crawl4AI · Korean Law의 관리형 MCP 등록을 현재 기준으로 동기화합니다.
+      Kordoc&nbsp;· MarkItDown&nbsp;· Crawl4AI&nbsp;· Korean Law의 관리형 MCP 등록을 현재 기준으로 동기화합니다.
       여러 번 실행해도 안전하며(idempotent), token이나 header를 입력할 일은 없습니다.
     </p>
     <p class="cmd-caption">
       관리형 MCP는 개발환경과 <strong>따로 관리</strong>됩니다. 그래서 MCP가 고쳐지거나
       새로 추가될 때 <strong>개발환경을 다시 만들지 않습니다.</strong>
-      실행 중인 Claude · Codex가 새 MCP를 아직 못 본다면 <strong>그 Agent만 다시 실행</strong>하면 되고,
+      실행 중인 Claude&nbsp;· Codex가 새 MCP를 아직 못 본다면 <strong>그 Agent만 다시 실행</strong>하면 되고,
       작업 세션(tmux)이나 개발환경은 그대로 둡니다.
     </p>
 
-    <h4 class="sub section-block" id="kordoc-external">Kordoc 외부 API — 개발환경 밖에서 쓰기</h4>
+    <h4 class="sub section-block" id="kordoc-external">Kordoc — 개발환경 밖에서 쓰기</h4>
     <p>
-      회사 서버, 개인 PC, 외부 자동화처럼 <strong>@@BRAND@@ 개발환경 밖에서도</strong>
-      같은 중앙 Kordoc을 REST API로 직접 호출할 수 있습니다.
-      개발환경 안에서 쓰던 방법은 그대로이며, 아래는 <strong>밖에서 쓸 때만</strong>
-      필요한 경로입니다.
+      이 서버에는 Kordoc 외부 공개 주소가 없습니다. 개발환경 안에서 Agent에게 요청하면
+      관리형 MCP와 <code>kordoc</code> Core Skill이 처리하며, 토큰을 받을 일도 없습니다.
     </p>
-    <ul class="rows">
-      <li class="row is-keep">
-        <p class="row-name">개발환경 안 <span class="tag tag-keep">기본</span></p>
-        <div>
-          <p class="row-body">
-            Agent에게 그대로 요청하면 됩니다. 관리형 MCP와 <code>kordoc</code> Core Skill이
-            중앙 Kordoc을 대신 호출합니다.
-            <strong>토큰을 발급받거나 입력할 일이 없습니다.</strong>
-          </p>
-        </div>
-      </li>
-      <li class="row">
-        <p class="row-name">개발환경 밖</p>
-        <div>
-          <p class="row-body">
-            외부 서버 · 개인 PC · 외부 자동화에서 아래 주소를 직접 호출합니다.
-            <strong>외부 API 토큰이 필요</strong>하며, 토큰은
-            <strong>관리자에게 요청해서 받습니다.</strong>
-          </p>
-        </div>
-      </li>
-    </ul>
-
-    <ul class="rows section-block">
-      <li class="row">
-        <p class="row-name">Base URL</p>
-        <div>
-          <p class="row-body"><code>https://@@API_HOST@@/kordoc/</code></p>
-        </div>
-      </li>
-      <li class="row">
-        <p class="row-name">인증</p>
-        <div>
-          <p class="row-body"><code>Authorization: Bearer &lt;TOKEN&gt;</code></p>
-          <p class="row-body">
-            <code>&lt;TOKEN&gt;</code> 자리에 관리자에게 받은 값을 넣습니다.
-            토큰이 없거나 틀리면 <code>401 Unauthorized</code>가 돌아옵니다.
-          </p>
-        </div>
-      </li>
-      <li class="row">
-        <p class="row-name">문서 · 명세</p>
-        <div>
-          <p class="row-body">
-            API 문서는 <code>/docs/</code>, OpenAPI 명세는 <code>/openapi.json</code>입니다.
-          </p>
-          <p class="row-body">
-            <strong>이 두 주소는 토큰 없이 브라우저로 바로 열립니다.</strong>
-            토큰은 실제 API 경로를 호출할 때 필요하며, 없으면
-            <code>401 Unauthorized</code>가 돌아옵니다.
-          </p>
-        </div>
-      </li>
-    </ul>
-
-    <p class="cmd-lead section-block">연결이 되는지 먼저 확인해 봅니다.</p>
-    <div class="cmd">
-<pre class="cmd-text">curl -H "Authorization: Bearer &lt;TOKEN&gt;" \
-  https://@@API_HOST@@/kordoc/version</pre>
-      <button class="copy" type="button">복사</button>
-    </div>
-    <p class="cmd-caption">
-      정상이면 <code>200</code>과 함께 버전 정보가 돌아옵니다.
-      <code>&lt;TOKEN&gt;</code>은 <strong>그대로 두지 말고</strong> 받은 값으로 바꿔서 실행하세요.
-    </p>
-
-    <div class="callout">
-      <p>
-        <strong class="hl">외부 API 토큰은 비밀번호와 같게 취급하세요.</strong>
-        Git 저장소에 커밋하지 말고, 일반 문서나 공개 채팅방에도 남기지 마세요.
-        스크립트에 직접 적는 대신 <strong>환경변수나 비밀 저장소</strong>에 보관하고,
-        유출이 의심되면 <strong>관리자에게 교체를 요청</strong>하세요.
-      </p>
-    </div>
 
     <h4 class="sub section-block" id="n8n">n8n — 워크플로우 자동화</h4>
     <p>
@@ -3112,7 +4333,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">AI와 연결하기</p>
         <div>
           <p class="row-body">
-            Claude Code · Codex 같은 Agent에서 내 자동화를 다루려면
+            Claude Code&nbsp;· Codex 같은 Agent에서 내 자동화를 다루려면
             n8n 화면의 <strong>Settings&nbsp;→ n8n API</strong>에서 <strong>본인이 직접</strong> API Key를 만듭니다.
             관리자가 대신 발급하거나 공용 키를 나눠 주지 않습니다.
           </p>
@@ -3138,12 +4359,12 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     <ul class="destinations">
       <li class="destination">
         <a href="https://@@PORTAL_HOST@@/skills/">Skills Hub</a>
-        <p>workflow · know-how · Skill 배포. 설치할 Skill을 고르는 곳.</p>
+        <p>workflow&nbsp;· know-how&nbsp;· Skill 배포. 설치할 Skill을 고르는 곳.</p>
         <span class="host">@@PORTAL_HOST@@/skills</span>
       </li>
       <li class="destination">
         <a href="https://@@PORTAL_HOST@@/tools/">Tools Hub</a>
-        <p>REST · MCP 등 실행 가능한 기능을 찾아보는 곳.</p>
+        <p>REST&nbsp;· MCP 등 실행 가능한 기능을 찾아보는 곳.</p>
         <span class="host">@@PORTAL_HOST@@/tools</span>
       </li>
     </ul>
@@ -3178,9 +4399,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Claude Code</p>
         <div>
           <p class="row-body">
-            <code>CLAUDE.md</code>가 <strong>모든 Claude 작업</strong>의 기본값이 됩니다.
-            Claude가 읽어 가는 위치는 <code>~/.claude/CLAUDE.md</code>이고,
-            내용이 들어 있는 실제 파일은 <code>~/.@@PFX@@/agent-config/CLAUDE.md</code>입니다.
+            <code>CLAUDE.md</code>&#8288;가 <strong>모든 Claude 작업</strong>의 기본값이 됩니다.
+            Claude가 읽어 가는 위치는 <code>~/.claude/CLAUDE.md</code>&#8288;이고,
+            내용이 들어 있는 실제 파일은 <code>~/.@@PFX@@/agent-config/CLAUDE.md</code>&#8288;입니다.
           </p>
         </div>
       </li>
@@ -3188,9 +4409,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">Codex</p>
         <div>
           <p class="row-body">
-            <code>AGENTS.md</code>가 <strong>모든 Codex 작업</strong>의 기본값이 됩니다.
-            Codex가 읽어 가는 위치는 <code>~/.codex/AGENTS.md</code>이고,
-            내용이 들어 있는 실제 파일은 <code>~/.@@PFX@@/agent-config/AGENTS.md</code>입니다.
+            <code>AGENTS.md</code>&#8288;가 <strong>모든 Codex 작업</strong>의 기본값이 됩니다.
+            Codex가 읽어 가는 위치는 <code>~/.codex/AGENTS.md</code>&#8288;이고,
+            내용이 들어 있는 실제 파일은 <code>~/.@@PFX@@/agent-config/AGENTS.md</code>&#8288;입니다.
           </p>
         </div>
       </li>
@@ -3217,7 +4438,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <strong class="hl">이 파일은 보안 경계가 아닙니다.</strong>
         조직이 강제하는 보안정책이 아니라, 회원이 수정할 수 있는 <strong>작업 기본값</strong>입니다.
         실제로 무엇을 할 수 있는지는 시스템 권한과 플랫폼 통제가 정합니다.
-        그리고 비밀번호 · API key · 토큰 · 개인키는
+        그리고 비밀번호&nbsp;· API key&nbsp;· 토큰&nbsp;· 개인키는
         <strong>이 파일에 적지 않습니다</strong> — <a href="#security">보안 수칙</a>과 같습니다.
       </p>
     </div>
@@ -3231,7 +4452,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">확인 후 실행 <span class="tag">Understand Before Acting</span></p>
         <div>
           <p class="row-body">
-            고치기 전에 관련 파일 · 설정 · 상태를 먼저 봅니다. 짐작보다 확인한 근거를 우선하고,
+            고치기 전에 관련 파일&nbsp;· 설정&nbsp;· 상태를 먼저 봅니다. 짐작보다 확인한 근거를 우선하고,
             해석이 여러 갈래여서 결과가 크게 달라질 때만 묻거나 되돌리기 쉬운 쪽을 택합니다.
           </p>
         </div>
@@ -3241,7 +4462,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="row-body">
             요청을 해결하는 <strong>가장 작은 방법</strong>을 씁니다.
-            요청하지 않은 기능 · 설정 · 추상화를 미리 만들어 두지 않습니다.
+            요청하지 않은 기능&nbsp;· 설정&nbsp;· 추상화를 미리 만들어 두지 않습니다.
           </p>
         </div>
       </li>
@@ -3258,7 +4479,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">필요한 만큼만 읽기 <span class="tag">Progressive Context Loading</span></p>
         <div>
           <p class="row-body">
-            처음부터 전부 읽지 않고 필요한 파일 · 구간만 단계적으로 읽습니다.
+            처음부터 전부 읽지 않고 필요한 파일&nbsp;· 구간만 단계적으로 읽습니다.
             새로 확인된 근거가 더 볼 이유를 만들 때 범위를 넓힙니다.
           </p>
         </div>
@@ -3268,11 +4489,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="row-body">
             안전하고 되돌릴 수 있는 일은 <strong>그대로 진행</strong>합니다 —
-            읽기 · 분석, 작업본 수정, 테스트, 자기 실수 수정 같은 것입니다.
+            읽기&nbsp;· 분석, 작업본 수정, 테스트, 자기 실수 수정 같은 것입니다.
           </p>
           <p class="row-body">
-            반대로 <strong>먼저 물어봅니다</strong> — 되돌리기 어려운 작업, 실제 배포 · 공개,
-            외부로 나가는 동작, 권한 · 접근 · 비밀정보 변경, 영향 범위가 큰 작업입니다.
+            반대로 <strong>먼저 물어봅니다</strong> — 되돌리기 어려운 작업, 실제 배포&nbsp;· 공개,
+            외부로 나가는 동작, 권한&nbsp;· 접근&nbsp;· 비밀정보 변경, 영향 범위가 큰 작업입니다.
             이미 허락한 일을 매번 다시 묻지는 않습니다.
           </p>
         </div>
@@ -3282,7 +4503,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <div>
           <p class="row-body">
             영향과 위험에 <strong>비례해서</strong> 확인합니다. 작고 되돌릴 수 있는 변경은 최소한의 확인,
-            동작이 바뀌면 그 동작을, 버그 수정은 재현 후 수정 확인, 배포 · 보안 · 이관처럼 넓게 퍼지는
+            동작이 바뀌면 그 동작을, 버그 수정은 재현 후 수정 확인, 배포&nbsp;· 보안&nbsp;· 이관처럼 넓게 퍼지는
             변경은 더 넓게 확인합니다.
           </p>
         </div>
@@ -3298,7 +4519,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </div>
       </li>
       <li class="row">
-        <p class="row-name">Skill · Tool 사용 <span class="tag">Skills and Tools</span></p>
+        <p class="row-name">Skill&nbsp;· Tool 사용 <span class="tag">Skills and Tools</span></p>
         <div>
           <p class="row-body">
             작업에 <a href="#capabilities">Skill이나 Tool</a>이 실제로 맞을 때 씁니다.
@@ -3308,20 +4529,20 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         </div>
       </li>
       <li class="row">
-        <p class="row-name">웹 공개 <span class="tag">Publishing a Website · Web App</span></p>
+        <p class="row-name">웹 공개 <span class="tag">Publishing a Website&nbsp;· Web App</span></p>
         <div>
           <p class="row-body">
             정적 페이지는 프로젝트의 <code>publish/</code> 폴더, 서버 앱은 <code>app/</code> 폴더에서 <code>@@PFX@@-app</code> 으로 공개합니다(비밀은 <code>.private/</code>). 폴더를 만들거나 앱을 공개하기 전에
-            <strong>무엇이 공개되는지 먼저 알리고 확인</strong>을 받으며, 비밀 파일 · 디버그 모드 · 로그인 없는 관리자 화면은 공개하지 않습니다.
+            <strong>무엇이 공개되는지 먼저 알리고 확인</strong>을 받으며, 비밀 파일&nbsp;· 디버그 모드&nbsp;· 로그인 없는 관리자 화면은 공개하지 않습니다.
           </p>
         </div>
       </li>
       <li class="row">
-        <p class="row-name">보안 · 데이터 <span class="tag">Security and Data Handling</span></p>
+        <p class="row-name">보안&nbsp;· 데이터 <span class="tag">Security and Data Handling</span></p>
         <div>
           <p class="row-body">
-            비밀번호 · API key · 토큰 · 개인키를 코드에 박거나 드러내지 않고,
-            로그 · 명령 기록 · 문서 · 버전관리에 남기지 않습니다.
+            비밀번호&nbsp;· API key&nbsp;· 토큰&nbsp;· 개인키를 코드에 박거나 드러내지 않고,
+            로그&nbsp;· 명령 기록&nbsp;· 문서&nbsp;· 버전관리에 남기지 않습니다.
             권한은 필요한 최소만 씁니다.
           </p>
         </div>
@@ -3364,7 +4585,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
         <p class="row-name">두 파일의 관계</p>
         <div>
           <p class="row-body">
-            <code>CLAUDE.md</code>와 <code>AGENTS.md</code>는 <strong>현재 같은 정책</strong>을 씁니다.
+            <code>CLAUDE.md</code>&#8288;와 <code>AGENTS.md</code>&#8288;는 <strong>현재 같은 정책</strong>을 씁니다.
             기본본에서 두 파일이 다른 곳은 «어느 Agent의 기본값인지»를 밝히는 맨 앞 문단 한 줄뿐이고,
             원칙 본문은 동일합니다. Claude로 하던 작업을 Codex로 옮겨도 기준이 달라지지 않습니다.
           </p>
@@ -3373,7 +4594,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
     </ul>
 
     <details class="ref-details">
-      <summary>기본본 원문 전체 (CLAUDE.md · AGENTS.md)</summary>
+      <summary>기본본 원문 전체 (CLAUDE.md&nbsp;· AGENTS.md)</summary>
       <p class="cmd-lead">
         @@BRAND@@ 기본본의 원문입니다. 두 파일은 아래 <b>Purpose</b> 문단의 한 줄만 다르고
         나머지는 동일합니다. 내 파일을 이미 고쳤다면 실제 내용은 내 파일이 기준입니다.
@@ -3537,13 +4758,13 @@ For non-trivial work:
     <details class="ref-details">
       <summary>파일이 어디에 저장되나요</summary>
       <p class="cmd-lead">
-        내 개발환경에서는 <code>~/.@@PFX@@/agent-config/</code>로 보입니다.
-        같은 폴더가 서버에서는 회원별 <code>/srv/@@PFX@@/users/&lt;ID&gt;/agent-config/</code>에 있습니다.
+        내 개발환경에서는 <code>~/.@@PFX@@/agent-config/</code>&#8288;로 보입니다.
+        같은 폴더가 서버에서는 회원별 <code>/srv/@@PFX@@/users/&lt;ID&gt;/agent-config/</code>&#8288;에 있습니다.
         개발환경 안이 아니라 <strong>서버에 저장</strong>되기 때문에, 개발환경을 새것으로 바꿔도
         내가 고친 내용이 유지됩니다.
       </p>
       <p class="cmd-lead">
-        <code>~/.claude/CLAUDE.md</code>와 <code>~/.codex/AGENTS.md</code>는
+        <code>~/.claude/CLAUDE.md</code>&#8288;와 <code>~/.codex/AGENTS.md</code>&#8288;는
         각 Agent가 정해 둔 위치에서 같은 파일을 가리키도록 연결해 둔 것입니다.
         둘 중 어느 쪽을 열어 고쳐도 같은 파일입니다.
       </p>
@@ -3624,7 +4845,7 @@ For non-trivial work:
       <li>터미널에 표시된 <b>1회용 코드</b> 입력</li>
       <li>GitHub 화면에서 승인</li>
       <li>터미널에 연결 완료 표시</li>
-      <li><code>@@PFX@@-github-status</code>로 연결된 계정 확인</li>
+      <li><code>@@PFX@@-github-status</code>&#8288;로 연결된 계정 확인</li>
     </ol>
     <p class="muted">
       브라우저는 <strong>내 PC나 휴대폰에서 직접 엽니다.</strong>
@@ -3636,7 +4857,7 @@ For non-trivial work:
       <p>
         <strong class="hl">한 번 연결하면 세 곳에서 같이 씁니다.</strong>
         같은 회원 개발환경에서 실행하는 <strong>Claude Code</strong>,
-        <strong>Codex</strong>, 그리고 <strong>Paseo로 접속한 Claude · Codex 세션</strong>이
+        <strong>Codex</strong>, 그리고 <strong>Paseo로 접속한 Claude&nbsp;· Codex 세션</strong>이
         <strong>같은 GitHub 계정</strong>을 사용합니다. 도구마다 다시 연결할 필요가 없습니다.
       </p>
     </div>
@@ -3646,7 +4867,7 @@ For non-trivial work:
       <li>GitHub 인증은 <strong>회원마다 따로</strong> 저장되며 다른 회원 계정과 섞이지 않습니다.</li>
       <li>내 인증 정보는 <a href="#workspace">내 개인 설정</a> 안에 남습니다 — 개발환경이 새것으로 바뀌어도 다시 연결하지 않아도 됩니다.</li>
       <li>공용 개발환경 이미지에는 개인 인증 정보가 들어가지 않습니다.</li>
-      <li>연결은 <strong>선택</strong>이고, 언제든 <code>@@PFX@@-github-disconnect</code>로 해제할 수 있습니다.</li>
+      <li>연결은 <strong>선택</strong>이고, 언제든 <code>@@PFX@@-github-disconnect</code>&#8288;로 해제할 수 있습니다.</li>
     </ul>
     <p class="muted">
       토큰 값이나 비밀번호를 이 페이지나 채팅에 붙여 넣지 마세요.
@@ -3669,7 +4890,7 @@ For non-trivial work:
   <div class="stage-body">
     <p>
       온보딩 01–08에는 GitLab이 들어가지 않습니다. 쓰지 않는 작업이라면 연결하지 않아도 됩니다.
-      개발환경에는 <code>git</code>과 GitLab 명령줄 도구 <code>glab</code>(개발환경 0.4.29부터)이 있습니다.
+      개발환경에는 <code>git</code>&#8288;과 GitLab 명령줄 도구 <code>glab</code>(개발환경 0.4.29부터)이 있습니다.
       <code>@@PFX@@-github-connect</code> 같은 <code>@@PFX@@-gitlab-*</code> 연결 명령은 아직 없어서 토큰으로 직접 연결합니다.
     </p>
 
@@ -3706,9 +4927,9 @@ For non-trivial work:
       <code class="cmd-text">git clone https://gitlab.aigov.go.kr/&lt;그룹&gt;/&lt;저장소&gt;.git</code>
       <button class="copy" type="button">복사</button>
     </div>
-    <p class="cmd-caption">사용자 이름과 <code>&lt;토큰&gt;</code>은 이 화면이 아니라 터미널 입력 칸에만 적습니다.</p>
+    <p class="cmd-caption">사용자 이름과 <code>&lt;토큰&gt;</code>&#8288;은 이 화면이 아니라 터미널 입력 칸에만 적습니다.</p>
     <p class="muted">
-      <strong><code>glab</code>을 쓰려면</strong> 토큰을 파일에 한 줄로 저장한 뒤(채팅이 아니라 터미널에서)
+      <strong><code>glab</code>&#8288;을 쓰려면</strong> 토큰을 파일에 한 줄로 저장한 뒤(채팅이 아니라 터미널에서)
       아래처럼 로그인합니다. 로그인이 끝나면 그 파일은 지우세요 — 토큰은 홈 디렉터리의 <code>glab</code> 설정에 저장됩니다.
     </p>
     <div class="cmd">
@@ -3716,7 +4937,7 @@ For non-trivial work:
       <button class="copy" type="button">복사</button>
     </div>
     <p class="cmd-caption">
-      <code>git clone</code> 대신 <code>glab repo clone</code> 등으로 저장소를 다룰 수 있습니다. <code>glab</code>도 <strong>HTTPS + 토큰</strong>이라 SSH 키는 쓰지 않습니다.
+      <code>git clone</code> 대신 <code>glab repo clone</code> 등으로 저장소를 다룰 수 있습니다. <code>glab</code>&#8288;도 <strong>HTTPS + 토큰</strong>이라 SSH 키는 쓰지 않습니다.
     </p>
     <div class="cmd">
       <code class="cmd-text">git config --global credential.helper 'cache --timeout=3600'</code>
@@ -3732,7 +4953,7 @@ For non-trivial work:
     </p>
     <p class="muted">
       프로필에 액세스 토큰 메뉴가 있는 것은 사용자가 자기 계정에서 확인했지만, 계정 권한에 따라 다를 수 있습니다. 토큰을 만들 수 없거나 권한이 없으면 GitLab 관리자에게 문의하세요.
-      계정·저장소 권한은 GitLab 쪽 설정에 따릅니다.
+      계정&#8288;·저장소 권한은 GitLab 쪽 설정에 따릅니다.
     </p>
 
     <div class="callout">
@@ -3745,8 +4966,8 @@ For non-trivial work:
     <h4 class="sub section-block">안전하게 쓰려면</h4>
     <ul class="keep">
       <li>토큰은 <strong>최소 범위</strong>(읽기 전용 권장)와 <strong>짧은 만료</strong>로 만듭니다.</li>
-      <li>비밀번호 대신 토큰을 쓰고, 토큰을 채팅 · 파일 · 이 페이지에 붙여 넣지 않습니다.</li>
-      <li>의심스러운 외부 입력(출처 모를 문서 · 저장소)을 다루는 작업에서는 <strong>Antigravity 앱 모드를 쓰지 마세요.</strong></li>
+      <li>비밀번호 대신 토큰을 쓰고, 토큰을 채팅&nbsp;· 파일&nbsp;· 이 페이지에 붙여 넣지 않습니다.</li>
+      <li>의심스러운 외부 입력(출처 모를 문서&nbsp;· 저장소)을 다루는 작업에서는 <strong>Antigravity 앱 모드를 쓰지 마세요.</strong></li>
     </ul>
 
     <h4 class="sub section-block">연결 해제</h4>
@@ -3755,20 +4976,20 @@ For non-trivial work:
       <button class="copy" type="button">복사</button>
     </div>
     <p class="cmd-caption">
-      기억시킨 로그인을 지웁니다. 또는 <code>~/.git-credentials</code>에서 해당 줄을 직접 지워도 됩니다.
+      기억시킨 로그인을 지웁니다. 또는 <code>~/.git-credentials</code>&#8288;에서 해당 줄을 직접 지워도 됩니다.
       <strong>그다음 GitLab에서 그 토큰도 폐기하세요</strong> — 파일을 지워도 토큰 자체는 폐기하기 전까지 유효합니다.
     </p>
 
     <p class="muted">
-      <strong>확인되지 않은 것:</strong> 저장소 권한, 서버 IP의 접근 제한 여부, 토큰 생성 뒤 실제 클론 성공 여부, 이 개발환경에서 <code>git</code>의 <code>credential.helper</code>가 이 서버에 대해 동작하는지는 확인하지 못했습니다. 프로필에 개인 액세스 토큰 메뉴가 있는 것까지만 확인했고토큰 생성과 클론이 실제로 되는지는 확인하지 않았습니다. <code>glab</code>으로 실제 로그인과 클론이 되는지도 확인하지 못했습니다.
+      <strong>확인되지 않은 것:</strong> 저장소 권한, 서버 IP의 접근 제한 여부, 토큰 생성 뒤 실제 클론 성공 여부, 이 개발환경에서 <code>git</code>&#8288;의 <code>credential.helper</code>&#8288;가 이 서버에 대해 동작하는지는 확인하지 못했습니다. 프로필에 개인 액세스 토큰 메뉴가 있는 것까지만 확인했고토큰 생성과 클론이 실제로 되는지는 확인하지 않았습니다. <code>glab</code>&#8288;으로 실제 로그인과 클론이 되는지도 확인하지 못했습니다.
     </p>
   </div>
 </section>
 </div>
-<div class="unit" data-sec="s10" data-group="files"><p class="group-eyebrow"><span>4 · 파일·서비스</span> <small>약 3분</small></p><section class="stage" id="s10" aria-labelledby="s10-h">
+<div class="unit" data-sec="s10" data-group="files"><p class="group-eyebrow"><span>4&nbsp;· 파일&#8288;·서비스</span> <small>약 3분</small></p><section class="stage" id="s10" aria-labelledby="s10-h">
   <div class="stage-head">
     <div>
-      <h3 id="s10-h">Files · 서비스 상태</h3>
+      <h3 id="s10-h">Files&nbsp;· 서비스 상태</h3>
       <p class="stage-lead">
         브라우저로 파일을 주고받는 곳과, 서비스 상태를 확인하는 곳입니다. Windows 탐색기에서 쓰려면 다음 절 «Windows 네트워크 드라이브»를 보세요.
       </p>
@@ -3811,14 +5032,14 @@ For non-trivial work:
         <p class="row-name">보이는 폴더</p>
         <div>
           <p class="row-body">
-            로그인하면 내 개인 폴더가 바로 열리고, 공용 영역 <code>/shared</code>도 함께 사용할 수 있습니다.
+            로그인하면 내 개인 폴더가 바로 열리고, 공용 영역 <code>/shared</code>&#8288;도 함께 사용할 수 있습니다.
           </p>
         </div>
       </li>
     </ul>
 
     <p class="muted section-block">
-      작업 결과 파일은 <code>/workspace</code>에 남으며, 필요할 때 Files로 내려받거나 올릴 수 있습니다.
+      작업 결과 파일은 <code>/workspace</code>&#8288;에 남으며, 필요할 때 Files로 내려받거나 올릴 수 있습니다.
     </p>
   </div>
 </section>
@@ -3834,7 +5055,7 @@ For non-trivial work:
     <p>
       Windows 탐색기에서 개인 작업공간과 공용 폴더를 드라이브처럼 쓰는 방법입니다.
       <strong>SMB over QUIC</strong>로 연결하며, 외부 Windows 11 PC에서
-      <strong>연결 · 인증 · 개인 공유 · 공용 공유 · 드라이브 매핑까지 확인을 마쳤습니다.</strong>
+      <strong>연결&nbsp;· 인증&nbsp;· 개인 공유&nbsp;· 공용 공유&nbsp;· 드라이브 매핑까지 확인을 마쳤습니다.</strong>
     </p>
     <div class="callout">
       <p>
@@ -3847,7 +5068,7 @@ For non-trivial work:
     <div class="callout">
       <p>
         <strong>쉬운 방법:</strong> <a href="/smb-connect.bat" download="smb-connect.bat">연결 파일 받기 (smb-connect.bat)</a> —
-        내려받아 더블클릭하면 회원 ID · 드라이브 문자 · 비밀번호만 입력해 내 폴더가 연결됩니다. 공용 폴더(<code>shared</code>)도 같이 연결하려면 두 번째 드라이브 문자를 입력하세요(비워 두면 건너뜁니다).
+        내려받아 더블클릭하면 회원 ID&nbsp;· 드라이브 문자&nbsp;· 비밀번호만 입력해 내 폴더가 연결됩니다. 공용 폴더(<code>shared</code>)도 같이 연결하려면 두 번째 드라이브 문자를 입력하세요(비워 두면 건너뜁니다).
         아래 명령을 직접 입력하는 것과 같은 일을 하고, 비밀번호는 파일에 들어 있지 않습니다.
         Windows가 경고를 띄울 수 있으며, 파일 내용은 메모장으로 열어 확인할 수 있습니다.
       </p>
@@ -3910,7 +5131,7 @@ For non-trivial work:
         <p class="row-name">드라이브가 안 보일 때</p>
         <div>
           <p class="row-body">
-            명령은 성공했고 <code>Get-SmbMapping</code>에도 보이는데
+            명령은 성공했고 <code>Get-SmbMapping</code>&#8288;에도 보이는데
             탐색기 「내 PC」에만 나타나지 않는 경우가 있습니다.
             탐색기를 다시 시작하면 표시됩니다.
           </p>
@@ -3926,7 +5147,7 @@ start explorer.exe</pre>
         <div>
           <p class="row-body">
             재부팅 직후에는 드라이브가 «연결 끊김»(탐색기에는 빨간 X)으로 보일 수 있습니다.
-            드라이브를 한 번 열면 비밀번호 없이 다시 연결됩니다. 연결 상태는 <code>Get-SmbMapping</code>으로 볼 수 있습니다.
+            드라이브를 한 번 열면 비밀번호 없이 다시 연결됩니다. 연결 상태는 <code>Get-SmbMapping</code>&#8288;으로 볼 수 있습니다.
           </p>
         </div>
       </li>
@@ -3935,8 +5156,8 @@ start explorer.exe</pre>
         <div>
           <p class="row-body">
             «로컬 장치 이름에 저장된 다른 네트워크 리소스에 대한 연결이 있습니다» — 이미 쓰는 드라이브 문자입니다. 다른 문자로 바꾸세요.<br>
-            «매개 변수가 틀립니다» — 명령에 <code>-SaveCredentials</code>를 넣지 마세요. 비밀번호 저장은 위 1번 <code>cmdkey</code>로 합니다.<br>
-            «네트워크 경로를 찾지 못했습니다» — 한 번 나왔다가 다시 하면 되는 경우가 있었습니다. 계속 나오면 <code>UDP 1443</code>이 막힌 망인지 확인하세요(아래 «회사망에서 막힐 때»).
+            «매개 변수가 틀립니다» — 명령에 <code>-SaveCredentials</code>&#8288;를 넣지 마세요. 비밀번호 저장은 위 1번 <code>cmdkey</code>&#8288;로 합니다.<br>
+            «네트워크 경로를 찾지 못했습니다» — 한 번 나왔다가 다시 하면 되는 경우가 있었습니다. 계속 나오면 <code>UDP 1443</code>&#8288;이 막힌 망인지 확인하세요(아래 «회사망에서 막힐 때»).
           </p>
         </div>
       </li>
@@ -3962,7 +5183,7 @@ start explorer.exe</pre>
         <p class="row-name">회사망에서 막힐 때</p>
         <div>
           <p class="row-body">
-            이 방식은 <code>UDP 1443</code>을 사용합니다.
+            이 방식은 <code>UDP 1443</code>&#8288;을 사용합니다.
             회사 네트워크에서 막혀 있으면 <a href="https://@@FILES_HOST@@/">Files</a>로 파일을 주고받으세요.
           </p>
         </div>
@@ -3972,10 +5193,10 @@ start explorer.exe</pre>
   </div>
 </section>
 </div>
-<div class="unit" data-sec="web-publish" data-group="proj"><p class="group-eyebrow"><span>5 · 웹 공개 · 프로젝트 서버</span> <small>약 12분</small></p><section class="stage" id="web-publish" aria-labelledby="web-publish-h">
+<div class="unit" data-sec="web-publish" data-group="proj"><p class="group-eyebrow"><span>5&nbsp;· 웹 공개&nbsp;· 프로젝트 서버</span> <small>약 12분</small></p><section class="stage" id="web-publish" aria-labelledby="web-publish-h">
   <div class="stage-head">
     <div>
-      <h3 id="web-publish-h">웹으로 공개하기 — 정적 · 서버 앱 · DB</h3>
+      <h3 id="web-publish-h">웹으로 공개하기 — 정적&nbsp;· 서버 앱&nbsp;· DB</h3>
       <p class="stage-lead">
         내가 만든 페이지나 앱을 인터넷 주소로 여는 방법입니다. <strong>한국 IP에서만</strong> 열리고, 관리자 승인은 필요 없습니다(규칙은 자동 검사).
         Agent에게 맡기면 아래 명령은 Agent가 실행하니, 터미널을 쓰지 않아도 됩니다.
@@ -3984,47 +5205,47 @@ start explorer.exe</pre>
   </div>
   <div class="stage-body">
     <ul class="destinations">
-      <li class="destination"><a href="#web-static">정적 웹페이지 (HTML · CSS · JS)</a><p>폴더만 만들면 최대 1분 안에 공개되고, 수정은 바로 반영됩니다.</p><span class="host">&lt;ID&gt;.@@DOMAIN@@/&lt;프로젝트&gt;/</span></li>
-      <li class="destination"><a href="#web-app">서버 앱 (Django · Flask · FastAPI · Node …)</a><p>앱을 띄우고 @@PFX@@-app publish 로 요청합니다.</p><span class="host">&lt;앱 이름&gt;.@@DOMAIN@@</span></li>
+      <li class="destination"><a href="#web-static">정적 웹페이지 (HTML&nbsp;· CSS&nbsp;· JS)</a><p>폴더만 만들면 최대 1분 안에 공개되고, 수정은 바로 반영됩니다.</p><span class="host">&lt;ID&gt;.@@DOMAIN@@/&lt;프로젝트&gt;/</span></li>
+      <li class="destination"><a href="#web-app">서버 앱 (Django&nbsp;· Flask&nbsp;· FastAPI&nbsp;· Node …)</a><p>앱을 띄우고 @@PFX@@-app publish 로 요청합니다.</p><span class="host">&lt;앱 이름&gt;.@@DOMAIN@@</span></li>
       <li class="destination"><a href="#web-db">내 PostgreSQL</a><p>서버 앱이 데이터를 저장할 때. 관리자가 발급합니다.</p><span class="host">@@PFX@@-app db</span></li>
-      <li class="destination"><a href="#project-access">그 밖의 서비스 · MCP · 사용자 지정 주소</a><p>관리자 요청 절차를 따릅니다.</p><span class="host">프로젝트 서버 사용</span></li>
+      <li class="destination"><a href="#project-access">그 밖의 서비스&nbsp;· MCP&nbsp;· 사용자 지정 주소</a><p>관리자 요청 절차를 따릅니다.</p><span class="host">프로젝트 서버 사용</span></li>
     </ul>
 
     <h4 class="sub section-block" id="web-static">정적 웹페이지 — 폴더만 만들면 공개</h4>
     <ul class="rows">
-      <li class="row"><p class="row-name">폴더 만들기</p><div><p class="row-body">작업공간(<code>/workspace</code>)에 <code>&lt;프로젝트&gt;/publish/</code> 폴더를 만들고 <code>index.html</code> 등을 넣습니다. 서버 앱 소스는 <code>app/</code>, 비밀·개인정보는 <code>.private/</code> 에 두며 <code>publish/</code> 에는 공개할 파일만 둡니다.</p></div></li>
+      <li class="row"><p class="row-name">폴더 만들기</p><div><p class="row-body">작업공간(<code>/workspace</code>)에 <code>&lt;프로젝트&gt;/publish/</code> 폴더를 만들고 <code>index.html</code> 등을 넣습니다. 서버 앱 소스는 <code>app/</code>, 비밀&#8288;·개인정보는 <code>.private/</code> 에 두며 <code>publish/</code> 에는 공개할 파일만 둡니다.</p></div></li>
       <li class="row"><p class="row-name">주소</p><div><p class="row-body">새 프로젝트 폴더는 최대 1분 안에 <code>https://&lt;ID&gt;.@@DOMAIN@@/&lt;프로젝트&gt;/</code> 로 열립니다. 이미 열린 프로젝트의 파일을 고치면 바로 반영되고, <code>publish/</code> 폴더를 지웠다 다시 만들면 다시 최대 1분이 걸립니다. 검색엔진에는 노출하지 않도록 표시됩니다.</p></div></li>
-      <li class="row"><p class="row-name">공용 페이지</p><div><p class="row-body">멤버가 함께 쓰는 <code>/shared/workspaces/&lt;프로젝트&gt;/publish/</code> 는 <code>https://@@PORTAL_HOST@@/&lt;프로젝트&gt;/</code> 로 열립니다(허용 IP 만). 관리자 승인 없이 규칙을 만족하면 공개되고 관리자는 사후에 확인합니다: 이름은 소문자로 시작하는 영문 소문자·숫자·하이픈 2~31자, 예약된 이름 제외, <code>publish/</code> 는 실제 폴더(링크 불가), 폴더 소유자가 현재 멤버, 공용 페이지는 최대 10개. 끄려면 <code>@@PFX@@-site off &lt;폴더&gt;</code>(또는 프로젝트 폴더에 <code>.publish-off</code>), 소유자 계정이 삭제되면 내려갑니다. 공용 폴더에는 비밀을 두지 않습니다(멤버 전원이 읽을 수 있습니다).</p></div></li>
+      <li class="row"><p class="row-name">공용 페이지</p><div><p class="row-body">멤버가 함께 쓰는 <code>/shared/workspaces/&lt;프로젝트&gt;/publish/</code> 는 <code>https://@@PORTAL_HOST@@/&lt;프로젝트&gt;/</code> 로 열립니다(허용 IP 만). 관리자 승인 없이 규칙을 만족하면 공개되고 관리자는 사후에 확인합니다: 이름은 소문자로 시작하는 영문 소문자&#8288;·숫자&#8288;·하이픈 2~31자, 예약된 이름 제외, <code>publish/</code> 는 실제 폴더(링크 불가), 폴더 소유자가 현재 멤버, 공용 페이지는 최대 10개. 끄려면 <code>@@PFX@@-site off &lt;폴더&gt;</code>(또는 프로젝트 폴더에 <code>.publish-off</code>), 소유자 계정이 삭제되면 내려갑니다. 공용 폴더에는 비밀을 두지 않습니다(멤버 전원이 읽을 수 있습니다).</p></div></li>
       <li class="row"><p class="row-name">Agent에게</p><div><p class="row-body">예: «kised 프로젝트 결과를 웹으로 공개해 줘». Agent는 공개하기 전에 무엇이 공개되는지 먼저 물어봅니다.</p></div></li>
-      <li class="row"><p class="row-name">주의</p><div><p class="row-body"><code>publish/</code> 에는 비밀번호·키·<code>.env</code>·개인정보·바로가기(링크)를 두지 않습니다. HTML 안의 경로는 상대경로(<code>css/a.css</code>)로 씁니다. <code>/css/a.css</code> 처럼 /로 시작하면 열리지 않습니다. <code>publish/</code> 폴더 자체를 바로가기(링크)로 만들면 공개되지 않고, 점(.)으로 시작하는 파일과 비밀처럼 보이는 이름(<code>.env</code> · <code>*.key</code> · <code>*secret*</code> · <code>*token*</code> · <code>*.sqlite</code> · <code>*.sql</code> 등)은 서버가 열어 주지 않습니다. 그래도 그런 파일은 두지 않습니다.</p></div></li>
-      <li class="row"><p class="row-name">점검·중지</p><div><p class="row-body"><code>@@PFX@@-site init &lt;프로젝트&gt;</code> 바로 공개(폴더 만들기와 같음) · <code>@@PFX@@-site check &lt;프로젝트&gt;</code> 공개 전 점검 · <code>@@PFX@@-site list</code> 공개 목록(내 것과 공용) · <code>@@PFX@@-site off &lt;프로젝트&gt;</code> 공개 중지 — 내 것인지 공용인지는 폴더 경로로 판별하므로 같은 이름이 둘 다 있으면 폴더 경로(<code>/shared/workspaces/&lt;프로젝트&gt;</code>)로 알려 줍니다</p></div></li>
+      <li class="row"><p class="row-name">주의</p><div><p class="row-body"><code>publish/</code> 에는 비밀번호&#8288;·키&#8288;·<code>.env</code>&#8288;·개인정보&#8288;·바로가기(링크)를 두지 않습니다. HTML 안의 경로는 상대경로(<code>css/a.css</code>)로 씁니다. <code>/css/a.css</code> 처럼 /로 시작하면 열리지 않습니다. <code>publish/</code> 폴더 자체를 바로가기(링크)로 만들면 공개되지 않고, 점(.)으로 시작하는 파일과 비밀처럼 보이는 이름(<code>.env</code>&nbsp;· <code>*.key</code>&nbsp;· <code>*secret*</code>&nbsp;· <code>*token*</code>&nbsp;· <code>*.sqlite</code>&nbsp;· <code>*.sql</code> 등)은 서버가 열어 주지 않습니다. 그래도 그런 파일은 두지 않습니다.</p></div></li>
+      <li class="row"><p class="row-name">점검&#8288;·중지</p><div><p class="row-body"><code>@@PFX@@-site init &lt;프로젝트&gt;</code> 바로 공개(폴더 만들기와 같음)&nbsp;· <code>@@PFX@@-site check &lt;프로젝트&gt;</code> 공개 전 점검&nbsp;· <code>@@PFX@@-site list</code> 공개 목록(내 것과 공용)&nbsp;· <code>@@PFX@@-site off &lt;프로젝트&gt;</code> 공개 중지 — 내 것인지 공용인지는 폴더 경로로 판별하므로 같은 이름이 둘 다 있으면 폴더 경로(<code>/shared/workspaces/&lt;프로젝트&gt;</code>)로 알려 줍니다</p></div></li>
     </ul>
 
     <h4 class="sub section-block" id="web-app">서버 앱 — @@PFX@@-app</h4>
     <p>Django 같은 서버 앱은 <strong>내 개발 컨테이너 안에서 실행</strong>하고, 주소만 열어 줍니다.</p>
     <ul class="rows">
-      <li class="row"><p class="row-name">파일 위치</p><div><p class="row-body">소스·가상환경은 <code>/workspace/&lt;프로젝트&gt;/app/</code>(앱이 여럿이면 <code>app/&lt;앱 이름&gt;/</code>, 가상환경은 <code>app/.venv</code>), 비밀·개인정보는 <code>/workspace/&lt;프로젝트&gt;/.private/</code> 에 둡니다. <code>publish/</code> 는 정적 페이지 전용이라 서버 앱은 쓰지 않습니다. 공용 프로젝트의 앱이라도 비밀은 <code>/shared</code> 가 아니라 앱을 공개하는 멤버의 개인 <code>.private/</code> 에 둡니다. 도구로 새로 만든 프로젝트에는 <code>.private/</code> 가 미리 들어 있고 다른 멤버는 접근하지 못합니다(직접 만든 폴더에는 없을 수 있으니 직접 만듭니다. 관리자의 프로젝트 폴더 접근은 도구를 고치는 0.5.4 전까지 제한될 수 있습니다).</p></div></li>
+      <li class="row"><p class="row-name">파일 위치</p><div><p class="row-body">소스&#8288;·가상환경은 <code>/workspace/&lt;프로젝트&gt;/app/</code>(앱이 여럿이면 <code>app/&lt;앱 이름&gt;/</code>, 가상환경은 <code>app/.venv</code>), 비밀&#8288;·개인정보는 <code>/workspace/&lt;프로젝트&gt;/.private/</code> 에 둡니다. <code>publish/</code> 는 정적 페이지 전용이라 서버 앱은 쓰지 않습니다. 공용 프로젝트의 앱이라도 비밀은 <code>/shared</code> 가 아니라 앱을 공개하는 멤버의 개인 <code>.private/</code> 에 둡니다. 도구로 새로 만든 프로젝트에는 <code>.private/</code> 가 미리 들어 있고 다른 멤버는 접근하지 못합니다(직접 만든 폴더에는 없을 수 있으니 직접 만듭니다. 관리자의 프로젝트 폴더 접근은 도구를 고치는 0.5.4 전까지 제한될 수 있습니다).</p></div></li>
       <li class="row"><p class="row-name">1. 맡기기</p><div><p class="row-body">Agent에게 «이 앱을 웹으로 공개해 줘»라고 합니다. Agent는 공개 전에 <strong>로그인 없이 누구나 볼 수 있는지</strong> 먼저 확인합니다.</p></div></li>
       <li class="row"><p class="row-name">2. 앱 실행</p><div><p class="row-body">앱은 내 포트(범위는 <code>@@PFX@@-app ports</code>)에서 <code>0.0.0.0</code> 으로 떠 있어야 합니다. 내 컨테이너 안(localhost)에서만 들으면 열리지 않습니다.</p></div></li>
       <li class="row"><p class="row-name">3. 공개 요청</p><div>
         <div class="cmd"><code class="cmd-text">@@PFX@@-app publish &lt;앱 이름&gt; &lt;포트&gt; --dir &lt;앱 폴더&gt; --start "&lt;시작 명령&gt;"</code><button class="copy" type="button">복사</button></div>
         <p class="row-body">1분 안에 <code>https://&lt;앱 이름&gt;.@@DOMAIN@@</code> 로 열립니다. 로그인이 필요하면 <code>--basic</code> 을, 기본 30일 대신 기간을 정하려면 <code>--days N</code>(최대 365)을 더합니다. 결과는 <code>@@PFX@@-app status &lt;앱 이름&gt;</code>. <code>--dir</code> 은 앱 소스 폴더(<code>/workspace/&lt;프로젝트&gt;/app</code> 아래)로, 서버가 앱과 프로젝트의 연결을 기록하고 <code>--start</code> 를 그 폴더에서 실행합니다. 생략하면 현재 폴더가 <code>app/</code> 아래일 때 그 폴더를 씁니다.</p></div></li>
-      <li class="row"><p class="row-name">규칙</p><div><p class="row-body">이름은 소문자로 시작하는 영문 소문자·숫자·하이픈 2~31자이고, 예약된 이름과 다른 멤버가 쓰는 이름은 쓸 수 없습니다. 멤버당 최대 5개, 기본 30일 뒤 만료(<code>@@PFX@@-app renew</code>, 최대 365일 — 만료 14일 전에 관리자에게 알림이 갑니다), 요청 본문 10MB 제한입니다. 오래 운영할 서비스는 관리자에게 «운영 앱» 지정(만료 없음)을 요청하세요. 어기면 거부 사유가 <code>@@PFX@@-app status</code> 에 나옵니다.</p></div></li>
-      <li class="row"><p class="row-name">관리</p><div><p class="row-body"><code>@@PFX@@-app list</code> 목록 · <code>@@PFX@@-app log &lt;앱 이름&gt;</code> 로그 · <code>@@PFX@@-app renew &lt;앱 이름&gt; [--days N]</code> 연장 · <code>@@PFX@@-app password &lt;앱 이름&gt;</code> <code>--basic</code> 로그인 정보 · <code>@@PFX@@-app off &lt;앱 이름&gt;</code> 중지(앱 프로세스는 직접 종료)</p></div></li>
+      <li class="row"><p class="row-name">규칙</p><div><p class="row-body">이름은 소문자로 시작하는 영문 소문자&#8288;·숫자&#8288;·하이픈 2~31자이고, 예약된 이름과 다른 멤버가 쓰는 이름은 쓸 수 없습니다. 멤버당 최대 5개, 기본 30일 뒤 만료(<code>@@PFX@@-app renew</code>, 최대 365일 — 만료 14일 전에 관리자에게 알림이 갑니다), 요청 본문 10MB 제한입니다. 오래 운영할 서비스는 관리자에게 «운영 앱» 지정(만료 없음)을 요청하세요. 어기면 거부 사유가 <code>@@PFX@@-app status</code> 에 나옵니다.</p></div></li>
+      <li class="row"><p class="row-name">관리</p><div><p class="row-body"><code>@@PFX@@-app list</code> 목록&nbsp;· <code>@@PFX@@-app log &lt;앱 이름&gt;</code> 로그&nbsp;· <code>@@PFX@@-app renew &lt;앱 이름&gt; [--days N]</code> 연장&nbsp;· <code>@@PFX@@-app password &lt;앱 이름&gt;</code> <code>--basic</code> 로그인 정보&nbsp;· <code>@@PFX@@-app off &lt;앱 이름&gt;</code> 중지(앱 프로세스는 직접 종료)</p></div></li>
       <li class="row"><p class="row-name">컨테이너가 다시 만들어지면</p><div><p class="row-body">앱 프로세스가 꺼집니다. <code>--start</code> 에 시작 명령을 등록해 두면 서버가 앱이 꺼져 있을 때 그 명령으로 다시 시작합니다.</p></div></li>
-      <li class="row"><p class="row-name">시작 골격</p><div><p class="row-body"><code>@@PFX@@-app template django|fastapi|node [폴더]</code> 로 공개용 설정이 들어 있는 시작 골격을 만듭니다(폴더를 생략하면 현재 프로젝트의 <code>app/</code>, 비밀 키·환경 파일은 프로젝트의 <code>.private/</code> 를 씁니다). Flask 등 다른 프레임워크도 포트와 시작 명령만 맞으면 됩니다.</p></div></li>
+      <li class="row"><p class="row-name">시작 골격</p><div><p class="row-body"><code>@@PFX@@-app template django|fastapi|node [폴더]</code> 로 공개용 설정이 들어 있는 시작 골격을 만듭니다(폴더를 생략하면 현재 프로젝트의 <code>app/</code>, 비밀 키&#8288;·환경 파일은 프로젝트의 <code>.private/</code> 를 씁니다). Flask 등 다른 프레임워크도 포트와 시작 명령만 맞으면 됩니다.</p></div></li>
     </ul>
     <div class="callout">
-      <p><strong>로그인이 없으면 한국 IP 누구나 접속합니다.</strong> 개발 서버(<code>runserver</code>·reload)와 디버그 모드는 공개하지 않습니다. 개인 정보나 관리자 화면이 있는 앱은 <code>--basic</code> 이나 앱 자체 로그인을 씁니다. Agent도 같은 규칙을 지침으로 받습니다.</p>
+      <p><strong>로그인이 없으면 한국 IP 누구나 접속합니다.</strong> 개발 서버(<code>runserver</code>&#8288;·reload)와 디버그 모드는 공개하지 않습니다. 개인 정보나 관리자 화면이 있는 앱은 <code>--basic</code> 이나 앱 자체 로그인을 씁니다. Agent도 같은 규칙을 지침으로 받습니다.</p>
     </div>
 
     <h4 class="sub section-block" id="web-db">내 PostgreSQL</h4>
     <ul class="rows">
       <li class="row"><p class="row-name">발급</p><div><p class="row-body"><strong>새 멤버는 계정을 만들 때 자동으로</strong> 발급됩니다. 기존 멤버는 관리자가 한 번 만들어 줍니다(이후 앱을 늘릴 때는 승인이 필요 없습니다). 발급되면 내 컨테이너의 <code>~/.pgpass</code> 에 접속 정보가 들어가며, 암호는 화면에 나오지 않고 Agent도 알 필요가 없습니다. 이미 DB가 있는 멤버는 접속 정보 재설정을 요청합니다.</p></div></li>
-      <li class="row"><p class="row-name">확인·연결</p><div><p class="row-body"><code>@@PFX@@-app db status</code> 로 연결을 확인하고(직접 SQL은 <code>@@PFX@@-app db psql</code>), <code>@@PFX@@-app db dsn</code> 이 알려 주는 호스트·DB·사용자 이름만 앱 설정에 씁니다. 암호는 <code>~/.pgpass</code> 에서 읽게 합니다(Django 시작 골격은 이미 그렇게 되어 있습니다).</p></div></li>
+      <li class="row"><p class="row-name">확인&#8288;·연결</p><div><p class="row-body"><code>@@PFX@@-app db status</code> 로 연결을 확인하고(직접 SQL은 <code>@@PFX@@-app db psql</code>), <code>@@PFX@@-app db dsn</code> 이 알려 주는 호스트&#8288;·DB&#8288;·사용자 이름만 앱 설정에 씁니다. 암호는 <code>~/.pgpass</code> 에서 읽게 합니다(Django 시작 골격은 이미 그렇게 되어 있습니다).</p></div></li>
       <li class="row"><p class="row-name">여러 앱이 쓸 때</p><div><p class="row-body">DB는 멤버당 하나(<code>&lt;ID&gt;_db</code>)이고, <strong>앱마다 스키마를 나눠</strong> 씁니다. <code>@@PFX@@-app db schema &lt;앱 이름&gt;</code> 으로 만들면 테이블 이름이 앱별로 따로라 겹치지 않습니다(예: <code>blog.users</code>, <code>shop.users</code>). 앱 설정에는 <code>DB_SCHEMA=&lt;앱 이름&gt;</code>(Django 시작 골격이 적용)이나 <code>search_path</code> 로 알려 줍니다. 앱은 모두 내 계정 하나로 접속하므로 권한까지 나뉘지는 않습니다(앱 전용 계정은 이후 단계).</p></div></li>
       <li class="row"><p class="row-name">백업</p><div><p class="row-body"><code>@@PFX@@-app db backup</code> 은 <code>/workspace/.db-backups</code> 에 최근 7개를 남깁니다. <strong>멤버 DB는 서버 백업에 포함되지 않습니다.</strong> 중요하면 이 백업을 따로 보관하세요.</p></div></li>
-      <li class="row"><p class="row-name">규칙</p><div><p class="row-body">연결은 20개까지, 내 DB 밖과 다른 멤버 DB에는 접속할 수 없습니다. 비밀번호는 코드·<code>.env</code>·compose·로그에 쓰지 않습니다.</p></div></li>
+      <li class="row"><p class="row-name">규칙</p><div><p class="row-body">연결은 20개까지, 내 DB 밖과 다른 멤버 DB에는 접속할 수 없습니다. 비밀번호는 코드&#8288;·<code>.env</code>&#8288;·compose&#8288;·로그에 쓰지 않습니다.</p></div></li>
     </ul>
   </div>
 </section>
@@ -4039,7 +5260,7 @@ start explorer.exe</pre>
 </div>
 
 <p class="phase-intro">
-  기존 회원도 새 프로젝트를 시작할 때 SSH·실행환경·PostgreSQL 범위를 관리자에게 요청할 수 있습니다.
+  기존 회원도 새 프로젝트를 시작할 때 SSH&#8288;·실행환경&#8288;·PostgreSQL 범위를 관리자에게 요청할 수 있습니다.
   회원 Agent는 멤버 계정의 권한만 사용하며 서버 전체 권한을 받지 않습니다.
 </p>
 
@@ -4051,8 +5272,8 @@ start explorer.exe</pre>
         이미 등록한 SHA 공개키로 접속합니다. Claude Code나 Codex가 작업할 때도 같은 멤버 계정으로 접속합니다.
       </p>
       <p class="row-body"><code>ssh -p @@SSH_PORT@@ &lt;내 ID&gt;@@@SSH_HOST@@</code></p>
-      <p class="row-body"><strong>개인키는 Agent·채팅·서버에 복사하지 않습니다.</strong> 키 추가·교체·폐기는 관리자에게 요청합니다.</p>
-      <p class="row-body">Agent의 SSH 명령·host key 확인·원격 파일 전송 예시는 <a href="/agent-project-brief.md">공통 작업 지침(MD)</a>를 먼저 읽습니다.</p>
+      <p class="row-body"><strong>개인키는 Agent&#8288;·채팅&#8288;·서버에 복사하지 않습니다.</strong> 키 추가&#8288;·교체&#8288;·폐기는 관리자에게 요청합니다.</p>
+      <p class="row-body">Agent의 SSH 명령&#8288;·host key 확인&#8288;·원격 파일 전송 예시는 <a href="/agent-project-brief.md">공통 작업 지침(MD)</a>를 먼저 읽습니다.</p>
     </div>
   </li>
   <li class="row">
@@ -4063,12 +5284,12 @@ start explorer.exe</pre>
         현재는 서버 전체 컨테이너 관리 권한이나 임의 서비스 실행 권한을 제공하지 않으며,
         멤버별 프로젝트 실행환경은 staging 검증을 완료했습니다. 다른 멤버는 별도 승인 후 적용합니다.
       </p>
-      <p class="row-body">여러 프로젝트를 운영할 수 있지만, 각 프로젝트의 작업공간·연결 주소·자원 한도는 관리자 승인 범위 안에 둡니다.</p>
-      <p class="row-body">운영용 host loopback port는 멤버가 임의 확정하지 않습니다. 요청서에 <code>loopback_port: admin-assigned</code>를 적으면 관리자가 충돌을 확인하고 host loopback 전용 포트를 배정합니다.</p>
+      <p class="row-body">여러 프로젝트를 운영할 수 있지만, 각 프로젝트의 작업공간&#8288;·연결 주소&#8288;·자원 한도는 관리자 승인 범위 안에 둡니다.</p>
+      <p class="row-body">운영용 host loopback port는 멤버가 임의 확정하지 않습니다. 요청서에 <code>loopback_port: admin-assigned</code>&#8288;를 적으면 관리자가 충돌을 확인하고 host loopback 전용 포트를 배정합니다.</p>
     </div>
   </li>
   <li class="row">
-    <p class="row-name">웹 페이지·서버 앱·내 DB</p>
+    <p class="row-name">웹 페이지&#8288;·서버 앱&#8288;·내 DB</p>
     <div>
       <p class="row-body">정적 페이지와 서버 앱 공개(<code>@@PFX@@-app</code>)는 관리자 요청 없이 위 절 <a href="#web-publish">«웹으로 공개하기»</a>의 방법으로 합니다. 내 PostgreSQL은 새 멤버라면 계정을 만들 때 자동으로 발급되고(기존 멤버는 관리자가 한 번), 그 뒤 앱을 늘릴 때는 승인이 필요 없습니다.</p>
     </div>
@@ -4077,29 +5298,29 @@ start explorer.exe</pre>
     <p class="row-name">공개 API/MCP — 관리자 승인</p>
     <div>
       <p class="row-body">
-        사용자 지정 주소나 상시 서비스처럼 위 방법으로 안 되는 공개는 멤버가 서버 설정을 직접 수정하지 않고 서비스명·연결 주소·health 경로·인증 방식을 제출합니다.
+        사용자 지정 주소나 상시 서비스처럼 위 방법으로 안 되는 공개는 멤버가 서버 설정을 직접 수정하지 않고 서비스명&#8288;·연결 주소&#8288;·health 경로&#8288;·인증 방식을 제출합니다.
         REST는 <code>@@API_HOST@@</code>, MCP는 <code>@@MCP_HOST@@</code> 경계를 사용합니다.
       </p>
-      <p class="row-body">Caddy 설정은 직접 바꾸지 않고 서비스명·경로·upstream·health·인증·만료일을 적은 요청서로 제출합니다.</p>
+      <p class="row-body">Caddy 설정은 직접 바꾸지 않고 서비스명&#8288;·경로&#8288;·upstream&#8288;·health&#8288;·인증&#8288;·만료일을 적은 요청서로 제출합니다.</p>
     </div>
   </li>
 </ul>
 
 <div class="callout">
   <p class="ttl">요청할 때 적을 것</p>
-  <p style="margin:0">프로젝트명 · 사용할 SSH 계정 · 필요한 DB 이름 · container port · loopback port(관리자 배정) · 외부 공개 여부 · health 경로</p>
+  <p style="margin:0">프로젝트명&nbsp;· 사용할 SSH 계정&nbsp;· 필요한 DB 이름&nbsp;· container port&nbsp;· loopback port(관리자 배정)&nbsp;· 외부 공개 여부&nbsp;· health 경로</p>
 </div>
 
 <div class="callout">
   <p class="ttl">Agent용 공통 작업 지침</p>
   <p style="margin:0 0 var(--space-3)"><a class="link-button" href="/agent-project-brief.md" download>Agent 작업 지침(MD) 다운로드</a></p>
   <p style="margin:0"><a class="link-button" href="/agent-project-template.zip" download>전체 프로젝트 템플릿 ZIP 다운로드</a></p>
-  <p style="margin:0">프로젝트를 시작하기 전에 <a href="https://@@PORTAL_HOST@@/agent-project-brief.md">Agent 프로젝트 작업 지침(MD)</a>를 읽히세요. 권한 경계·제출 파일·실행 명령·Caddy 요청 규칙을 한곳에 모아 둔 정본입니다.</p>
+  <p style="margin:0">프로젝트를 시작하기 전에 <a href="https://@@PORTAL_HOST@@/agent-project-brief.md">Agent 프로젝트 작업 지침(MD)</a>를 읽히세요. 권한 경계&#8288;·제출 파일&#8288;·실행 명령&#8288;·Caddy 요청 규칙을 한곳에 모아 둔 정본입니다.</p>
 </div>
 
 <div class="callout">
   <p class="ttl">프로젝트 전용 비밀값 — 멤버 소유 .env</p>
-  <p style="margin:0">멤버 rootless 프로젝트는 프로젝트 폴더의 <code>.env</code>를 <code>env_file</code>로 주입할 수 있습니다. <code>umask 077</code>로 만든 뒤 <code>chmod 600 .env</code>를 적용하고, <code>.gitignore</code>에 <code>.env</code>를 넣습니다. <code>.env.example</code>에는 변수명만 둡니다. Agent가 읽을 수 있으므로 Agent에게 보여도 되는 값만 넣고, 다른 회원·중앙 서비스 secret은 넣지 않습니다. 관리자 운영 서비스로 승격할 때는 관리자가 별도 secret 경로로 이전합니다. <strong>DB 비밀번호는 <code>.env</code>를 포함해 어떤 파일·compose·코드·문서·git·로그에도 두지 않고, <code>PGPASSWORD</code> 환경변수 또는 <code>~/.pgpass</code>(<code>chmod 600</code>)만 씁니다.</strong></p>
+  <p style="margin:0">멤버 rootless 프로젝트는 프로젝트 폴더의 <code>.env</code>&#8288;를 <code>env_file</code>&#8288;로 주입할 수 있습니다. <code>umask 077</code>&#8288;로 만든 뒤 <code>chmod 600 .env</code>&#8288;를 적용하고, <code>.gitignore</code>&#8288;에 <code>.env</code>&#8288;를 넣습니다. <code>.env.example</code>&#8288;에는 변수명만 둡니다. Agent가 읽을 수 있으므로 Agent에게 보여도 되는 값만 넣고, 다른 회원&#8288;·중앙 서비스 secret은 넣지 않습니다. 관리자 운영 서비스로 승격할 때는 관리자가 별도 secret 경로로 이전합니다. <strong>DB 비밀번호는 <code>.env</code>&#8288;를 포함해 어떤 파일&#8288;·compose&#8288;·코드&#8288;·문서&#8288;·git&#8288;·로그에도 두지 않고, <code>PGPASSWORD</code> 환경변수 또는 <code>~/.pgpass</code>(<code>chmod 600</code>)만 씁니다.</strong></p>
 </div>
 
 <div class="callout project-types">
@@ -4117,16 +5338,16 @@ start explorer.exe</pre>
     <table class="project-type-table">
       <thead><tr><th>유형</th><th>필수</th><th>조건부</th></tr></thead>
       <tbody>
-        <tr data-ptype="container"><th scope="row">컨테이너만</th><td>기본 3문서 · <code>compose.member.yml</code></td><td>DB · MCP · RAG · Caddy</td></tr>
-        <tr data-ptype="db"><th scope="row">DB만</th><td>기본 3문서 · DB 요청 · <code>REQUEST/</code></td><td>compose · MCP · RAG · Caddy</td></tr>
-        <tr data-ptype="mcp"><th scope="row">MCP 서버</th><td>기본 3문서 · compose · MCP · 서비스 요청 · <code>REQUEST/</code></td><td>Caddy 요청</td></tr>
-        <tr data-ptype="rag"><th scope="row">RAG 시스템</th><td>기본 3문서 · <code>rag/</code> · DB 요청 · <code>REQUEST/</code></td><td>compose · MCP · Caddy</td></tr>
-        <tr data-ptype="publish"><th scope="row">공개 publish만</th><td>기본 3문서 · Caddy 요청 · <code>REQUEST/</code></td><td>compose · DB · MCP · RAG</td></tr>
+        <tr data-ptype="container"><th scope="row">컨테이너만</th><td>기본 3문서&nbsp;· <code>compose.member.yml</code></td><td>DB&nbsp;· MCP&nbsp;· RAG&nbsp;· Caddy</td></tr>
+        <tr data-ptype="db"><th scope="row">DB만</th><td>기본 3문서&nbsp;· DB 요청&nbsp;· <code>REQUEST/</code></td><td>compose&nbsp;· MCP&nbsp;· RAG&nbsp;· Caddy</td></tr>
+        <tr data-ptype="mcp"><th scope="row">MCP 서버</th><td>기본 3문서&nbsp;· compose&nbsp;· MCP&nbsp;· 서비스 요청&nbsp;· <code>REQUEST/</code></td><td>Caddy 요청</td></tr>
+        <tr data-ptype="rag"><th scope="row">RAG 시스템</th><td>기본 3문서&nbsp;· <code>rag/</code>&nbsp;· DB 요청&nbsp;· <code>REQUEST/</code></td><td>compose&nbsp;· MCP&nbsp;· Caddy</td></tr>
+        <tr data-ptype="publish"><th scope="row">공개 publish만</th><td>기본 3문서&nbsp;· Caddy 요청&nbsp;· <code>REQUEST/</code></td><td>compose&nbsp;· DB&nbsp;· MCP&nbsp;· RAG</td></tr>
         <tr data-ptype="internal"><th scope="row">내부 작업만</th><td>기본 3문서</td><td>나머지 모두 선택</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin:var(--space-3) 0 0">DB·MCP·RAG·외부 공개가 없는 단순 프로젝트는 필요한 항목만 제출합니다. Caddy와 DNS는 공개가 필요한 경우에만 관리자 승인으로 진행합니다. 관리자에게 부탁할 일(DB·서비스 등록·인터넷 공개)이 있는 유형은 요청 내용을 <code>REQUEST/</code> 문서로도 남기고, 부탁할 일이 없는 컨테이너만·내부 작업만은 <code>REQUEST/</code>가 필요 없습니다.</p>
+  <p style="margin:var(--space-3) 0 0">DB&#8288;·MCP&#8288;·RAG&#8288;·외부 공개가 없는 단순 프로젝트는 필요한 항목만 제출합니다. Caddy와 DNS는 공개가 필요한 경우에만 관리자 승인으로 진행합니다. 관리자에게 부탁할 일(DB&#8288;·서비스 등록&#8288;·인터넷 공개)이 있는 유형은 요청 내용을 <code>REQUEST/</code> 문서로도 남기고, 부탁할 일이 없는 컨테이너만&#8288;·내부 작업만은 <code>REQUEST/</code>&#8288;가 필요 없습니다.</p>
 </div>
 
 </div>
@@ -4137,7 +5358,7 @@ start explorer.exe</pre>
 
 <p class="phase-intro">
   Agent에게 먼저 프로젝트 폴더를 읽고 아래 제출 패키지를 만들게 하세요.
-  Agent는 코드를 작성·검증할 수 있지만 서버 권한을 늘리거나 Caddy를 직접 바꾸지는 않습니다.
+  Agent는 코드를 작성&#8288;·검증할 수 있지만 서버 권한을 늘리거나 Caddy를 직접 바꾸지는 않습니다.
 </p>
 
 <div class="callout">
@@ -4162,19 +5383,19 @@ start explorer.exe</pre>
 <ul class="rows">
   <li class="row">
     <p class="row-name">PROJECT.md에 적을 것</p>
-    <div><p class="row-body">프로젝트명·owner·목적·처리 데이터·민감정보 여부·private/public 구분·예상 사용자·삭제 정책</p></div>
+    <div><p class="row-body">프로젝트명&#8288;·owner&#8288;·목적&#8288;·처리 데이터&#8288;·민감정보 여부&#8288;·private/public 구분&#8288;·예상 사용자&#8288;·삭제 정책</p></div>
   </li>
   <li class="row">
     <p class="row-name">service-request.yaml에 적을 것</p>
-    <div><p class="row-body">서비스명·owner·이미지(digest 포함)·container port·<code>loopback_port: admin-assigned</code>(그대로 둠)·health 경로·외부 공개 여부·사유를 적습니다. 임시 서비스면 만료일(선택). CPU/RAM/PID 요구량은 이 파일이 아니라 <code>OPERATIONS.md</code>에 적습니다.</p></div>
+    <div><p class="row-body">서비스명&#8288;·owner&#8288;·이미지(digest 포함)&#8288;·container port&#8288;·<code>loopback_port: admin-assigned</code>(그대로 둠)&#8288;·health 경로&#8288;·외부 공개 여부&#8288;·사유를 적습니다. 임시 서비스면 만료일(선택). CPU/RAM/PID 요구량은 이 파일이 아니라 <code>OPERATIONS.md</code>&#8288;에 적습니다.</p></div>
   </li>
   <li class="row">
     <p class="row-name">caddy-request.yaml에 적을 것</p>
-    <div><p class="row-body">hostname·path(<code>/member/&lt;ID&gt;/</code>로 시작)·loopback upstream(<code>http://127.0.0.1:&lt;포트&gt;</code>)·인증 방식·요청 사유·만료일(오늘 이후 날짜)을 적고, quota는 선택입니다. 값에 token·secret·password·private key 단어가 들어가면 검증이 거부합니다. health 경로는 service-request.yaml의 <code>health_path</code>에 적습니다.</p></div>
+    <div><p class="row-body">hostname&#8288;·path(<code>/member/&lt;ID&gt;/</code>&#8288;로 시작)&#8288;·loopback upstream(<code>http://127.0.0.1:&lt;포트&gt;</code>)&#8288;·인증 방식&#8288;·요청 사유&#8288;·만료일(오늘 이후 날짜)을 적고, quota는 선택입니다. 값에 token&#8288;·secret&#8288;·password&#8288;·private key 단어가 들어가면 검증이 거부합니다. health 경로는 service-request.yaml의 <code>health_path</code>&#8288;에 적습니다.</p></div>
   </li>
   <li class="row">
     <p class="row-name">REQUEST/에 적을 것</p>
-    <div><p class="row-body">관리자에게 부탁할 일이 있을 때만 <code>REQUEST/README.md</code>(요청 목록과 상태: 대기·전달됨·적용됨·거절)와 요청 1건당 문서 1개 <code>REQUEST/YYYY-MM-DD-&lt;주제&gt;.md</code>를 둡니다. 문서에는 무엇을·왜·필요한 것(host loopback 포트 배정은 «포트 배정 요청»으로)·만료 또는 삭제 기준·관련 파일·관리자 답변(날짜와 함께, 배정된 포트 포함)·상태를 적습니다. 요청은 관리자에게 별도 메시지로도 전달하고, 메시지에는 <code>REQUEST/</code> 문서 경로만 알려 줍니다. secret·키·토큰·비밀번호·<code>.env</code> 값은 쓰지 않습니다. 예전처럼 프로젝트 루트에 <code>REQUEST-*.md</code>를 쓰던 경우에도 새 요청부터 <code>REQUEST/</code>에 쓰면 되고, 기존 문서는 편할 때 옮겨도 됩니다.</p></div>
+    <div><p class="row-body">관리자에게 부탁할 일이 있을 때만 <code>REQUEST/README.md</code>(요청 목록과 상태: 대기&#8288;·전달됨&#8288;·적용됨&#8288;·거절)와 요청 1건당 문서 1개 <code>REQUEST/YYYY-MM-DD-&lt;주제&gt;.md</code>&#8288;를 둡니다. 문서에는 무엇을&#8288;·왜&#8288;·필요한 것(host loopback 포트 배정은 «포트 배정 요청»으로)&#8288;·만료 또는 삭제 기준&#8288;·관련 파일&#8288;·관리자 답변(날짜와 함께, 배정된 포트 포함)&#8288;·상태를 적습니다. 요청은 관리자에게 별도 메시지로도 전달하고, 메시지에는 <code>REQUEST/</code> 문서 경로만 알려 줍니다. secret&#8288;·키&#8288;·토큰&#8288;·비밀번호&#8288;·<code>.env</code> 값은 쓰지 않습니다. 예전처럼 프로젝트 루트에 <code>REQUEST-*.md</code>&#8288;를 쓰던 경우에도 새 요청부터 <code>REQUEST/</code>&#8288;에 쓰면 되고, 기존 문서는 편할 때 옮겨도 됩니다.</p></div>
   </li>
   <li class="row">
     <p class="row-name">Agent에게 처음 보낼 문장</p>
@@ -4190,7 +5411,7 @@ PROJECT.md, ARCHITECTURE.md, OPERATIONS.md를 작성하고
 <div class="callout">
   <p class="ttl">복사해서 시작하는 최소 예시</p>
   <details class="fold">
-    <summary>PROJECT.md · ARCHITECTURE.md · OPERATIONS.md · 요청서 예시</summary>
+    <summary>PROJECT.md&nbsp;· ARCHITECTURE.md&nbsp;· OPERATIONS.md&nbsp;· 요청서 예시</summary>
     <div class="fold-body">
       <p><code>PROJECT.md</code></p>
       <pre class="pre-block"><code># 예시 서비스
@@ -4246,13 +5467,13 @@ auth: bearer
 quota: application-enforced   # (선택) helper 는 읽지 않음 · 관리자 검토용
 expires_at: &lt;YYYY-MM-DD&gt;
 reason: canary 검증</code></pre>
-      <p><strong>예시의 <code>&lt;…&gt;</code>와 날짜는 실제 값으로 바꾸고, token·secret·password·private key 단어는 어느 값(<code>reason</code> 포함)에도 쓰지 않습니다.</strong> caddy 요청서는 제출 전에 <code>@@PFX@@-caddy-request validate deploy/caddy-request.yaml</code>로 형식을 확인합니다. <code>path</code>는 <code>/member/&lt;ID&gt;/</code>로 시작해야 하며, 관리자 전용 공개 경로는 이 요청서로 만들 수 없습니다.</p>
-      <p><strong>현재 검증된 명령:</strong> <code>@@PFX@@-member-setup</code>과 <code>@@PFX@@-project-build/up/status/logs/down</code>은 staging 검증에서 통과했습니다. 멤버는 승인된 자기 프로젝트 범위에서만 실행하고, Caddy는 요청서 제출만 합니다. <code>--apply</code>는 관리자 import/reload gate 전까지 차단됩니다.</p>
+      <p><strong>예시의 <code>&lt;…&gt;</code>&#8288;와 날짜는 실제 값으로 바꾸고, token&#8288;·secret&#8288;·password&#8288;·private key 단어는 어느 값(<code>reason</code> 포함)에도 쓰지 않습니다.</strong> caddy 요청서는 제출 전에 <code>@@PFX@@-caddy-request validate deploy/caddy-request.yaml</code>&#8288;로 형식을 확인합니다. <code>path</code>&#8288;는 <code>/member/&lt;ID&gt;/</code>&#8288;로 시작해야 하며, 관리자 전용 공개 경로는 이 요청서로 만들 수 없습니다.</p>
+      <p><strong>현재 검증된 명령:</strong> <code>@@PFX@@-member-setup</code>&#8288;과 <code>@@PFX@@-project-build/up/status/logs/down</code>&#8288;은 staging 검증에서 통과했습니다. 멤버는 승인된 자기 프로젝트 범위에서만 실행하고, Caddy는 요청서 제출만 합니다. <code>--apply</code>&#8288;는 관리자 import/reload gate 전까지 차단됩니다.</p>
     </div>
   </details>
 </div>
 </div>
-<div class="unit" data-sec="trouble" data-group="help"><p class="group-eyebrow"><span>6 · 문제 해결·안전</span> <small>약 7분</small></p><div class="phase" id="trouble">
+<div class="unit" data-sec="trouble" data-group="help"><p class="group-eyebrow"><span>6&nbsp;· 문제 해결&#8288;·안전</span> <small>약 7분</small></p><div class="phase" id="trouble">
   <h2>잘 안 될 때</h2>
   <a class="phase-top" href="#main">↑ 맨 위</a>
 </div>
@@ -4273,7 +5494,7 @@ reason: canary 검증</code></pre>
 
 <p class="phase-intro section-block" data-track="terminal">
   위 항목이 모두 그대로 나오면 개발환경 안에 정상적으로 들어와 있는 것입니다.
-  <code>@@PFX_UP@@_DEV</code>는 개인 개발환경으로 제대로 진입했는지 빠르게 확인하는
+  <code>@@PFX_UP@@_DEV</code>&#8288;는 개인 개발환경으로 제대로 진입했는지 빠르게 확인하는
   <strong>환경 표시값</strong>입니다. 보안 경계를 판정하는 값은 아니며,
   권한이나 접근 범위를 이 값으로 판단하지 않습니다.
 </p>
@@ -4287,7 +5508,7 @@ reason: canary 검증</code></pre>
         Agent 도구는 개인 개발환경 안에만 설치되어 있습니다.
       </p>
       <p class="row-body">
-        <code>echo "$@@PFX_UP@@_DEV"</code>가 비어 있고 <code>pwd</code>도 <code>/workspace</code>가
+        <code>echo "$@@PFX_UP@@_DEV"</code>&#8288;가 비어 있고 <code>pwd</code>&#8288;도 <code>/workspace</code>&#8288;가
         아니라면 개발환경 밖입니다. 일단 <strong>로그아웃 후 다시 접속</strong>해 보고,
         그래도 같으면 관리자에게 문의하세요. 정상적인 회원 계정은 로그인하면 자동으로 들어갑니다.
       </p>
@@ -4306,11 +5527,11 @@ reason: canary 검증</code></pre>
     <p class="row-name">키를 등록했는데 비밀번호를 계속 물어봄</p>
     <div>
       <p class="row-body">
-        등록한 것이 <code>.pub</code> 공개키가 맞는지, <code>config</code>의 <code>IdentityFile</code>이
+        등록한 것이 <code>.pub</code> 공개키가 맞는지, <code>config</code>&#8288;의 <code>IdentityFile</code>&#8288;이
         실제 키 파일을 가리키는지 확인합니다. <a href="#s04">04단계</a>의 지문으로 어떤 키인지 대조할 수 있습니다.
       </p>
       <p class="row-body">
-        서버에 실제로 등록된 키는 <code>@@PFX@@-ssh-key-list</code>로 확인할 수 있습니다.
+        서버에 실제로 등록된 키는 <code>@@PFX@@-ssh-key-list</code>&#8288;로 확인할 수 있습니다.
       </p>
     </div>
   </li>
@@ -4319,11 +5540,11 @@ reason: canary 검증</code></pre>
     <div>
       <p class="row-body">
         연결 링크가 만료되었거나 잘못 붙여 넣었을 수 있습니다.
-        <code>@@PFX@@-paseo-pair</code>로 현재 pairing 링크를 다시 확인하세요.
+        <code>@@PFX@@-paseo-pair</code>&#8288;로 현재 pairing 링크를 다시 확인하세요.
       </p>
       <p class="row-body">
         링크는 손으로 입력하지 말고 복사해서 붙여 넣고, 잘린 부분이 없는지 확인하세요.
-        QR도 <code>@@PFX@@-paseo-pair</code>에서 다시 볼 수 있습니다.
+        QR도 <code>@@PFX@@-paseo-pair</code>&#8288;에서 다시 볼 수 있습니다.
       </p>
     </div>
   </li>
@@ -4351,13 +5572,13 @@ reason: canary 검증</code></pre>
     <li>API key</li>
     <li>token</li>
     <li>webhook 주소</li>
-    <li>Paseo pairing URL · QR (<a href="#paseo">터미널 없이 쓰기</a>)</li>
+    <li>Paseo pairing URL&nbsp;· QR (<a href="#paseo">터미널 없이 쓰기</a>)</li>
     <li>Paseo 직접 연결 암호 (<a href="#paseo-download">파일 다운로드 켜기</a>)</li>
     <li>그 밖의 모든 credential</li>
   </ul>
   <p class="muted">
     Paseo pairing URL을 가진 사람은 내 Agent를 조작할 수 있습니다. 비밀번호와 같게 취급하세요.
-    다시 필요할 때는 누구에게도 공유를 부탁하지 말고 <code>@@PFX@@-paseo-pair</code>로 직접 확인하세요.
+    다시 필요할 때는 누구에게도 공유를 부탁하지 말고 <code>@@PFX@@-paseo-pair</code>&#8288;로 직접 확인하세요.
   </p>
 
   <h4 class="sub section-block">비밀번호는 하나입니다</h4>
@@ -4375,7 +5596,7 @@ reason: canary 검증</code></pre>
       <p class="row-name">변경 이후</p>
       <div>
         <p class="row-body">
-          바꾼 비밀번호 하나를 SSH · <a href="#s10">Files</a> · Windows 네트워크 드라이브에
+          바꾼 비밀번호 하나를 SSH&nbsp;· <a href="#s10">Files</a> · Windows 네트워크 드라이브에
           공통으로 사용합니다. SSH에서 바꾸면 나머지도 자동으로 같은 값이 됩니다.
         </p>
       </div>
@@ -4401,11 +5622,11 @@ reason: canary 검증</code></pre>
   </ul>
   <h4 class="sub section-block">서버에 등록하는 것은 하나뿐입니다.</h4>
   <ul class="keep">
-    <li>SSH 공개키 (<code>id_ed25519.pub</code> — <code>.pub</code>으로 끝나는 파일)</li>
+    <li>SSH 공개키 (<code>id_ed25519.pub</code> — <code>.pub</code>&#8288;으로 끝나는 파일)</li>
   </ul>
   <p class="section-block">
-    쉽게 구분하는 법: <strong>이름이 <code>.pub</code>으로 끝나면 남에게 줘도 되는 파일</strong>,
-    <strong><code>.pub</code>이 없으면 절대 주면 안 되는 파일</strong>입니다.
+    쉽게 구분하는 법: <strong>이름이 <code>.pub</code>&#8288;으로 끝나면 남에게 줘도 되는 파일</strong>,
+    <strong><code>.pub</code>&#8288;이 없으면 절대 주면 안 되는 파일</strong>입니다.
     개인키가 유출된 것 같으면 새 키를 만들고 관리자에게 알리세요.
   </p>
 </div>
@@ -4424,10 +5645,10 @@ reason: canary 검증</code></pre>
 </p>
 
 <details class="ref-details ref-wide" data-track="terminal" id="tmux">
-  <summary>tmux 다루기 — 세션 조회 · 재접속 · 종료 · 단축키</summary>
+  <summary>tmux 다루기 — 세션 조회&nbsp;· 재접속&nbsp;· 종료&nbsp;· 단축키</summary>
   <div class="ref-body">
     <p class="cmd-lead">
-      <code>tmx</code>가 만드는 작업 화면은 tmux 세션입니다. 세션을 찾고, 다시 붙고, 정리하는 방법입니다.
+      <code>tmx</code>&#8288;가 만드는 작업 화면은 tmux 세션입니다. 세션을 찾고, 다시 붙고, 정리하는 방법입니다.
     </p>
 
     <ul class="tasks">
@@ -4439,7 +5660,7 @@ reason: canary 검증</code></pre>
         <div>
           <p class="task-note">
             지금 서버에 살아 있는 내 세션을 모두 보여 줍니다.
-            <code>p-</code>는 개인 프로젝트, <code>s-</code>는 공유 프로젝트, <code>w-</code>는 공유 Git 작업 영역입니다.
+            <code>p-</code>&#8288;는 개인 프로젝트, <code>s-</code>&#8288;는 공유 프로젝트, <code>w-</code>&#8288;는 공유 Git 작업 영역입니다.
           </p>
         </div>
       </li>
@@ -4450,7 +5671,7 @@ reason: canary 검증</code></pre>
         </div>
         <div>
           <p class="task-note">
-            프로젝트 작업 화면이라면 <code>tmx &lt;project&gt;</code>로도 똑같이 돌아옵니다.
+            프로젝트 작업 화면이라면 <code>tmx &lt;project&gt;</code>&#8288;로도 똑같이 돌아옵니다.
             그쪽이 더 간단합니다.
           </p>
         </div>
@@ -4476,7 +5697,7 @@ reason: canary 검증</code></pre>
             그 세션에서 돌아가던 작업이 <strong>모두 중단</strong>됩니다. 되돌릴 수 없습니다.
           </p>
           <p class="task-note">
-            파일은 <code>/workspace</code>에 그대로 남습니다. 사라지는 것은 실행 중이던 프로세스입니다.
+            파일은 <code>/workspace</code>&#8288;에 그대로 남습니다. 사라지는 것은 실행 중이던 프로세스입니다.
           </p>
         </div>
       </li>
@@ -4493,28 +5714,28 @@ reason: canary 검증</code></pre>
       <li><kbd>c</kbd><span class="want">새 창 (현재 폴더에서 시작)</span></li>
       <li><kbd>|</kbd><span class="want">화면 세로로 나누기</span></li>
       <li><kbd>-</kbd><span class="want">화면 가로로 나누기</span></li>
-      <li><kbd>[</kbd><span class="want">스크롤 · 복사 모드 (나올 때 q)</span></li>
+      <li><kbd>[</kbd><span class="want">스크롤&nbsp;· 복사 모드 (나올 때 q)</span></li>
       <li><kbd>r</kbd><span class="want">tmux 설정 다시 읽기</span></li>
     </ul>
 
-    <h3 class="sub">화면이 이상할 때 · 그 밖의 설정</h3>
+    <h3 class="sub">화면이 이상할 때&nbsp;· 그 밖의 설정</h3>
       <div class="ref-flat">
       <dl class="ref-dl">
         <dt>마우스</dt>
         <dd>
-          마우스가 켜져 있어 스크롤과 창·분할 선택이 됩니다.
+          마우스가 켜져 있어 스크롤과 창&#8288;·분할 선택이 됩니다.
           터미널에서 텍스트를 드래그해 복사하려면 <kbd>Shift</kbd>를 누른 채 드래그하세요.
           복사한 내용을 넣을 때는 터미널의 붙여넣기 단축키(대부분 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>)를 사용하세요.
         </dd>
         <dt>스크롤이 안 될 때</dt>
         <dd>
-          <kbd>Ctrl</kbd>+<kbd>a</kbd> 다음 <kbd>[</kbd> 로 복사 모드에 들어가면 방향키·PageUp으로 이동할 수 있습니다.
+          <kbd>Ctrl</kbd>+<kbd>a</kbd> 다음 <kbd>[</kbd> 로 복사 모드에 들어가면 방향키&#8288;·PageUp으로 이동할 수 있습니다.
           <kbd>q</kbd> 로 빠져나옵니다. 지난 출력은 10만 줄까지 남습니다.
         </dd>
         <dt>아래쪽 상태 표시줄</dt>
         <dd>
           왼쪽은 세션 이름, 가운데는 창 목록(현재 창은 대괄호), 오른쪽은 호스트 이름과 시각입니다.
-          호스트 이름이 <code>dev-&lt;ID&gt;</code>면 내 개발환경 안입니다.
+          호스트 이름이 <code>dev-&lt;ID&gt;</code>&#8288;면 내 개발환경 안입니다.
         </dd>
         <dt>창 번호</dt>
         <dd>창과 분할 번호는 0이 아니라 <strong>1부터</strong> 시작합니다.</dd>
@@ -4533,7 +5754,7 @@ reason: canary 검증</code></pre>
     <p class="row-name">기반</p>
     <div>
       <p class="row-body">
-        Ubuntu 26.04 LTS · bash · tmux 3.6 · git 2.53.0
+        Ubuntu 26.04 LTS&nbsp;· bash&nbsp;· tmux 3.6&nbsp;· git 2.53.0
       </p>
     </div>
   </li>
@@ -4541,11 +5762,11 @@ reason: canary 검증</code></pre>
     <p class="row-name">런타임</p>
     <div>
       <p class="row-body">
-        Node.js v24.22.2 · Python 3.14.4 · pnpm 12.16.1 · Bun 1.4.4 · uv
+        Node.js v24.22.2&nbsp;· Python 3.14.4&nbsp;· pnpm 12.16.1&nbsp;· Bun 1.4.4&nbsp;· uv
       </p>
       <p class="row-body">
-        <code>pnpm</code>은 Corepack으로 미리 준비되어 있습니다.
-        <code>corepack enable</code>을 따로 실행하지 않아도 되고,
+        <code>pnpm</code>&#8288;은 Corepack으로 미리 준비되어 있습니다.
+        <code>corepack enable</code>&#8288;을 따로 실행하지 않아도 되고,
         모든 개발환경이 같은 버전을 씁니다.
       </p>
     </div>
@@ -4554,11 +5775,11 @@ reason: canary 검증</code></pre>
     <p class="row-name">문서 생성</p>
     <div>
       <p class="row-body">
-        <code>python-pptx</code> · <code>XlsxWriter</code> · <code>Pillow</code> · <code>lxml</code>
+        <code>python-pptx</code>&nbsp;· <code>XlsxWriter</code>&nbsp;· <code>Pillow</code>&nbsp;· <code>lxml</code>
       </p>
       <p class="row-body">
-        PPTX · XLSX · 이미지를 만드는 라이브러리가 기본으로 들어 있습니다.
-        따로 설치하지 않아도 <code>slides</code>·<code>mckinsey-pptx</code> 같은
+        PPTX&nbsp;· XLSX&nbsp;· 이미지를 만드는 라이브러리가 기본으로 들어 있습니다.
+        따로 설치하지 않아도 <code>slides</code>&#8288;·<code>mckinsey-pptx</code> 같은
         발표자료 Skill이 바로 동작합니다.
       </p>
     </div>
@@ -4567,7 +5788,7 @@ reason: canary 검증</code></pre>
     <p class="row-name">검색 도구</p>
     <div>
       <p class="row-body">
-        <code>rg</code> (ripgrep) · <code>fd</code> — 큰 저장소에서 <code>grep</code>·<code>find</code>보다 빠릅니다.
+        <code>rg</code> (ripgrep)&nbsp;· <code>fd</code> — 큰 저장소에서 <code>grep</code>&#8288;·<code>find</code>&#8288;보다 빠릅니다.
       </p>
     </div>
   </li>
@@ -4575,7 +5796,7 @@ reason: canary 검증</code></pre>
     <p class="row-name">AI Agent</p>
     <div>
       <p class="row-body">
-        <code>claude</code> · <code>codex</code> · <code>agy</code> · <code>paseo</code>
+        <code>claude</code>&nbsp;· <code>codex</code>&nbsp;· <code>agy</code>&nbsp;· <code>paseo</code>
       </p>
       <p class="row-body">
         Agent는 자주 업데이트되므로 이 페이지에 버전을 적어 두지 않습니다.
@@ -4592,10 +5813,10 @@ reason: canary 검증</code></pre>
 
 <p class="muted">
   Golden에 들어 있는 버전이 <strong>기준값</strong>입니다.
-  회원이 <code>~/.local/bin</code>에 직접 최신 버전을 설치해 두었다면
+  회원이 <code>~/.local/bin</code>&#8288;에 직접 최신 버전을 설치해 두었다면
   그 버전이 기준값보다 우선해서 실행될 수 있습니다. 의도한 것이라면 문제가 아닙니다.
-  지금 어떤 것이 실행되는지는 <code>command -v claude</code>처럼
-  <code>command -v</code>로 경로를 보면 알 수 있습니다.
+  지금 어떤 것이 실행되는지는 <code>command -v claude</code>&#8288;처럼
+  <code>command -v</code>&#8288;로 경로를 보면 알 수 있습니다.
 </p>
 
   </div>
@@ -4606,9 +5827,9 @@ reason: canary 검증</code></pre>
 </main>
 
 <footer>
-  @@BRAND@@ Member Portal · 공용 개발환경과 AI 도구를 회원이 쉽게 사용할 수 있도록 안내합니다.
+  @@BRAND@@ Member Portal&nbsp;· 공용 개발환경과 AI 도구를 회원이 쉽게 사용할 수 있도록 안내합니다.
   <br>회원 사용 안내의 기준점은 이 포털 <b>@@PORTAL_HOST@@</b>입니다.
-  <br>계정 · 권한 관련 문의는 @@BRAND@@ 관리자에게 하세요.
+  <br>계정&nbsp;· 권한 관련 문의는 @@BRAND@@ 관리자에게 하세요.
   <nav class="foot-links" aria-label="보조 링크"><a href="https://@@PORTAL_HOST@@/ops/">서비스 상태</a><a href="https://@@PORTAL_HOST@@/ops/">관리자 운영 참고</a></nav>
 </footer>
 
@@ -4616,7 +5837,100 @@ reason: canary 검증</code></pre>
 
 <script>
 
-{{SHARED_JS}}
+/* ==========================================================================
+   @@BRAND@@ shared helpers
+   This block is byte-identical on skills / tools.
+   ========================================================================== */
+
+/* Escape text for HTML interpolation. Not sufficient for URL contexts —
+   use safeUrl() for anything that lands in href/src. */
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+/* Allow only http(s) URLs into href. Blocks javascript:, data:, vbscript:
+   and any other scheme, including obfuscated casing and control characters.
+   Returns "" when the value is not a safe absolute-or-relative http(s) URL. */
+function safeUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (raw === "") return "";
+
+  let parsed;
+  try {
+    parsed = new URL(raw, window.location.origin);
+  } catch {
+    return "";
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  return parsed.href;
+}
+
+/* Format a registry date as a Korean date. Reads the calendar date straight
+   out of the ISO string so the displayed value matches the registry's own date
+   regardless of the viewer's timezone. Returns "" if unparseable. */
+function formatDate(value) {
+  const raw = String(value ?? "").trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (!match) return "";
+
+  const [, year, month, day] = match;
+  return `${year}. ${month}. ${day}`;
+}
+
+/* Registry copy uses "\u00b7" as a separator in two forms, spaceless
+   ("\uc791\uc131\u00b7\ubcc0\ud658\u00b7\ud3b8\uc9d1") and spaced ("Claude \u00b7 Codex"). A line must never
+   *begin* with it, and the two forms need different fixes. Measured in a real
+   render at 16 widths, not reasoned from UAX 14:
+
+   - spaceless: a word joiner before the separator removes the break
+     opportunity in front of it and keeps the one after it.
+   - spaced: the break opportunity *is* the space, and a joiner does not
+     remove it -- Chrome still broke "\uc791\uc131 \u00b7 \ubcc0\ud658" and ". Claude \u00b7 Codex" at
+     320 / 430 / 768 / 900px. Replacing that one space with a non-breaking
+     space does remove it, and leaves the break after the separator. This is
+     the same fix `tighten_separators()` applies to static copy at build time.
+
+   Both edits are invisible in the rendered string. Applied to registry prose
+   and list items only -- never to a command that a member may copy. */
+function bindSeparators(value) {
+  return String(value ?? "")
+    .replace(/ ([\u00b7\u30fb])/g, "\u00a0$1")
+    .replace(/([^\s])([\u00b7\u30fb])/g, "$1\u2060$2");
+}
+
+/* Copy text to the clipboard, with a fallback for non-secure contexts.
+   Resolves true on success. */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 /* Copy buttons. The markup ships them hidden; this script reveals them, so a
    member without JavaScript never meets a dead control. Text is written only

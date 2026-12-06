@@ -7,9 +7,17 @@ O=/opt/$PFX; D=$O/images/dev; VER=$(cat "$D/GOLDEN_VERSION" 2>/dev/null || cat "
 move_pointer(){ local P=$O/config/dev-container.env cur; cur=$(sed -n "s/^GOLDEN_IMAGE=$PFX-dev://p" "$P" 2>/dev/null)
   [ -n "$cur" ] && [ "$cur" != "$VER" ] && [ "$(printf '%s\n%s\n' "$cur" "$VER" | sort -V | tail -1)" = "$VER" ] || return 0
   sed -i "s|^GOLDEN_IMAGE=.*|GOLDEN_IMAGE=$IMG|" "$P" && echo "안내: Golden 포인터 $cur → $VER (되돌리려면 $P 의 GOLDEN_IMAGE 를 이전 값으로)"; }
+# 1.9.3: Golden 이미지에는 도메인이 구워진다(회원 도구의 주소·스킬 허브 portal.<도메인> 등). 같은 버전이면 다시 빌드하지 않으므로, 도메인을 바꾼 뒤에는
+# 회원이 쓰는 이미지(GOLDEN_IMAGE)가 옛 도메인일 수 있다 — 이미지 안 $PFX-site 의 DOM= 값을 보고 다르면 경고만 한다(자동 재빌드는 수십 분 걸리고 회원 갱신이 따라야 해서 하지 않는다).
+domain_check(){ local gi old; gi=$(sed -n 's/^GOLDEN_IMAGE=//p' "$O/config/dev-container.env" 2>/dev/null | tail -1); [ -n "$gi" ] || return 0
+  old=$(docker run --rm --pull never --network none --entrypoint sed "$gi" -n 's/.*; DOM=\([^;]*\);.*/\1/p' "/usr/local/bin/$PFX-site" 2>/dev/null | head -1)
+  [ -n "$old" ] && [ "$old" != "$DOMAIN" ] || return 0
+  echo "경고: 회원 개발환경 이미지($gi)에 옛 도메인($old)이 남아 있습니다 — 회원 도구·스킬 허브 주소가 옛 이름입니다"
+  if [ "$gi" = "$IMG" ]; then echo "경고: 다시 빌드: sudo env GOLDEN_REBUILD=1 python3 $KIT/bin/devmaru-install --config /etc/$PFX/site.env --yes --only 60 → 그다음 sudo $PFX-member-update-all --check · sudo $PFX-member-update-all"
+  else echo "경고: 승격한 이미지입니다 — sudo $PFX-golden rc 로 새로 빌드·검증하고 promote 한 뒤 sudo $PFX-member-update-all (docs/GOLDEN.md)"; fi; }
 echo "== Golden 이미지 빌드"
 if docker image inspect "$IMG" >/dev/null 2>&1 && [ "${GOLDEN_REBUILD:-0}" != 1 ]; then
-  echo "안내: 이미 있음 — $IMG (다시 빌드하려면 GOLDEN_REBUILD=1)"; move_pointer; echo "결과: 통과"; exit 0; fi
+  echo "안내: 이미 있음 — $IMG (다시 빌드하려면 GOLDEN_REBUILD=1)"; move_pointer; domain_check; echo "결과: 통과"; exit 0; fi
 echo "  > 1/2 업스트림 재료 내려받기(스킬·플러그인·agent-browser 등)"
 ( cd "$D" && bash ./fetch-upstream.sh ) || { echo "실패: 업스트림 재료 내려받기 실패"; echo "결과: 실패"; exit 1; }
 echo "  > 2/2 이미지 빌드 시작: $IMG (음성 모델 ${GOLDEN_VOICE:-0} · 사무 문서 도구 ${GOLDEN_OFFICE:-1}) — 처음에는 수십 분 걸립니다"
@@ -18,7 +26,7 @@ LOG=/var/log/$PFX-golden-build.log; : > "$LOG"
 trap 'kill $TICK 2>/dev/null' EXIT
 S=$SECONDS
 if DOCKER_BUILDKIT=1 docker build --progress=plain --build-arg "INSTALL_VOICE_MODELS=${GOLDEN_VOICE:-0}" --build-arg "INSTALL_OFFICE=${GOLDEN_OFFICE:-1}" -t "$IMG" "$D" >> "$LOG" 2>&1; then
-  echo "성공: Golden 이미지 $IMG ($((SECONDS-S))초, 로그 $LOG)"; move_pointer
+  echo "성공: Golden 이미지 $IMG ($((SECONDS-S))초, 로그 $LOG)"; move_pointer; domain_check
   echo "결과: 통과"
 else
   echo "실패: Golden 빌드 실패 — 마지막 줄:"; tail -n 15 "$LOG" | cut -c1-160 | sed 's/^/  > /'

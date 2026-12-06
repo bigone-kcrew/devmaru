@@ -39,6 +39,19 @@ N8N_RUNNERS_TASK_TIMEOUT=300
 N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES=2147483648
 N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES=5000
 X
+# 1.9.3: 도메인을 바꾸면 위 mk 는 기존 파일을 유지하므로 n8n 주소가 옛 이름으로 남는다 — 주소 세 키만 새 N8N_HOST 로 바꾼다(비밀·다른 키는 그대로).
+# 두 URL 은 옛 기본값(https://<옛 N8N_HOST>/)일 때만 바꾼다(직접 바꾼 값은 둔다). 재기동은 40 단계 compose up 이 env 변경을 보고 한다.
+# >>> n8n-host
+cur=$(sed -n 's/^N8N_HOST=//p' "$E/n8n.env" | tail -1)
+if [ -n "$cur" ] && [ "$cur" != "$N8N_HOST" ]; then
+  if [[ $cur =~ ^[A-Za-z0-9.-]+$ ]]; then
+    cp -p "$E/n8n.env" "$E/n8n.env.bak.$(date +%Y%m%d-%H%M%S)"
+    re=$(printf '%s' "$cur" | sed 's/\./\\./g')
+    sed -i -e "s|^N8N_HOST=.*|N8N_HOST=$N8N_HOST|" -e "s#^\(N8N_EDITOR_BASE_URL\|N8N_WEBHOOK_URL\)=https://$re/\$#\1=https://$N8N_HOST/#" "$E/n8n.env"
+    echo "안내: n8n 주소 $cur → $N8N_HOST (n8n.env 의 N8N_HOST·EDITOR_BASE_URL·WEBHOOK_URL, 이전 파일은 n8n.env.bak.*)"
+  else echo "경고: n8n.env 의 N8N_HOST 형식이 예상과 달라 바꾸지 않음 — 직접 확인: $E/n8n.env"; fi
+fi
+# <<< n8n-host
 fi
 if has kordoc; then mk "$E/kordoc.env" <<X
 KORDOC_API_KEY=$(gen)

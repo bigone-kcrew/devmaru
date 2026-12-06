@@ -55,6 +55,8 @@ sudo <접두어>-n8n-workflows install ops-notify --force    # 이미 있어도 
 
 `https://n8n.<도메인>/` 을 **관리자가 먼저** 열어 소유자(owner) 계정을 만드세요. 처음 여는 사람이 소유자가 됩니다.
 
+> **n8n 화면은 관리자 대역(`ADMIN_CIDRS`)에서만 열립니다**(1.9.3). 대역 밖에서는 403 이고, 외부 서비스가 부르는 운영 웹훅 `/webhook/*` 만 통과합니다. 설치 중 낯선 사람이 소유자 계정을 먼저 만들지 못하게 하려는 것입니다. 회원 등 다른 곳에서도 쓰려면 `/etc/<접두어>/site.env` 의 `ADMIN_CIDRS` 에 그 대역을 더하고 `sudo <접두어>-update` 를 실행하세요(이 값은 Cockpit·Uptime Kuma·SFTPGo 관리자 화면·방화벽 관리자 대역에도 같이 쓰입니다).
+
 > **암호화 키를 백업하세요.** n8n 에 저장한 자격증명은 `/opt/<접두어>/config/env/n8n.env` 의 `N8N_ENCRYPTION_KEY` 로 암호화됩니다. 잃으면 자격증명을 복원할 수 없습니다.
 
 ### 3. 자격증명 고르기
@@ -96,7 +98,8 @@ sudo <접두어>-n8n-workflows export ops-notify ./ops-notify.backup.json     # 
 
 ## 보안 메모
 
-- **웹훅 경로는 외부에서 막혀 있습니다.** `n8n.<도메인>` 이 공개되어 있어도 Caddy 가 `/webhook/<접두어>-member-onboarding*` 와 `/webhook/<접두어>-ops-notify*` 를 404 로 돌려보냅니다. 호출은 서버 안(`127.0.0.1:5678`)에서만 됩니다.
+- **n8n 화면은 관리자 대역(`ADMIN_CIDRS`)만.** 대역 밖에서는 `/webhook/*` 만 통과하고 나머지(편집 화면·`/rest`·공개 API `/api/v1`·`/form`·`/webhook-test`·`/webhook-waiting`)는 403 입니다. 넓히려면 `ADMIN_CIDRS` 에 대역을 더하고 update.
+- **회원 등록·알림 웹훅은 외부에서 막혀 있습니다.** 관리자 대역이라도 Caddy 가 `/webhook/<접두어>-member-onboarding*` 와 `/webhook/<접두어>-ops-notify*` 를 404 로 돌려보냅니다. 호출은 서버 안(`127.0.0.1:5678`)에서만 됩니다.
 - **토큰도 한 번 더 확인합니다.** 헤더(`X-Onboarding-Token` · `X-Token`)가 맞을 때만 동작하고, 틀리면 아무 일도 하지 않습니다(호출한 쪽에는 200 이 돌아가도 메일·알림은 나가지 않습니다).
 - **실행 기록에 비밀번호를 남기지 않도록** 템플릿은 성공한 실행 데이터를 저장하지 않게 설정되어 있습니다. 화면에서 이 설정을 바꾸면 초기 비밀번호가 기록에 남을 수 있습니다.
 - 템플릿에서 **파일을 읽는 경로**는 `/srv/<접두어>/onboarding` 뿐이며, n8n 컨테이너는 이 폴더를 **읽기 전용**으로만 봅니다.

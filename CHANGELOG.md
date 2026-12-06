@@ -8,6 +8,57 @@
 
 ---
 
+## 1.9.3 — 2026-12-06 — 새 설치 결함 수정(uid 1000 없는 환경 · db-policy · 설정 파일 따옴표) · 포털 페이지 조립
+
+> 맥(Apple Silicon)에서 Ubuntu 26.04 arm64 가상 머신(Lima)에 처음 설치해 보다가 드러난 결함입니다. 새 설치 결함 3건은 **이미 설치한 서버에는 영향이 없습니다**(그 단계는 이미 지났습니다). 다만 **포털 페이지 조립 결함은 모든 이전 릴리스에 있었으므로, 기존 서버도 `update` 뒤 포털이 정상 모양으로 바뀝니다.** 업데이트 뒤 회원 컨테이너를 다시 만들 필요는 없습니다(`member-update-all` 불필요).
+>
+> ⚠️ **동작이 바뀝니다:** n8n 은 `ADMIN_CIDRS`(관리자 대역) 밖에서 403 이 되고, SFTPGo 관리자 화면(`/web/admin*`)도 마찬가지입니다. 직원 PC 에서 n8n 을 쓰는 서버는 update 전에 그 대역을 `ADMIN_CIDRS` 에 더하세요(아래 «공개 인터넷 노출 면»).
+
+### 🐛 고친 것
+- **새 설치가 «uid 1000 사용자가 없는 서버» 에서 20단계(파일 배포)에서 멈추던 것**을 고쳤습니다. 1.8.3 에서 uid 1000 을 서비스 계정으로 선점하는 보안 수정을 넣으면서, `getent passwd 1000` 이 사용자 없음(종료 코드 2)일 때 `set -euo pipefail` 때문에 단계가 그 줄에서 끝났습니다. 일반 Ubuntu 서버는 첫 사용자가 uid 1000 이라 드러나지 않았고, Lima 가상 머신(사용자가 호스트 uid 를 따름)·일부 클라우드 이미지·uid 1000 을 지운 서버에서 새 설치가 항상 실패했습니다. 이제 사용자가 없으면 의도대로 `<접두어>-files` 계정이 uid 1000 을 선점합니다.
+- **`backup` 모듈 없이 설치하면 `<접두어>-db-policy.service` 가 매번 실패하던 것**을 고쳤습니다. 유닛의 `ReadWritePaths` 에 있는 `/srv/<접두어>/backups` 폴더가 없으면 `systemd` 가 시작 단계에서 `226/NAMESPACE` 로 실패하고 `doctor` 가 «실패한 systemd 유닛» 경고를 냈습니다. 경로 앞에 `-` 를 붙여 폴더가 없으면 무시합니다.
+- **설정 파일(`--config`)의 값에 공백이 있는데 따옴표가 없으면 첫 단어만 읽고 나머지를 조용히 버리던 것**을 오류로 바꿨습니다(예: `MODULES=postgres caddy golden` 이 `postgres` 로 읽혀 필수 모듈만 설치되고 `ADMIN_CIDRS` 도 잘림). 이제 줄 번호와 키 이름, `KEY="a b"` 형태 안내와 함께 설치를 멈춥니다. **사람이 새로 쓴 설정 파일에만 적용**하고, `update` 가 다시 읽는 설치된 `/etc/<접두어>/site.env` 는 예전처럼 읽어 옛 서버의 `update` 가 멈추지 않습니다. **공백이 있는 값은 따옴표로 감싸야 합니다.** 문서(`INSTALL.md` 의 «AI 에이전트에게 설치 맡기기»)에도 적었습니다.
+- **포털 페이지(`https://portal.<도메인>/` · Guide · Skills · Tools)가 조립되지 않은 채 배포되던 것**을 고쳤습니다. 화면에 `favicon`·`theme_init`·`nav` 같은 글자가 보이고 공통 CSS·JS·상단 메뉴가 빠져 있었습니다(HTML 에 `{{FAVICON}}`·`{{THEME_INIT}}`·`{{SHARED_CSS}}`·`{{NAV}}`·`{{SHARED_JS}}` 조각이 그대로 남음). 킷을 만들 때 조립 전 템플릿을 실으면서 조립 부품(공통 CSS·JS·메뉴 등)만 지웠기 때문이며, **공개된 모든 이전 릴리스에 있던 결함**입니다. 이제 킷을 만들 때 페이지를 완성본으로 조립해 싣습니다(Skills 페이지의 Superpowers 목록은 채우고, Core Skill 목록은 «개발환경에서 `ls /opt/<접두어>/skills` 로 확인» 안내로 대신합니다). **기존 서버는 `<접두어>-update` 뒤 포털이 정상으로 바뀝니다**(포털 배치 단계가 페이지를 새 완성본으로 덮어씁니다). 릴리스 점검(`check-release.sh`)에 조각이 남은 `.html` 을 막는 검사를 더했습니다.
+- **포털 Skills 페이지의 «Core Skill 24개» 가 22개로 바뀌었습니다.** 운영 서버의 개수(24)가 6곳(메타·요약·제목·본문)에 그대로 남아 있었고, 킷 Golden 의 Core 스킬은 22종입니다(`golden-check` 게이트·README·canary 와 같은 값). 6곳을 모두 같은 값으로 맞췄고 원문이 바뀌면 내보내기가 멈춥니다.
+
+### 공개 인터넷 노출 면 (1.9.3)
+
+- **n8n 은 관리자 대역만**: `n8n.<도메인>` 을 `ADMIN_CIDRS` 밖에서 열면 403. 대역 밖에서는 외부 서비스가 부르는 운영 웹훅 `/webhook/*` 만 통과한다(회원 등록·운영 알림 웹훅 `/webhook[-test]/<접두어>-member-onboarding*`·`ops-notify*` 의 404 는 그대로, 404 규칙이 먼저). n8n 은 처음 여는 사람이 소유자 계정을 만들므로, 설치 중(40 단계 기동 ~ 50 단계 Caddy 공개 ~ 60 단계 Golden 빌드) 낯선 사람이 선점할 수 있었다. 별도 키(`N8N_WEB_CIDRS`)는 두지 않았다 — 값을 채우는 50 단계·렌더러를 함께 바꿔야 해서다. 넓히려면 `ADMIN_CIDRS` 에 대역을 더하고 update(`docs/N8N.md`).
+- **SFTPGo 관리자 화면 `/web/admin*` 은 관리자 대역만**(대역 밖 403). 회원 화면 `/web/client`·API·SFTP 는 그대로. 설치기·도구는 `127.0.0.1:8080` 을 직접 불러 영향 없다.
+- **SFTPGo defender 켬**(`SFTPGO_COMMON__DEFENDER__ENABLED`, 임계값·차단 시간은 SFTPGo 기본값: 30분 안 점수 15 → 30분 차단). 웹 로그인 실패가 Caddy 를 거쳐 도커 게이트웨이 IP 하나로 세어져 웹 전체·도구 API 가 함께 막히지 않도록, 도커 내부망(사설 대역)에서 온 연결만 `X-Forwarded-For` 를 믿게 했다(`SFTPGO_HTTPD__BINDINGS__0__PROXY_ALLOWED`·`CLIENT_IP_PROXY_HEADER`). 풀기: 관리자 화면 차단 목록 또는 `docker restart sftpgo`(`docs/FIREWALL.md`).
+- **백업 경고**: 80 단계·`<접두어>-setup-check`·설치 끝 체크리스트가 «정기 타이머 꺼짐(기본)·회원 workspace 는 백업 대상 아님·저장소가 같은 서버 디스크» 를 경고한다. setup-check 는 타이머가 꺼져 있으면 ⚠(`backup_timer`), 범위는 ❔(`backup_scope`, 고정된 사실이라 사람 확인 항목). 타이머 기본값·doctor 판정은 바꾸지 않았다.
+- **포털 Guide**: 킷에 없는 `https://api.<도메인>/kordoc/` 를 외부에서 쓰라던 안내를 «이 서버에는 Kordoc 외부 공개 주소가 없다 — 개발환경 안에서 관리형 MCP·Core Skill 로 쓴다» 로 바꿨다(«Kordoc 외부 API» 절은 앵커만 남긴 짧은 안내).
+- **동작이 바뀌는 점**: n8n 을 쓰던 서버는 update 뒤 `ADMIN_CIDRS` 밖에서 n8n 화면·`/rest`·공개 API·`/form`·`/webhook-test`·`/webhook-waiting` 이 403 이 된다(회원 n8n 초대·회원 사용 포함). 필요한 대역을 `ADMIN_CIDRS` 에 더하고 update 하면 열린다(이 값은 Cockpit·Uptime Kuma·SFTPGo 관리자 화면·방화벽 관리자 대역에도 같이 쓰인다). SFTPGo 관리자 화면도 대역 밖에서 403. SFTPGo 컨테이너는 환경변수가 바뀌어 update 때 다시 만들어진다. 같은 공유기 뒤 여러 명이 비밀번호를 거듭 틀리면 그 IP 가 30분 막힐 수 있다.
+- **확인한 것**: `tests/exposure_193_test.sh`(렌더된 n8n·files 블록의 대역·404→403 순서·웹훅 예외, compose defender·프록시 변수, 체크리스트·80 단계·setup-check 가짜 root 의 백업 경고, Guide 문구·앵커, N8N.md 25건), 수정 전 트리에서 18건 실패(음성 대조). Caddy 문서로 «이름 있는 matcher 를 쓴 같은 지시어는 적힌 순서 유지»·«matcher 집합 안 줄은 AND» 확인. SFTPGo 문서로 defender 가 SFTP·HTTP 를 보호함, 환경변수 규칙(`SFTPGO_` + `__` 로 구조 탐색), `proxy_allowed`·`client_ip_proxy_header` 의미 확인.
+- **독립 검토 반영**: ① SFTPGo 관리자 토큰 발급 `/api/v2/token` 도 대역 밖 403(관리자 비밀번호 대입 시도 면 제거; 회원용 `/api/v2/user/token` 과 다른 경로라 영향 없음, 도구는 127.0.0.1:8080 직접 호출). ② `/srv/<접두어>/backups` 를 20 단계가 항상 만든다(backup 모듈 없이 설치하면 회원 DB 자동 정리가 매일 «덤프 실패 — 삭제하지 않음» 으로 실패하던 것; 데이터 손실은 없었음). ③ 설정 파일 오류 메시지가 비밀 키(`…PASSWORD`·`…TOKEN`·`…_URL` 등)의 값은 찍지 않는다. ④ Golden 도메인 확인이 이미지를 내려받지 않는다(`--pull never`).
+- **알려진 한계(이번에 고치지 않음)**: SFTPGo 가 `X-Forwarded-For` 를 믿는 범위가 사설 대역 전체(10/8·172.16/12·192.168/16)라, 같은 서버의 다른 컨테이너(n8n 워크플로 등)가 임의 IP 로 로그인 실패를 쌓아 관리자를 30분 차단할 수 있다(공개 인터넷에서는 위조 불가: Caddy 가 XFF 를 다시 쓰고 8080 은 127.0.0.1 게시). 설정 파일 값의 `#` 는 따옴표 없이 쓰면 주석으로 읽혀 잘린다(1.9.2 부터) — `#` 가 든 값은 따옴표로 감쌀 것. 백업 «타이머 꺼짐» 경고는 타이머를 켠 뒤에도 update 때 계속 나온다. 대역 밖에서는 n8n `/webhook-waiting`·`/form` 도 403 이다.
+- **확인 못 한 것**: 실제 `caddy validate`(샌드박스에 caddy 없음 — 텍스트 단언만), 실제 SFTPGo 컨테이너에서 defender 가 켜지고 웹 로그인 실패가 실제 접속 IP 로 세어지는지(도커 userland-proxy 경로의 출발 IP 포함), `SFTPGO_COMMON__DEFENDER__ENABLED` 이름은 문서 규칙에서 도출(문서에 이 변수 이름 자체는 없음).
+
+### 도메인을 바꿔 다시 적용할 때 옛 도메인이 남던 문제
+
+- **고친 것**: `DOMAIN` 을 바꿔 설치기를 다시 적용해도 회원 웹 블록(`sites.d`)·Paseo 직접 연결 블록(`members.d`)이 옛 이름으로 남아, Caddy 가 옛 이름으로 인증서를 계속 요청하던 문제(맥 VM 에서 sslip.io → acme 도메인 변경 때 확인). 50 단계가 끝에 도구가 만든 블록(첫 줄 표시) 중 주소가 지금 도메인이 아닌 것을 `<접두어>-site-caddy add` · `<접두어>-paseo-caddy add`(Paseo 락 아래)로 다시 쓰고, 앱 블록이 어긋나 있으면 `<접두어>-app-sync` 를 한 번 부른다.
+- **`--only` 주의**: 서버의 `<접두어>-site-caddy` 등에는 렌더할 때 `DOMAIN` 이 박혀 있어, 20 단계를 건너뛰고 `--only 30,50,60` 만 돌리면 블록이 바뀌지 않는다. 50 단계는 도구를 부른 뒤 주소를 다시 확인해 «성공» 대신 경고(전체 재적용 안내)를 낸다(x86 VM 실측으로 발견). 도메인을 바꿀 때는 `--only` 없이 전체를 다시 적용한다.
+- **n8n**: 30 단계가 `n8n.env` 의 `N8N_HOST` 가 지금 값과 다르면 `N8N_HOST` 와, 옛 기본값(`https://<옛 N8N_HOST>/`)인 `N8N_EDITOR_BASE_URL`·`N8N_WEBHOOK_URL` 만 바꾼다(비밀·다른 키 불변, `n8n.env.bak.<시각>` 백업). 재기동은 40 단계 compose up 에 맡긴다.
+- **Golden**: 60 단계가 회원이 쓰는 이미지(`GOLDEN_IMAGE`) 안 `<접두어>-site` 의 도메인을 읽어 다르면 경고와 재빌드 명령(킷 버전 이미지는 `GOLDEN_REBUILD=1 … --only 60`, 승격 이미지는 `golden rc`·`promote`)과 `member-update-all` 을 안내한다. 자동 재빌드는 하지 않는다.
+- **동작이 바뀌는 점**: 판단은 저장한 상태(옛 DOMAIN) 없이 파일 내용으로 한다 — `site.env` 를 먼저 고친 뒤 update 하거나 `--resume` 해도 동작한다. 같은 도메인이면 도구를 부르지 않는다. 도구 실패는 경고(회원 ID·수동 명령)만 남기고 설치는 계속된다. 관리자가 직접 쓴 블록(표시 없음)은 건드리지 않는다.
+- **문서**: OPERATIONS.md «도메인 바꾸기» — 절차, 자동/수동 표, 인증서 발급 한도.
+- **확인한 것**: `tests/domain_change_193_test.sh`(가짜 도구로 바뀐 도메인·같은 도메인·첫 설치·도구 실패·n8n 세 키·Golden 경고 30건), 1.9.2 단계로 돌리면 실패(음성 대조).
+- **확인 못 한 것**: 실제 서버·VM 에서의 재적용(Caddy reload·인증서 발급), compose 가 env_file 변경만으로 n8n 을 재생성하는지 실측, 옛 Golden(`<접두어>-site` 에 `DOM=` 줄이 없는 버전)은 경고가 나오지 않음, 앱 안 `APP_HOST` 등 앱 자체 설정, Paseo 페어링 링크.
+
+### 문서 (1.9.3, 소규모 회사 도입)
+- 새 문서 `docs/SMALL-COMPANY.md` «소규모 회사 시작 안내서» (14절): 대상·필요한 것·DNS(`@`·`*` 두 줄/호스트별 목록, `dig`)·포트(80·443·UDP 443·22·2022)·설치 직후 30분·공개 면 점검표·인증서 실패 대처·link 채널로 첫 회원 안내·회원 사용·백업·업데이트 순서·도메인 없이 쓰기·site.env 따옴표. 모두 코드(`50-caddy.sh`·`Caddyfile.tmpl`·`devmaru-install`·`00-preflight.sh`)와 기존 문서(FIREWALL·ONBOARDING·OPERATIONS)로 확인한 사실만 썼습니다.
+- `docs/INSTALL.md` 정정: 포트 행·공유기 포워딩 행에 SSH 포트 추가, SFTP 2022 를 «선택·방화벽 적용 시 관리자 대역 밖 차단» 으로 FIREWALL.md 와 맞춤, DNS 최소 목록에 `ssh.` 추가(사전 점검이 보는 호스트는 도메인·포털·admin 뿐임을 명시), 킷 내려받는 곳을 GitHub 기본으로, 단계 수 12 → 22, 공인 인증서 실제 발급 확인(2026-12-07 맥 미니 Lima VM·arm64, 9개 이름 성공, LTE 접속; 접속자 IP 가 `::1` 로 보이는 한계) 반영, 사무실 안 접속(헤어핀 NAT) 안내.
+- `README.md` 문서 표에 SMALL-COMPANY.md 한 줄.
+- 확인 못 한 것: 회원 수별 사양, 헤어핀 NAT 동작, Let's Encrypt 현재 한도 값(일반 안내 기준 주당 50개), x86 서버에서의 acme 실제 발급.
+
+### 🧪 확인한 것 · 못 한 것
+- 시험 `mac_spike_fixes_test.sh`(14건)가 세 결함을 확인합니다. 수정 전 줄이 같은 조건에서 실제로 실패하는 것도 확인했습니다.
+- 맥 미니(Apple M4 Pro, 48GB)의 Lima 가상 머신(Ubuntu 26.04.1 arm64, 6코어·24GiB)에서 1.9.2 로 설치해 본 결과(결함 3건 외): 22단계 통과(1046초), Golden 1.3.1 arm64 빌드, `golden selftest` 30/0, `golden canary` 24/0, `pg_bigm`·`pgvector` arm64 컴파일, `kordoc` OCR(한글·영문)·`markitdown`·Playwright Chromium 동작, 회원 4명 동시 부하(Chromium·메모리·CPU)와 맥 재부팅 후 자동 복구(Lima 자동 시작, 컨테이너 전부 정상). arm64 는 아직 «시험 중» 이라 사전 점검 경고는 그대로 둡니다.
+- 못 한 것: 위 결함 수정 뒤 맥에서의 깨끗한 설치 재확인은 1.9.3 공개 전 확인 중입니다(이 절을 쓰는 시점에는 결과 없음). 맥 호스트의 SSH·LAN 으로 나가는 회원 컨테이너 연결을 막는 기능은 이번에 넣지 않았습니다(후속 과제).
+- 포털: 시험 `portal_assembled_test.sh`(32건)가 네 페이지의 조각 0개·공통 CSS·파비콘·메뉴 현재 위치를 확인하고, 수정 전 트리에서는 실패하는 것도 확인했습니다. 못 한 것: 실제 서버(VM·맥)에 설치·업데이트해 브라우저로 본 확인은 하지 않았습니다(로컬 렌더 결과를 브라우저로 열어 본 것만).
+
+---
+
 ## 1.9.2 — 2026-12-05 — 웹 관리 화면 폼 폭 정리 · 스크린샷 교체
 
 > 화면(CSS·마크업)만 바뀝니다. **업데이트 뒤 회원 컨테이너를 다시 만들 필요가 없고**(`member-update-all` 불필요), 서버 설정·데이터·입력 이름·주소는 바뀌지 않습니다. 웹 관리 화면(`admin` 모듈)이 있는 서버에서만 보입니다.

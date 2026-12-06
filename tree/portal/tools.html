@@ -13,10 +13,1277 @@
 <meta property="og:description" content="@@BRAND@@이 중앙에서 운영하는 Tool · REST · MCP 서비스 registry.">
 <meta property="og:url" content="https://@@PORTAL_HOST@@/tools/">
 <meta name="twitter:card" content="summary">
-{{FAVICON}}
-{{THEME_INIT}}
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23171717'/%3E%3Ccircle%20cx='16'%20cy='16'%20r='3.6'%20fill='%23ffffff'/%3E%3Ccircle%20cx='16'%20cy='6.5'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='7.4'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='24.6'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Cpath%20d='M16%2012.4V8.9M13.4%2018.1l-4%202.4M18.6%2018.1l4%202.4'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+/* @@BRAND@@ theme control. Byte-identical on all four pages.
+
+   Deliberately the same control as @@PORTAL_HOST@@/ops/: the same three-state
+   cycle (system -> light -> dark), the same labels, the same icon, the same
+   `data-theme` contract on <html>. A member who has seen one has seen both.
+   The only difference is the storage key, which is namespaced per surface
+   exactly as the ops page namespaces its own.
+
+   It runs in <head>, before first paint. The ops copy runs at the end of the
+   body, which costs it a flash of the system theme on every load for anyone
+   whose stored choice differs from it; there is no reason to copy that. This
+   is also why it is inline rather than in shared.js — an external script
+   cannot beat the first paint. */
+(function () {
+  var root = document.documentElement;
+  var THEMES = ["system", "light", "dark"];
+  var LABELS = { system: "테마: 시스템 설정", light: "테마: 밝게", dark: "테마: 어둡게" };
+  var STORE = "aiclub-theme";
+
+  /* Every page's CSS hides JS-only controls until this lands. */
+  root.classList.add("js");
+
+  function readStored() {
+    try {
+      var v = window.localStorage.getItem(STORE);
+      return THEMES.indexOf(v) > -1 ? v : "system";
+    } catch (err) {
+      return "system";
+    }
+  }
+
+  var theme = readStored();
+
+  function applyTheme(name) {
+    if (name === "system") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", name);
+    }
+
+    var button = document.getElementById("theme-btn");
+    if (button) {
+      button.setAttribute("aria-label", LABELS[name] + " (눌러서 변경)");
+      button.setAttribute("title", LABELS[name]);
+    }
+
+    try {
+      window.localStorage.setItem(STORE, name);
+    } catch (err) { /* private mode or blocked storage: keep the runtime choice */ }
+  }
+
+  /* Paint the attribute now; the button does not exist yet. */
+  applyTheme(theme);
+
+  function wire() {
+    var button = document.getElementById("theme-btn");
+    if (!button) return;
+
+    applyTheme(theme);
+
+    button.addEventListener("click", function () {
+      theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+      applyTheme(theme);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", wire);
+  } else {
+    wire();
+  }
+})();
+</script>
 <style>
-{{SHARED_CSS}}
+/* ==========================================================================
+   @@BRAND@@ design system — shared layer
+   This block is byte-identical on ai / skills / tools / status.
+   Layers: primitive -> semantic -> component.
+   Edit once, then re-copy to all four pages.
+   ========================================================================== */
+
+/* --- Layer 1: primitives ------------------------------------------------
+   Neutrals are tinted, not pure grey: warm/olive in light, cool/blue in dark.
+   That is what keeps an achromatic palette from reading as flat. Values are
+   taken from the GovScope reference the operator pointed at; the type stack
+   uses the shared Pretendard webfont with system fallbacks.
+   ------------------------------------------------------------------------ */
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css");
+:root {
+  /* Light ramp — olive-tinted neutrals. The page sits a shade darker than the
+     cards, so a card lifts off the paper instead of merging into it. */
+  --ac-gray-0:    #ffffff;
+  --ac-gray-25:   #fcfcfa;
+  --ac-gray-50:   #f4f5f1;
+  --ac-gray-100:  #f1f3ee;
+  --ac-gray-150:  #eaede6;
+  --ac-gray-200:  #e7eae2;
+  --ac-gray-300:  #d5d9d1;
+  --ac-gray-400:  #b9bfb4;
+  /* 3.36:1 on --soft, 3.56:1 on --bg, 3.87:1 on --card — the only neutral that
+     clears WCAG 1.4.11 for a control boundary. Named here so it stops being a
+     bare literal in the semantic layer. */
+  --ac-gray-500:  #7a8275;
+  --ac-gray-600:  #5c6672;
+  --ac-gray-700:  #414b57;
+  --ac-gray-900:  #141b22;
+
+  /* OPS surface — cooler slate variant of the light ramp, distinct from the
+     warm gray used by Portal/Skills/Tools. Dark mode reuses --ac-ink-800, so
+     there is no slate primitive for the dark ramp. */
+  --ac-slate-50:  #edf0f5;
+  --ac-slate-25:  #f7f9fc;
+
+  /* Dark ramp — blue-tinted neutrals */
+  --ac-ink-900:   #070b12;
+  --ac-ink-800:   #0e1626;
+  --ac-ink-700:   #111c30;
+  --ac-ink-600:   #16223a;
+  --ac-ink-550:   #223354;
+  --ac-ink-500:   #2a3f66;
+  --ac-ink-400:   #4f75b7;
+  --ac-ink-300:   #93a3bc;
+  --ac-ink-200:   #b8c4d6;
+  --ac-ink-50:    #eaf0f8;
+
+  /* Accent and status. -700 carries light mode, -300 carries dark. */
+  --ac-blue-800:  #24509f;
+  --ac-blue-700:  #2f5fe0;
+  --ac-blue-300:  #6fa8ff;
+  --ac-teal-700:  #0d6d60;
+  --ac-teal-300:  #4fd8c0;
+  --ac-amber-700: #865809;
+  --ac-amber-300: #f5b13d;
+  --ac-red-700:   #b42318;
+  --ac-red-300:   #ff9d94;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Radius scale — v2: 각진 쪽으로 절충(2026-10-02). 이름은 v1 과 같아 기존 마크업이 깨지지 않는다.
+       sm 4  = 태그 · 입력 · 작은 컨트롤      md 6 = 버튼 · 칩 · 타일      lg 8 = 카드 · 패널
+       pill  = 폐기(v2 에는 알약 모양이 없다). 값을 sm 에 맞춰 두어 옛 마크업의 알약이 자연스럽게 각진 태그가 된다. */
+  /* 2026-10 룩 C(shadcn, 현재 ui.shadcn.com 화면에서 측정): 카드 24 · 컨트롤·행 18 · 작은 요소 12 · 메뉴 8 · 버튼/배지 = 알약. */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Type scale — the only sizes allowed. Everything is rem, never em, so a
+     nested <code> cannot compound its parent's size: an audit found 34
+     distinct size/weight/family combinations, most of them accidents of
+     `font-size: .88em` inside already-scaled text (12.672px, 11.8272px …). */
+  --text-xs:   0.75rem;    /* 12px — labels, tags, captions (Tailwind text-xs) */
+  --text-sm:   0.875rem;   /* 14px — body, notes */
+  --text-base: 1rem;       /* 16px — lead body, sub-headings */
+  --text-md:   1.125rem;   /* 18px — section intros */
+  --text-lg:   1.25rem;    /* 20px — stage headings */
+  --text-xl:   1.5rem;     /* 24px — phase headings */
+  --text-2xl:  1.875rem;   /* 30px — page-level (Tailwind text-3xl) */
+  --text-code: 0.875rem;   /* 14px — every monospace run, fixed (shadcn code text-sm) */
+
+  /* Weights — three, by role. */
+  --w-body: 400;
+  --w-med:  500;   /* shadcn: 라벨·버튼·내비·카드 제목 = 500 */
+  --w-bold: 600;   /* shadcn: h1·h2 = 600 */
+
+  --font-sans: "Pretendard", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo",
+               "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+               "Liberation Mono", "D2Coding", monospace;
+
+  --duration-fast: 150ms;
+  --ease: ease-in-out;
+}
+
+/* 모션: UI 요소 --m-dur, 데이터 그래픽 --m-dur-data. 합성 속성만, overshoot 없음. */
+:root { --m-ease: cubic-bezier(.22, 1, .36, 1); --m-dist: 12px; --m-dur: 360ms; --m-dur-data: 800ms; --m-step: 50ms; --m-fade: 200ms; }
+
+/* --- Layer 2: semantic (light) ------------------------------------------ */
+:root {
+  color-scheme: light dark;
+
+  /* 2026-10 룩 C: shadcn/ui neutral 테마(공식 문서 theming)의 값 그대로 + 접근성 예외 4건(표시). 이름은 기존 토큰을 유지한다 — 대응: bg=background · card=card · text=foreground · soft=muted(면) · muted=muted-foreground · line=border · primary=primary */
+  --bg: oklch(1 0 0);
+  --card: oklch(1 0 0);
+  --elev: oklch(1 0 0);
+  --text: oklch(0.145 0 0);
+  --text-2: oklch(0.371 0 0);
+  --muted: oklch(0.54 0 0);        /* 예외 ④ shadcn 0.556 은 회색 면(--soft) 위 4.35:1 → 0.54 = 4.61:1 */
+  --line: oklch(0.922 0 0);
+  --line-soft: oklch(0.955 0 0);
+  --line-strong: oklch(0.87 0 0);
+  /* 예외 ① shadcn input(0.922)은 흰 바탕 위 1.26:1 — 컨트롤 경계는 WCAG 1.4.11(3:1) 이므로 진하게 */
+  --control-line: oklch(0.6 0 0);
+  --soft: oklch(0.97 0 0);
+
+  --stale: oklch(0.54 0 0);
+  --ops-surface: var(--bg);
+
+  --accent: oklch(0.488 0.243 264.376);
+  --accent-contrast: oklch(0.985 0 0);
+  --ring: oklch(0.488 0.243 264.376);    /* 예외 ② 포커스는 반투명 50% 링이 아니라 실선 윤곽 + 링(.sc-* 참고) */
+
+  --primary: oklch(0.205 0 0);
+  --primary-fg: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-fg: oklch(0.205 0 0);
+
+  /* 예외 ③ 상태 글자색(ok·hold·danger)은 우리 값 유지 — shadcn destructive 는 흰 바탕 위 4.5:1 에 못 미친다 */
+  --ok: var(--ac-teal-700);
+  --hold: var(--ac-amber-700);
+  --danger: var(--ac-red-700);
+
+  /* Highlight band behind key sentences — tinted, never the only signal. */
+  --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+
+  /* 진행 링 호: primary → 인디고(원반 위 그래픽 대비 5.5:1 이상) */
+  --ring-a: oklch(0.205 0 0);
+  --ring-b: oklch(0.488 0.243 264.376);
+}
+
+/* --- Layer 2: semantic (dark) -------------------------------------------
+   Two selectors carry the same ramp, and the header toggle decides which one
+   applies:
+
+     system preference, unless the reader has explicitly asked for light
+     the reader explicitly asked for dark
+
+   The declarations are duplicated because CSS has no way to name a block and
+   apply it to two selectors. check_theme_control() in assemble.py diffs them
+   on every build, so the pair cannot drift apart unnoticed. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(0.145 0 0);
+    --card: oklch(0.205 0 0);
+    --elev: oklch(0.205 0 0);
+    --text: oklch(0.985 0 0);
+    --text-2: oklch(0.87 0 0);
+    --muted: oklch(0.708 0 0);
+    --line: oklch(1 0 0 / 10%);
+    --line-soft: oklch(1 0 0 / 6%);
+    --line-strong: oklch(1 0 0 / 20%);
+    /* 흰색 40% 알파: 바탕·카드·회색 면 위 3.3~3.8:1 */
+    --control-line: oklch(1 0 0 / 40%);
+    --soft: oklch(0.269 0 0);
+
+    --stale: oklch(0.708 0 0);
+    --ops-surface: var(--bg);
+
+    --accent: oklch(0.707 0.165 254.624);
+    --accent-contrast: oklch(0.145 0 0);
+    --ring: oklch(0.707 0.165 254.624);
+
+    --primary: oklch(0.922 0 0);
+    --primary-fg: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-fg: oklch(0.985 0 0);
+
+    --ok: var(--ac-teal-300);
+    --hold: var(--ac-amber-300);
+    --danger: var(--ac-red-300);
+
+    --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+
+    --ring-a: oklch(0.6 0.2 264);
+    --ring-b: oklch(0.8 0.1 250);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: oklch(0.145 0 0);
+  --card: oklch(0.205 0 0);
+  --elev: oklch(0.205 0 0);
+  --text: oklch(0.985 0 0);
+  --text-2: oklch(0.87 0 0);
+  --muted: oklch(0.708 0 0);
+  --line: oklch(1 0 0 / 10%);
+  --line-soft: oklch(1 0 0 / 6%);
+  --line-strong: oklch(1 0 0 / 20%);
+  /* 흰색 40% 알파: 바탕·카드·회색 면 위 3.3~3.8:1 */
+  --control-line: oklch(1 0 0 / 40%);
+  --soft: oklch(0.269 0 0);
+
+  --stale: oklch(0.708 0 0);
+  --ops-surface: var(--bg);
+
+  --accent: oklch(0.707 0.165 254.624);
+  --accent-contrast: oklch(0.145 0 0);
+  --ring: oklch(0.707 0.165 254.624);
+
+  --primary: oklch(0.922 0 0);
+  --primary-fg: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-fg: oklch(0.985 0 0);
+
+  --ok: var(--ac-teal-300);
+  --hold: var(--ac-amber-300);
+  --danger: var(--ac-red-300);
+
+  --hl-band: color-mix(in oklab, var(--accent) 12%, var(--bg));
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+
+  --ring-a: oklch(0.6 0.2 264);
+  --ring-b: oklch(0.8 0.1 250);
+}
+
+/* Form controls, scrollbars and the canvas the UA paints outside the page must
+   follow the chosen theme, not the system one. */
+:root[data-theme="dark"]  { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+
+/* --- Layer 3: component tokens ----------------------------------------- */
+:root {
+  --card-pad: var(--space-6);
+  --card-radius: var(--radius-xl);
+  --control-pad-y: 10px;
+  --control-pad-x: var(--space-3);
+  --control-radius: var(--radius-lg);
+  --card-pad-sm: var(--space-4);      /* v2: 촘촘한 카드(OPS · 카탈로그 카드). 기존 --card-pad(24px)는 그대로 */
+  --card-shadow: var(--shadow-1);
+  --card-shadow-hover: var(--shadow-2);
+  --select-ring: 0 0 0 2px var(--accent);   /* 선택 = 테두리가 아니라 2px 링 */
+  --tint: 10%;                        /* 상태 태그 배경 = 상태색 10% + 카드색 */
+  --lift: -1px;                       /* 호버 시 위로 */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --tap-min: 44px;
+  --wrap-max: 1120px;
+
+  /* Sticky header height. Single source of truth: the header rule and the
+     scroll offset below both read it, so they can never drift apart. */
+  --head-h: 61px;
+}
+
+/* --- Layer 3b: components — shadcn/ui 재현 (sc-*) + 기존 클래스의 shadcn 매핑 ---------------------
+   한 곳에서 정의하고 sync-foundation.py 로 OPS 에도 같은 블록을 넣는다. 본문 마크업(바이트 보존 대상)은 클래스를 바꾸지 않고 이 매핑으로 모양만 입는다. */
+/* ==========================================================================
+   sc — shadcn/ui 컴포넌트의 «순수 CSS» 재현 (React·Tailwind 없음)
+   기준: 저장소 apps/v4/registry/new-york-v4/ui/*.tsx 의 클래스 구성(2026-10 확인). Tailwind 값 → rem: 1=0.25rem · 1.5=0.375 · 2=0.5 · 3=0.75 · 4=1 · 6=1.5
+   토큰은 룩 C 의 것(--bg --card --text --muted --soft --line --control-line --primary --primary-fg --secondary --ring --radius-*) 을 쓴다. 색을 직접 쓰지 않는다.
+   shadcn 의 --accent(= 호버 면)는 우리 --soft 로 대응한다(우리 --accent 는 링크 색이라 이름이 겹친다).
+   의도적 예외(접근성): 입력 경계는 --control-line(3:1), 포커스는 반투명 링 + 실선 윤곽, muted 글자 0.54, 상태색은 우리 값.
+   ========================================================================== */
+/* 2026-10 큼직한 판: 현재 ui.shadcn.com 화면에서 측정한 값 — 카드 24px · 컨트롤 18px(알약에 가까움) · 버튼/배지 알약 · 카드 제목 16/500 · 입력은 회색 면(우리는 접근성 때문에 얇은 경계 유지) */
+.sc, .sc * { box-sizing: border-box; }
+.sc-focus, .sc-focusable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ---- Button ---- */
+.sc-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.5rem; height: 2.5rem; padding: 0 1.25rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--primary); color: var(--primary-fg); font: inherit; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: all .15s; outline: none; }
+.sc-button:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+.sc-button:focus-visible, .sc-button.is-focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+.sc-button:disabled, .sc-button[aria-disabled="true"] { pointer-events: none; opacity: .5; }
+.sc-button svg { width: 1rem; height: 1rem; flex-shrink: 0; pointer-events: none; }
+.sc-button--destructive { background: var(--danger); color: var(--bg); }
+.sc-button--destructive:hover { background: color-mix(in oklab, var(--danger) 90%, transparent); }
+.sc-button--outline { border-color: var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xs); }
+.sc-button--outline:hover { background: var(--soft); color: var(--text); }
+.sc-button--secondary { border-color: transparent; background: var(--secondary); color: var(--secondary-fg); }
+.sc-button--secondary:hover { background: color-mix(in oklab, var(--secondary) 80%, transparent); }
+.sc-button--ghost { background: transparent; color: var(--text); }
+.sc-button--ghost:hover { background: var(--soft); }
+.sc-button--link { background: transparent; color: var(--primary); text-underline-offset: 4px; }
+.sc-button--link:hover { background: transparent; text-decoration: underline; }
+.sc-button--xs { height: 1.75rem; gap: 0.25rem; padding: 0 0.75rem; font-size: 0.75rem; line-height: 1rem; }
+.sc-button--sm { height: 2.25rem; gap: 0.375rem; padding: 0 1rem; }
+.sc-button--lg { height: 2.75rem; padding: 0 1.75rem; font-size: 0.9375rem; }
+.sc-button--icon { width: 2.5rem; padding: 0; }
+@media (pointer: coarse) { .sc-button, .sc-button--sm, .sc-button--lg { min-height: 44px; } .sc-button--icon { min-width: 44px; } }
+/* ---- Button Group ---- */
+.sc-button-group { display: flex; width: fit-content; align-items: stretch; }
+.sc-button-group > * { border-radius: 0; }
+.sc-button-group > :first-child { border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.sc-button-group > :last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.sc-button-group > :not(:first-child) { border-left-width: 0; }
+/* ---- Badge ---- */
+.sc-badge { display: inline-flex; width: fit-content; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.25rem; overflow: hidden; padding: 0.1875rem 0.625rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--primary); color: var(--primary-fg); font-size: 0.75rem; line-height: 1rem; font-weight: 500; white-space: nowrap; text-decoration: none; }
+.sc-badge svg { width: .75rem; height: .75rem; }
+.sc-badge--secondary { background: var(--secondary); color: var(--secondary-fg); }
+.sc-badge--destructive { background: var(--danger); color: var(--bg); }
+.sc-badge--outline { border-color: var(--line); background: transparent; color: var(--text); }
+.sc-badge--ok { background: color-mix(in oklab, var(--ok) 12%, var(--bg)); color: var(--ok); border-color: color-mix(in oklab, var(--ok) 35%, transparent); }
+.sc-badge--hold { background: color-mix(in oklab, var(--hold) 12%, var(--bg)); color: var(--hold); border-color: color-mix(in oklab, var(--hold) 35%, transparent); }
+a.sc-badge:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+/* ---- Card ---- */
+.sc-card { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.5rem 0; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-card-header { display: grid; grid-auto-rows: min-content; grid-template-rows: auto auto; align-items: start; gap: 0.5rem; padding: 0 1.5rem; }
+.sc-card-header:has(.sc-card-action) { grid-template-columns: 1fr auto; }
+.sc-card-header.has-border { padding-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+.sc-card-title { margin: 0; font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+.sc-card-description { margin: 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--muted); }
+.sc-card-action { grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; }
+.sc-card-content { padding: 0 1.5rem; }
+.sc-card-footer { display: flex; align-items: center; padding: 0 1.5rem; }
+/* ---- Alert ---- */
+.sc-alert { position: relative; display: grid; width: 100%; grid-template-columns: 0 1fr; align-items: start; row-gap: 0.125rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; }
+.sc-alert:has(> svg) { grid-template-columns: 1rem 1fr; column-gap: 0.75rem; }
+.sc-alert > svg { width: 1rem; height: 1rem; transform: translateY(0.125rem); color: currentColor; }
+.sc-alert-title { grid-column: 2; min-height: 1rem; font-weight: 500; letter-spacing: -0.025em; }
+.sc-alert-description { grid-column: 2; display: grid; justify-items: start; gap: 0.25rem; color: var(--muted); }
+.sc-alert-description p { margin: 0; line-height: 1.625; }
+.sc-alert--destructive { color: var(--danger); }
+.sc-alert--destructive .sc-alert-description { color: color-mix(in oklab, var(--danger) 90%, transparent); }
+.sc-alert--hold { color: var(--hold); border-color: color-mix(in oklab, var(--hold) 45%, var(--line)); }
+.sc-alert--hold .sc-alert-description { color: var(--text-2); }
+/* ---- Label · Input · Textarea · Native Select · Input Group ---- */
+.sc-label { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; line-height: 1; font-weight: 500; user-select: none; }
+.sc-input, .sc-textarea, .sc-native-select select { display: block; width: 100%; min-width: 0; height: 2.5rem; padding: 0.25rem 1rem; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); color: var(--text); font: inherit; font-size: 1rem; line-height: 1.5rem; box-shadow: var(--shadow-xs); outline: none; transition: color .15s, box-shadow .15s; }
+.sc-input::placeholder, .sc-textarea::placeholder { color: var(--muted); }
+.sc-input::selection, .sc-textarea::selection { background: var(--primary); color: var(--primary-fg); }
+@media (min-width: 768px) { .sc-input, .sc-textarea, .sc-native-select select { font-size: 0.875rem; line-height: 1.25rem; } }
+.sc-input:focus-visible, .sc-textarea:focus-visible, .sc-native-select select:focus-visible, .sc-input.is-focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+.sc-input[aria-invalid="true"], .sc-textarea[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 20%, transparent); }
+.sc-input:disabled, .sc-textarea:disabled, .sc-native-select select:disabled { pointer-events: none; cursor: not-allowed; opacity: .5; }
+.sc-textarea { height: auto; min-height: 5rem; padding: 0.625rem 1rem; field-sizing: content; }
+.sc-native-select { position: relative; width: fit-content; }
+.sc-native-select select { appearance: none; padding-right: 2.25rem; font-size: 0.875rem; background-image: none; cursor: pointer; }
+.sc-native-select::after { content: ""; position: absolute; top: 50%; right: 0.9rem; width: 0.5rem; height: 0.5rem; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.sc-input-group { position: relative; display: flex; width: 100%; min-width: 0; height: 2.5rem; align-items: center; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); box-shadow: var(--shadow-xs); transition: color .15s, box-shadow .15s; }
+.sc-input-group:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-input-group .sc-input { flex: 1; height: 100%; border: 0; box-shadow: none; outline: none !important; background: transparent; }
+.sc-input-group-addon { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 1rem; color: var(--muted); font-size: 0.875rem; font-weight: 500; user-select: none; }
+.sc-input-group-addon + .sc-input { padding-left: 0.5rem; } .sc-input + .sc-input-group-addon { padding-left: 0; }
+/* ---- Field ---- */
+.sc-field-group { display: flex; flex-direction: column; gap: 1.5rem; }
+.sc-field { display: flex; width: 100%; flex-direction: column; gap: 0.75rem; }
+.sc-field--horizontal { flex-direction: row; align-items: center; }
+.sc-field-description { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--muted); }
+.sc-field-error { margin: 0; font-size: 0.875rem; font-weight: 400; color: var(--danger); }
+.sc-field[data-invalid="true"] { color: var(--danger); }
+.sc-field-legend { margin-bottom: 0.75rem; font-size: 1rem; font-weight: 500; }
+/* ---- Checkbox · Radio · Switch (네이티브 input 을 꾸민다 — 키보드·스크린리더 동작은 브라우저 기본) ---- */
+.sc-checkbox, .sc-radio { appearance: none; position: relative; flex-shrink: 0; width: 1rem; height: 1rem; margin: 0; border: 1px solid var(--control-line); background: transparent; box-shadow: var(--shadow-xs); cursor: pointer; outline: none; transition: box-shadow .15s; }
+.sc-checkbox { border-radius: 5px; } .sc-radio { border-radius: 9999px; }
+.sc-checkbox:checked { background: var(--primary); border-color: var(--primary); }
+.sc-checkbox:checked::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--primary-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.sc-radio:checked { border-color: var(--primary); } .sc-radio:checked::after { content: ""; position: absolute; inset: 3px; border-radius: 9999px; background: var(--primary); }
+.sc-checkbox:focus-visible, .sc-radio:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-checkbox:disabled, .sc-radio:disabled { cursor: not-allowed; opacity: .5; }
+.sc-radio-group { display: grid; gap: 0.75rem; }
+.sc-check-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; font-weight: 500; }
+.sc-switch { appearance: none; position: relative; flex-shrink: 0; width: 2.25rem; height: 1.375rem; margin: 0; border: 1px solid transparent; border-radius: 9999px; background: var(--control-line); box-shadow: var(--shadow-xs); cursor: pointer; transition: background .15s; outline: none; }
+.sc-switch::after { content: ""; position: absolute; top: 50%; left: 2px; width: 1.125rem; height: 1.125rem; border-radius: 9999px; background: var(--bg); transform: translateY(-50%); transition: transform .15s; }
+.sc-switch:checked { background: var(--primary); } .sc-switch:checked::after { transform: translate(calc(2.25rem - 1.125rem - 6px), -50%); }
+.sc-switch:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-switch:disabled { cursor: not-allowed; opacity: .5; }
+/* ---- Toggle · Toggle Group ---- */
+.sc-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; height: 2.5rem; min-width: 2.5rem; padding: 0 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--text); font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; outline: none; transition: color .15s, box-shadow .15s; }
+.sc-toggle:hover { background: var(--soft); color: var(--muted); }
+.sc-toggle[aria-pressed="true"] { background: var(--soft); color: var(--text); font-weight: 600; }
+.sc-toggle--outline { border-color: var(--control-line); box-shadow: var(--shadow-xs); }
+.sc-toggle--outline[aria-pressed="true"] { border-color: var(--primary); }
+.sc-toggle:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); position: relative; z-index: 1; }
+.sc-toggle:disabled { pointer-events: none; opacity: .5; }
+.sc-toggle-group { display: flex; width: fit-content; align-items: center; border-radius: var(--radius-pill); }
+.sc-toggle-group--outline { box-shadow: var(--shadow-xs); }
+.sc-toggle-group--joined > .sc-toggle { border-radius: 0; box-shadow: none; }
+.sc-toggle-group--joined > .sc-toggle:first-child { border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.sc-toggle-group--joined > .sc-toggle:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.sc-toggle-group--joined.sc-toggle-group--outline > .sc-toggle:not(:first-child) { border-left-width: 0; }
+.sc-toggle-group:not(.sc-toggle-group--joined) { gap: 0.25rem; flex-wrap: wrap; }
+/* ---- Tabs ---- */
+.sc-tabs { display: flex; flex-direction: column; gap: 0.5rem; }
+.sc-tabs-list { display: inline-flex; width: fit-content; height: 2.5rem; align-items: center; justify-content: center; padding: 4px; border-radius: var(--radius-pill); background: var(--soft); color: var(--muted); }
+.sc-tabs-trigger { position: relative; display: inline-flex; height: calc(100% - 1px); flex: 1; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: all .15s; }
+.sc-tabs-trigger:hover { color: var(--text); }
+.sc-tabs-trigger[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-tabs-trigger:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-tabs-trigger:disabled { pointer-events: none; opacity: .5; }
+.sc-tabs-content { flex: 1; outline: none; } .sc-tabs-content:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-md); }
+.sc-tabs--line .sc-tabs-list { gap: 0.25rem; background: transparent; border-radius: 0; }
+.sc-tabs--line .sc-tabs-trigger[aria-selected="true"] { background: transparent; box-shadow: none; }
+.sc-tabs--line .sc-tabs-trigger::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 2px; background: var(--text); opacity: 0; transition: opacity .15s; }
+.sc-tabs--line .sc-tabs-trigger[aria-selected="true"]::after { opacity: 1; }
+/* ---- Segmented (Tabs 모양의 필터 선택 — 패널이 없는 선택이라 role=tab 이 아니라 aria-pressed 토글 그룹) ---- */
+.sc-segmented { display: inline-flex; width: fit-content; height: 2.5rem; align-items: center; justify-content: center; padding: 4px; border-radius: var(--radius-pill); background: var(--soft); color: var(--muted); }
+.sc-segment { position: relative; display: inline-flex; height: calc(100% - 1px); align-items: center; justify-content: center; gap: 0.375rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: all .15s; }
+.sc-segment:hover { color: var(--text); }
+.sc-segment[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-1); }
+.sc-segment:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+@media (pointer: coarse) { .sc-segmented { height: 2.75rem; } .sc-toggle, .sc-button--sm { min-height: 44px; } }
+/* ---- Radio 카드(Radio Group 의 카드형 선택지): 선택 = 진한 테두리 + 회색 면 ---- */
+.sc-option { display: flex; align-items: flex-start; gap: 0.75rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; cursor: pointer; transition: background .15s, border-color .15s; }
+.sc-option:hover { background: var(--soft); }
+.sc-option:has(input:checked) { border-color: var(--primary); background: var(--soft); }
+.sc-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sc-option input { margin-top: 0.125rem; }
+.sc-option small { display: block; margin-top: 0.125rem; color: var(--muted); font-size: 0.75rem; font-weight: 400; line-height: 1rem; }
+.sc-option-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+/* ---- Accordion · Collapsible (네이티브 details) ---- */
+.sc-accordion-item { border-bottom: 1px solid var(--line); } .sc-accordion-item:last-child { border-bottom: 0; }
+.sc-accordion-item > summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-radius: var(--radius-md); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; text-align: left; cursor: pointer; list-style: none; outline: none; transition: all .15s; }
+.sc-accordion-item > summary::-webkit-details-marker { display: none; }
+.sc-accordion-item > summary:hover { text-decoration: underline; }
+.sc-accordion-item > summary::after { content: ""; flex-shrink: 0; width: 0.5rem; height: 0.5rem; margin: 0.35rem 0.25rem 0 0; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .2s; }
+.sc-accordion-item[open] > summary::after { transform: rotate(-135deg); margin-top: 0.6rem; }
+.sc-accordion-item > summary:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); }
+.sc-accordion-content { padding: 0 0 1rem; font-size: 0.875rem; line-height: 1.5; }
+/* ---- Separator · Progress · Skeleton · Spinner · Kbd ---- */
+.sc-separator { flex-shrink: 0; height: 1px; width: 100%; margin: 0; border: 0; background: var(--line); }
+.sc-separator--vertical { height: 100%; width: 1px; align-self: stretch; }
+.sc-progress { position: relative; height: 0.5rem; width: 100%; overflow: hidden; border-radius: 9999px; background: color-mix(in oklab, var(--primary) 20%, transparent); }
+.sc-progress > span { display: block; height: 100%; background: var(--primary); transition: width .3s; }
+.sc-skeleton { display: block; border-radius: var(--radius-md); background: var(--soft); animation: sc-pulse 2s cubic-bezier(.4, 0, .6, 1) infinite; }
+@keyframes sc-pulse { 50% { opacity: .5; } }
+.sc-spinner { width: 1rem; height: 1rem; border: 2px solid color-mix(in oklab, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 9999px; animation: sc-spin 1s linear infinite; display: inline-block; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+.sc-kbd { display: inline-flex; height: 1.25rem; width: fit-content; min-width: 1.25rem; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; border-radius: var(--radius-sm); background: var(--soft); color: var(--muted); font: inherit; font-size: 0.75rem; font-weight: 500; user-select: none; }
+.sc-kbd-group { display: inline-flex; align-items: center; gap: 0.25rem; }
+@media (prefers-reduced-motion: reduce) { .sc-skeleton, .sc-spinner { animation: none; } .sc-spinner { border-top-color: currentColor; } }
+/* ---- Breadcrumb · Pagination ---- */
+.sc-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--muted); }
+@media (min-width: 640px) { .sc-breadcrumb ol { gap: 0.625rem; } }
+.sc-breadcrumb li { display: inline-flex; align-items: center; gap: 0.375rem; }
+.sc-breadcrumb a { color: inherit; text-decoration: none; transition: color .15s; } .sc-breadcrumb a:hover { color: var(--text); }
+.sc-breadcrumb [aria-current="page"] { color: var(--text); font-weight: 400; }
+.sc-breadcrumb li + li::before { content: "›"; color: var(--muted); }
+.sc-pagination ul { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.sc-pagination a, .sc-pagination span { display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; min-width: 2.25rem; height: 2.25rem; padding: 0 0.5rem; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--text); font-size: 0.875rem; font-weight: 500; text-decoration: none; }
+.sc-pagination a:hover { background: var(--soft); }
+.sc-pagination a[aria-current="page"] { border-color: var(--line); background: var(--bg); box-shadow: var(--shadow-xs); }
+/* ---- Avatar · Aspect Ratio ---- */
+.sc-avatar { position: relative; display: inline-flex; flex-shrink: 0; width: 2rem; height: 2rem; overflow: hidden; border-radius: 9999px; user-select: none; }
+.sc-avatar-fallback { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; background: var(--soft); color: var(--muted); font-size: 0.875rem; }
+.sc-aspect { position: relative; width: 100%; overflow: hidden; }
+/* ---- Table ---- */
+.sc-table-wrap { position: relative; width: 100%; overflow-x: auto; }
+.sc-table { width: 100%; caption-side: bottom; border-collapse: collapse; font-size: 0.875rem; }
+.sc-table thead th { height: 2.5rem; padding: 0.5rem; text-align: left; vertical-align: middle; font-weight: 500; white-space: nowrap; color: var(--text); border-bottom: 1px solid var(--line); }
+.sc-table tbody td { padding: 0.5rem; vertical-align: middle; border-bottom: 1px solid var(--line); }
+.sc-table tbody tr:last-child td { border-bottom: 0; } .sc-table tbody tr:hover { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+.sc-table caption { margin-top: 1rem; font-size: 0.875rem; color: var(--muted); }
+/* ---- Item · Empty ---- */
+.sc-item-group { display: flex; flex-direction: column; }
+.sc-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.875rem; padding: 0.875rem 1rem; border: 1px solid transparent; border-radius: var(--radius-lg); font-size: 0.875rem; color: inherit; text-decoration: none; transition: colors .1s; }
+.sc-item--outline { border-color: var(--line); } .sc-item--muted { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+a.sc-item:hover { background: color-mix(in oklab, var(--soft) 50%, transparent); }
+.sc-item-media { display: flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.5rem; }
+.sc-item-media--icon { width: 2.25rem; height: 2.25rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--soft); }
+.sc-item-content { display: flex; flex: 1; flex-direction: column; gap: 0.25rem; }
+.sc-item-title { display: flex; width: fit-content; align-items: center; gap: 0.5rem; font-size: 0.875rem; line-height: 1.375; font-weight: 500; }
+.sc-item-description { margin: 0; font-size: 0.875rem; line-height: 1.5; font-weight: 400; color: var(--muted); }
+.sc-item-actions { display: flex; align-items: center; gap: 0.5rem; }
+.sc-empty { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; padding: 1.5rem; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); text-align: center; text-wrap: balance; }
+@media (min-width: 768px) { .sc-empty { padding: 3rem; } }
+.sc-empty-header { display: flex; max-width: 24rem; flex-direction: column; align-items: center; gap: 0.5rem; }
+.sc-empty-media { display: flex; width: 2.5rem; height: 2.5rem; align-items: center; justify-content: center; margin-bottom: 0.5rem; border-radius: var(--radius-lg); background: var(--soft); color: var(--text); }
+.sc-empty-title { margin: 0; font-size: 1.125rem; line-height: 1.75rem; font-weight: 500; letter-spacing: -0.025em; }
+.sc-empty-description { margin: 0; font-size: 0.875rem; line-height: 1.625; color: var(--muted); }
+/* ---- Tooltip (CSS: 호버·키보드 포커스에서 나타남. 내용은 aria-describedby 로도 연결) ---- */
+.sc-tooltip-wrap { position: relative; display: inline-flex; }
+.sc-tooltip { position: absolute; z-index: 50; bottom: calc(100% + 6px); left: 50%; width: max-content; max-width: 16rem; padding: 0.375rem 0.75rem; border-radius: var(--radius-md); background: var(--text); color: var(--bg); font-size: 0.75rem; line-height: 1rem; text-wrap: balance; transform: translateX(-50%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s, visibility .15s; }
+.sc-tooltip-wrap:hover .sc-tooltip, .sc-tooltip-wrap:focus-within .sc-tooltip { opacity: 1; visibility: visible; }
+/* ---- Slider(네이티브 range) · Scroll Area ---- */
+.sc-slider { appearance: none; width: 100%; height: 1rem; margin: 0; background: transparent; cursor: pointer; }
+.sc-slider::-webkit-slider-runnable-track { height: 0.375rem; border-radius: 9999px; background: var(--soft); }
+.sc-slider::-webkit-slider-thumb { appearance: none; width: 1rem; height: 1rem; margin-top: -0.3125rem; border: 1px solid var(--primary); border-radius: 9999px; background: var(--bg); box-shadow: var(--shadow-xs); }
+.sc-slider::-moz-range-track { height: 0.375rem; border-radius: 9999px; background: var(--soft); }
+.sc-slider::-moz-range-thumb { width: 1rem; height: 1rem; border: 1px solid var(--primary); border-radius: 9999px; background: var(--bg); box-shadow: var(--shadow-xs); }
+.sc-slider:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 9999px; }
+.sc-scroll-area { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* ---- Sonner(토스트) ---- */
+.sc-toaster { position: fixed; z-index: 100; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-end; pointer-events: none; }
+.sc-toast { display: flex; align-items: center; gap: 0.75rem; max-width: min(22rem, calc(100vw - 2rem)); padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); color: var(--text); box-shadow: var(--shadow-2); font-size: 0.875rem; line-height: 1.25rem; pointer-events: auto; animation: sc-toast-in .25s ease-out; }
+.sc-toast b { font-weight: 500; }
+@keyframes sc-toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .sc-toast { animation: none; } }
+/* ---- Sidebar(레이아웃 패턴) ---- */
+.sc-sidebar { display: flex; flex-direction: column; gap: 0.5rem; width: 16rem; padding: 0.5rem; border-right: 1px solid var(--line); background: var(--soft); }
+.sc-sidebar-group { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; }
+.sc-sidebar-group-label { padding: 0 0.5rem; height: 2rem; display: flex; align-items: center; font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.sc-sidebar-menu { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.sc-sidebar-button { display: flex; align-items: center; gap: 0.5rem; width: 100%; height: 2.25rem; padding: 0 0.75rem; border-radius: var(--radius-md); color: var(--text); font-size: 0.875rem; text-decoration: none; outline: none; transition: all .15s; }
+.sc-sidebar-button:hover { background: var(--bg); } .sc-sidebar-button[aria-current="page"] { background: var(--bg); font-weight: 500; box-shadow: var(--shadow-xs); }
+.sc-sidebar-button:focus-visible { box-shadow: 0 0 0 2px var(--ring); outline: 2px solid var(--ring); }
+
+/* 기존 클래스의 shadcn 매핑(룩 C 확정). 선택자 접두 `html:root` = 페이지 CSS 의 `.x` 규칙을 이기기 위함 */
+/* ===== 룩 C — shadcn/ui 스타일(순수 CSS 재현). 토큰은 공식 문서 neutral 테마, 컴포넌트 구성은 저장소 new-york-v4 소스를 따른다 ===== */
+html:root {
+  --bg: oklch(1 0 0); --card: oklch(1 0 0); --elev: oklch(1 0 0);
+  --text: oklch(0.145 0 0); --text-2: oklch(0.371 0 0); --muted: oklch(0.54 0 0);                         /* shadcn muted-foreground(0.556)는 muted 면(0.97) 위에서 4.35:1 → 4.5:1 미달이라 0.54(4.61:1)로 */
+  --soft: oklch(0.97 0 0); --line: oklch(0.922 0 0); --line-soft: oklch(0.955 0 0); --line-strong: oklch(0.87 0 0);
+  --control-line: oklch(0.6 0 0);                     /* shadcn input(0.922)은 흰 바탕 위 1.26:1 → 컨트롤 경계 3:1 기준으로 진하게 */
+  --accent: oklch(0.488 0.243 264.376); --accent-contrast: oklch(0.985 0 0); --ring: oklch(0.488 0.243 264.376);
+  --primary: oklch(0.205 0 0); --primary-fg: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-fg: oklch(0.205 0 0);
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 18px; --radius-xl: 24px; --radius-pill: 9999px;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05); --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1); --card-shadow: var(--shadow-1); --card-shadow-hover: var(--shadow-2);
+  --select-ring: 0 0 0 2px var(--primary);
+  --ring-a: oklch(0.205 0 0); --ring-b: oklch(0.488 0.243 264.376);
+  color-scheme: light; }
+html:root[data-theme="dark"] {
+  --bg: oklch(0.145 0 0); --card: oklch(0.205 0 0); --elev: oklch(0.205 0 0);
+  --text: oklch(0.985 0 0); --text-2: oklch(0.87 0 0); --muted: oklch(0.708 0 0);
+  --soft: oklch(0.269 0 0); --line: oklch(1 0 0 / 10%); --line-soft: oklch(1 0 0 / 6%); --line-strong: oklch(1 0 0 / 20%);
+  --control-line: oklch(1 0 0 / 40%);
+  --accent: oklch(0.707 0.165 254.624); --accent-contrast: oklch(0.145 0 0); --ring: oklch(0.707 0.165 254.624);
+  --primary: oklch(0.922 0 0); --primary-fg: oklch(0.205 0 0); --secondary: oklch(0.269 0 0); --secondary-fg: oklch(0.985 0 0);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3); --shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+  --ring-a: oklch(0.6 0.2 264); --ring-b: oklch(0.8 0.1 250);
+  color-scheme: dark; }
+/* B 의 구조 요소(아이콘·번호 배지·링)를 그대로 */
+
+/* --- 표면: 카드 = rounded-xl + 1px border + shadow-sm (Card) --- */
+html:root .ac-card, html:root .card, html:root .task, html:root .row, html:root .callout, html:root .ref-details, html:root .destination, html:root .route, html:root .ac-help, html:root .s-card, html:root .summary a, html:root .usage,
+html:root .resume, html:root .pt-resume, html:root .door { border: 1px solid var(--line); box-shadow: var(--shadow-xs); border-radius: var(--radius-xl); background: var(--card); }
+html:root .row, html:root .task, html:root .callout, html:root .ref-details, html:root .destination, html:root .s-card, html:root .summary a, html:root .usage { border-radius: var(--radius-lg); }
+html:root .door:hover, html:root .route:hover { box-shadow: var(--shadow-2); }
+html:root .cmd, html:root .cmd-plain, html:root .command { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--soft); box-shadow: none; }
+html:root .stage-alt .stage-head { border-left: 0; padding-left: 0; }
+/* --- 버튼: h-9 rounded-md text-sm font-medium. 터치(coarse)에서는 44px 유지 --- */
+html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button { min-height: 40px; padding: 0 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: var(--text); font-size: var(--text-sm); font-weight: 500; box-shadow: none; }
+html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); line-height: 1.25; text-decoration: none; }
+html:root .pt-status, html:root .status { border: 1px solid var(--line); border-radius: var(--radius-pill); box-shadow: var(--shadow-xs); background: var(--bg); }
+html:root .ac-btn:hover, html:root .button:hover, html:root .js .copy:hover, html:root .step-done:hover, html:root .copy-button:hover { background: var(--soft); box-shadow: none; }
+html:root .ac-btn--primary, html:root .button-primary, html:root a.ac-btn--primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+html:root .ac-btn--primary:hover, html:root .button-primary:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+html:root .step-done[aria-pressed="true"] { background: var(--soft); border-color: var(--ok); color: var(--ok); box-shadow: none; }
+@media (pointer: coarse) { html:root .ac-btn, html:root .button, html:root .js .copy, html:root .step-done, html:root .copy-button, html:root .ac-chip, html:root .ph-opt { min-height: 44px; } }
+/* --- 토글 그룹/칩: outline Button 과 같은 모양, 선택 = accent 면 + 진한 테두리(색만으로 구분하지 않는다) --- */
+html:root .ac-chip, html:root .ph-opt, html:root .pt-chips a, html:root .chip { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: var(--text); box-shadow: none; font-weight: 500; }
+html:root .ac-chip:hover, html:root .ph-opt:hover, html:root .pt-chips a:hover { background: var(--soft); box-shadow: none; }
+html:root .ac-chip[aria-pressed="true"], html:root .ph-opt[aria-pressed="true"] { background: var(--soft); border-color: var(--primary); box-shadow: none; font-weight: 600; }
+/* --- 쓰는 방법 선택 = Tabs: 회색 트랙(bg-muted, rounded-lg, p-[3px]) 안에서 선택 항목이 흰 칩(shadow-sm) --- */
+html:root .track-bar .tb-label { color: var(--muted); }
+html:root .track-bar { gap: var(--space-2); }
+html:root .track-bar [data-track-set] { border: 1px solid transparent; background: transparent; box-shadow: none; color: var(--muted); border-radius: var(--radius-pill); }
+html:root .track-bar [data-track-set][aria-pressed="true"] { background: var(--bg); color: var(--text); border-color: var(--line); box-shadow: var(--shadow-1); }
+/* --- 배지/태그: rounded-full px-2 py-0.5 text-xs font-medium --- */
+html:root .ac-tag, html:root .tag, html:root .badge, html:root .rt-in { border-radius: var(--radius-pill); }
+html:root .ac-tag, html:root .badge { padding: 2px 8px; font-size: var(--text-xs); font-weight: 500; }
+/* --- 입력: h-9 rounded-md border shadow-xs, 포커스 = border + 3px 링 --- */
+html:root input[type="text"], html:root input[type="search"], html:root select, html:root .ac-input { min-height: 40px; padding-inline: 1rem; border: 1px solid var(--control-line); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--soft) 55%, transparent); box-shadow: none; color: var(--text); }
+html:root input:focus-visible, html:root select:focus-visible, html:root .ac-input:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); outline: 2px solid var(--ring); outline-offset: 0; }
+html:root :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* --- 알림(Alert): rounded-lg border px-4 py-3 text-sm. 상태색은 우리 값(대비) --- */
+html:root .license-note { border: 1px solid var(--hold); outline: 0; box-shadow: none; border-radius: var(--radius-lg); background: var(--card); }
+html:root .secure, html:root .envbox, html:root .row.is-hold, html:root .row.is-replace { outline: 0; border: 1px solid var(--hold); }
+html:root .envbox, html:root .row.is-keep { border: 1px solid var(--ok); }
+html:root .row.is-internal { outline: 0; border: 1px dashed var(--line-strong); }
+/* --- 링: 원반 = 카드 모양(border + shadow-sm), 호는 primary → 인디고 --- */
+html:root .ring { border: 1px solid var(--line); box-shadow: var(--shadow-1); }
+/* --- 목차(rail): 선택 항목은 배경색 대신 글자 굵기·색 --- */
+html:root .rail-list a[aria-current="true"] { background: transparent; color: var(--text); font-weight: 600; }
+html:root .rail-list a:hover { background: var(--soft); }
+/* --- 표: 행 아래 구분선만, 머리는 muted --- */
+html:root .project-type-table th, html:root .project-type-table td { border: 0; border-bottom: 1px solid var(--line); }
+html:root .project-type-table th { color: var(--muted); font-weight: 500; }
+/* --- 제목: font-semibold tracking-tight --- */
+html:root h1, html:root h2, html:root h3 { letter-spacing: -0.02em; }
+html:root .group-eyebrow::before, html:root .door::before { background: var(--text); }
+html:root .stage-num { border-radius: var(--radius-pill); min-width: 28px; height: 28px; background: var(--secondary); color: var(--secondary-fg); border: 1px solid var(--line); }
+html:root .stage[data-done="true"] .stage-num { background: color-mix(in oklab, var(--ok) 12%, var(--bg)); color: var(--ok); border-color: var(--ok); }
+
+/* ===== 글자·간격 — shadcn/Tailwind 스케일 =====
+   크기: xs 12/16 · sm 14/20 · base 16/24 · lg 18/28 · xl 20/28 · 2xl 24/32 · 3xl 30/36 · 4xl 36/40 (우리 토큰은 xs 13→12, 2xl 32→30 만 다르다).
+   제목(shadcn Typography): h1 text-4xl extrabold tracking-tight · h2 text-3xl semibold + border-b pb-2 · h3 text-2xl semibold · h4 text-xl semibold · p leading-7 · 보조 text-sm muted.
+   글꼴: Pretendard 유지 — Geist 는 한글 글리프가 없고(대체 글꼴로 떨어짐) 새 외부 호스트나 페이지당 ~100KB 인라인이 필요하다. Pretendard 의 라틴은 Inter 계열이라 shadcn 기본 인상과 가깝다. */
+html:root body { font-size: var(--text-sm); }
+html:root .hero h1, html:root h1.view-title { font-size: clamp(1.875rem, 1.1rem + 2.4vw, 3rem); line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; text-wrap: balance; color: var(--text); }
+html:root .hero .subtitle, html:root .mast p { font-size: 1.125rem; line-height: 1.75rem; color: var(--text-2); max-width: 62ch; font-weight: 400; }
+html:root .phase { border-bottom: 1px solid var(--line); padding-bottom: 0.75rem; margin-top: var(--space-16); }
+html:root .phase h2 { font-size: 1.875rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root .phase-intro { font-size: 1.125rem; line-height: 1.75rem; color: var(--text-2); }
+html:root .stage h3, html:root .help-stage h3 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root h4, html:root .sub, html:root .ph-q h4 { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.015em; }
+html:root .ac-help h2, html:root .route-head b { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .stage-body p, html:root .row-body, html:root .stage-lead, html:root .callout p { line-height: 1.75rem; }
+html:root .note, html:root .stage-body .note, html:root small { font-size: var(--text-sm); line-height: 1.25rem; color: var(--muted); }
+html:root .rt-in, html:root .rail .rt, html:root .jindex .rt, html:root .route-list .rt { font-size: var(--text-xs); line-height: 1; color: var(--muted); }
+html:root .group-eyebrow { font-size: 0.75rem; font-weight: 500; line-height: 1rem; letter-spacing: 0.05em; color: var(--muted); text-transform: uppercase; }
+html:root .group-eyebrow span { color: var(--muted); }
+html:root .rail-h, html:root .chips-h { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+html:root code, html:root .cmd-text { font-size: 0.875rem; }
+html:root p code, html:root li code, html:root dd code, html:root td code, html:root .note code { padding: 0.2rem 0.3rem; border-radius: 0.25rem; background: var(--soft); font-weight: 600; }
+html:root input[type="text"], html:root input[type="search"], html:root .ac-input { font-family: inherit; font-size: 1rem; }
+@media (min-width: 768px) { html:root input[type="text"], html:root input[type="search"], html:root .ac-input { font-size: 0.875rem; } }
+/* --- 간격: Card py-6 px-6 gap-6 · 칩/버튼 px-4 · 배지 px-2 py-0.5 · Alert px-4 py-3 --- */
+html:root .door { padding: 1.5rem; gap: 0.5rem; }
+html:root .door b { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .door small { font-size: 0.875rem; line-height: 1.25rem; color: var(--muted); }
+html:root .ac-help, html:root .resume, html:root .pt-resume { padding: 1.5rem; gap: 1.5rem; }
+html:root .pt-resume h2, html:root .resume h2 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.015em; }
+html:root .callout, html:root .license-note { padding: 0.75rem 1rem; }
+html:root .ac-chip, html:root .ph-opt, html:root .pt-chips a { padding: 0 1.25rem; }
+
+/* ===== Skills · Tools · OPS 의 기존 클래스 매핑(룩 C) — 왼쪽 강조 막대 제거, 상태는 색 + 기호 + 글자, 컨트롤은 알약 ===== */
+html:root .what-is { border-left: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 1rem 1.25rem; color: var(--text-2); font-size: var(--text-sm); line-height: 1.5rem; }
+/* 배지: 상태 기호(색만으로 구분하지 않는다) */
+html:root .badge-active::before { content: "✓ "; font-weight: 600; }
+html:root .badge-hold::before { content: "! "; font-weight: 600; }
+html:root .card.is-hold { border: 1px dashed var(--line-strong); box-shadow: none; }
+html:root .card.is-hold .badge-hold::before { content: "– "; }
+html:root .badge, html:root .badge-type, html:root .badge-version, html:root .badge-internal { border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0; }
+html:root .badge-internal { background: transparent; box-shadow: none; border: 1px solid var(--line); color: var(--muted); }
+/* 카탈로그 도구줄 */
+html:root .toolbar, html:root .result-bar { gap: var(--space-3); }
+html:root .field-label { font-size: var(--text-sm); font-weight: 500; }
+html:root .reset-button, html:root .button { min-height: 40px; }
+html:root .skip-link { border-radius: var(--radius-pill); }
+html:root .icon-btn, html:root #theme-btn { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); }
+html:root .icon-btn:hover, html:root #theme-btn:hover { background: var(--soft); }
+html:root .site-nav a, html:root nav a[aria-current="page"] { border-radius: var(--radius-pill); }
+/* OPS: 서비스 · 명령 · 콜아웃 · 접기 · 복사 */
+html:root .svc, html:root .cmd { border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: none; }
+html:root .svc { border-left-width: 1px; } html:root .svc:hover { background: var(--soft); }
+html:root .svc[data-state="down"], html:root .cmd[data-risk="prod"], html:root .cmd[data-risk="sudo"], html:root .cmd[data-risk="rollback"] { border-color: color-mix(in oklab, var(--danger) 55%, var(--line)); }
+html:root .callout { border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 1rem 1.25rem; box-shadow: none; }
+html:root .callout.warn { border-color: color-mix(in oklab, var(--hold) 55%, var(--line)); }
+html:root .copy { border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); font-weight: 500; min-height: 32px; padding: 0 0.875rem; }
+html:root .copy:hover { background: var(--soft); }
+html:root .pre-block, html:root .table-scroll { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+html:root .fold > summary { font-weight: 600; }
+html:root .masthead h1 { font-size: clamp(1.875rem, 1.1rem + 2.4vw, 3rem); line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; text-wrap: balance; }
+html:root .sec-nav a, html:root .subnav a { border-radius: var(--radius-pill); font-weight: 500; }
+html:root .sec-nav a[aria-current="true"], html:root .sec-nav a.active { background: var(--primary); color: var(--primary-fg); }
+
+/* ===== 큼직한 위계(측정 기준: shadcn 홈페이지 — 큰 숫자 36/40·500, 카드 제목 16/500, 설명 14/20 muted, 카드 안쪽 여백 20~24px) ===== */
+html:root .summary { gap: var(--space-4); }
+html:root .summary a { padding: 1.25rem 1.5rem; gap: 0.25rem; }
+html:root .summary b { font-size: 2.25rem; line-height: 2.5rem; font-weight: 500; letter-spacing: -0.025em; }
+html:root .summary-name { font-size: 0.875rem; font-weight: 500; }
+html:root .summary-sub { font-size: 0.75rem; color: var(--muted); }
+html:root .s-section { margin-top: var(--space-16); padding-top: var(--space-8); }
+html:root .s-section h2, html:root .section > h2, html:root .sec > h2, html:root .fold > summary h2 { font-size: 1.875rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.025em; }
+html:root .s-card { padding: 1.25rem 1.5rem; gap: 0.5rem; }
+html:root .s-card p, html:root .s-card .s-desc { font-size: 0.875rem; line-height: 1.375rem; }
+html:root .card { padding: 1.5rem; }
+html:root .card .description, html:root .card p { font-size: 0.875rem; line-height: 1.375rem; }
+html:root .card h2, html:root .card h3 { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+html:root .grid, html:root .s-grid { gap: var(--space-4); }
+html:root .svc, html:root .cmd { padding: 1rem 1.25rem; }
+html:root .svc-name { font-size: 0.875rem; font-weight: 500; }
+html:root .sec { margin-top: var(--space-12); }
+html:root .callout p, html:root .prose p { line-height: 1.5rem; }
+
+
+/* --- Base --------------------------------------------------------------- */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+
+/* Every anchor jump and every scroll-to-focus clears the sticky header
+   (WCAG 2.4.11 Focus Not Obscured). */
+html { scroll-padding-top: calc(var(--head-h) + var(--space-4)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+  /* Korean line breaking. Without `keep-all` the UA may break between any two
+     Hangul syllables, which splits a word across two lines ("브 / 라우저") and
+     is what a Korean reader reads as a broken layout. `break-word` is kept as
+     the escape hatch so a single token longer than the line (a URL, a Windows
+     path) still wraps instead of overflowing. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Code carries long unbreakable tokens; there, breaking mid-token is correct
+   and `overflow-wrap: anywhere` (set per component) must not be held back by
+   the inherited `keep-all`. */
+code, pre, kbd, samp { word-break: normal; }
+
+/* Hostnames, package names and other long Latin identifiers must break at
+   their own dots and hyphens; `keep-all` suppresses those opportunities and
+   the emergency break then lands mid-token ("national-assembly-tracke / r"). */
+.host, .link-button, .id-token {
+  word-break: normal;
+  /* `break-word`, not `anywhere`: the hyphen and dot inside the identifier are
+     tried first, and a mid-token break is the last resort. */
+  overflow-wrap: break-word;
+}
+
+/* Wrapping quality. `pretty` keeps a lone word off the last line of a
+   paragraph; `balance` evens the lines of the short blocks where a one-word
+   last line is most visible (headings, subtitles, notes). Both fall back to
+   the normal greedy algorithm where the browser does not support them. */
+p, li, dd, figcaption, summary, blockquote { text-wrap: pretty; }
+
+h1, h2, h3, h4,
+.subtitle, .note, .section-intro, .meta-line, .field-label { text-wrap: balance; }
+
+.wrap {
+  max-width: var(--wrap-max);
+  margin: 0 auto;
+  padding: var(--space-12) var(--space-6) var(--space-16);
+}
+
+code, .mono, kbd { font-family: var(--font-mono); }
+
+a { color: var(--accent); }
+
+/* Visible focus for every interactive element. Never remove without replacing. */
+:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+/* Keep a focused element clear of the viewport edge (WCAG 2.4.11). */
+a, button, input, select, summary, [tabindex] { scroll-margin: var(--space-8); }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: fixed;
+  left: var(--space-4);
+  top: -100px;
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-weight: var(--w-med);
+}
+
+.skip-link:focus { top: var(--space-4); }
+
+/* --- Site header + canonical navigation -------------------------------- */
+/* Sticky, not fixed: it stays in normal flow, so there is no content jump and
+   no body padding to keep in sync. Opaque background required, since content
+   scrolls underneath. */
+.site-head {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* The header only earns a shadow once there is content behind it. Driven by
+   scroll position rather than a scroll listener, and the height never changes
+   because --head-h is what scroll-padding-top is derived from. */
+@keyframes head-lift {
+  from { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0) }
+  to   { box-shadow: 0 2px 14px -6px rgba(20, 27, 34, .30) }
+}
+
+@supports (animation-timeline: scroll(root block)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .site-head {
+      animation: head-lift linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 120px;
+    }
+  }
+}
+
+/* Inner row shares the content column's max-width and gutters. */
+.site-head-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-width: var(--wrap-max);
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-6);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  gap: var(--space-2);
+  color: inherit;
+  text-decoration: none;
+  font-weight: var(--w-bold);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  font-weight: var(--w-bold);
+  letter-spacing: 0;
+}
+
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+  transition: background-color var(--duration-fast) var(--ease),
+              color var(--duration-fast) var(--ease);
+}
+
+.site-nav a:hover { background: var(--soft); color: var(--text); }
+
+/* --- theme toggle -------------------------------------------------------
+   Matched to the ops page's .icon-btn, down to the 40px box and the hover:
+   the two surfaces share one control. --control-line rather than ops'
+   --line-strong, because on this light ramp --line-strong measures 1.68:1
+   and would give the button no visible boundary (WCAG 1.4.11). */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  margin-left: var(--space-1);
+  padding: 0;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.icon-btn:hover { background: var(--soft); }
+
+@media (max-width: 640px) {
+  .icon-btn { width: var(--tap-min); height: var(--tap-min); }
+}
+
+/* No JS, no working toggle — so do not advertise one. */
+.icon-btn { display: none; }
+.js .icon-btn { display: inline-grid; }
+
+.site-nav a[aria-current="page"] {
+  background: var(--soft);
+  color: var(--text);
+  /* The most-repeated control state in the system. Its --soft fill is 1.06:1
+     against the page, so this outline is the only non-colour cue that says
+     which site you are on - it has to clear 1.4.11's 3:1. */
+  box-shadow: inset 0 0 0 1px var(--control-line);
+}
+
+/* The header is sticky, so on small screens it must stay one short row. The
+   brand keeps its mark and drops the wordmark (the accessible name is kept in
+   .sr-only text), which frees the width the five nav labels need. */
+@media (max-width: 640px) {
+  /* Desktop padding was applied at every width: 24px of .wrap either side plus
+     24px of card padding either side left a 390px phone with 292px of content.
+     Stepping both down one notch returns 34px of line length without breaking
+     the 4px scale. The gutter drops with the padding so cards stacked in one
+     column keep an even rhythm. */
+  :root { --head-h: 53px; --card-pad: var(--space-4); }
+
+  .wrap { padding: var(--space-6) var(--space-4) var(--space-12); }
+
+  .site-head-inner {
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+  }
+
+  /* Touch target 44x44: the mark stays where the 12px gutter puts it, the hit
+     area grows 9px each side (negative margin cancels the layout cost). */
+  .brand { min-width: var(--tap-min); min-height: var(--tap-min); justify-content: center; margin-left: -9px; }
+  .brand-text { display: none; }
+  .icon-btn { margin-left: 0; }
+
+  .site-nav {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 0;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .site-nav a {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    justify-content: center;
+    padding: 0 var(--space-3);
+  }
+}
+
+/* Very narrow phones: tighten padding further so nothing wraps at 320px.
+   The header row is deliberately nowrap (wrapping would double its height and
+   desync --head-h, which scroll-padding-top depends on), so the row must fit
+   by construction rather than by luck. Measured at 320px with system-ui the
+   five nav labels ended 6px short of the viewport — correct, but too thin a
+   margin to survive a client whose UI font is wider (Segoe UI, Malgun Gothic,
+   Apple SD Gothic Neo). These values restore a usable buffer. */
+@media (max-width: 400px) {
+  .site-nav a { padding: 0 var(--space-2); font-size: var(--text-xs); }
+}
+
+/* --- Page masthead ------------------------------------------------------ */
+.masthead { margin-bottom: var(--space-8); }
+
+h1 {
+  margin: 0 0 var(--space-2);
+  font-size: clamp(var(--text-2xl), 5vw, 3rem);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+
+/* No per-element reading measure. The layout column is already the measure:
+   content maxes out at --wrap-max (1120px, i.e. ~1072px of text) and stage
+   bodies at 816px, so a line can never run away. Capping again inside that
+   column only forced text to wrap while the column still had room. */
+.subtitle {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: var(--text-md);
+  line-height: 1.65;
+}
+
+.meta-line {
+  margin-top: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* --- Cards, badges, buttons -------------------------------------------- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  padding: var(--card-pad);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.badge {
+  display: inline-block;
+  padding: var(--space-1) 9px;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--w-med);
+}
+
+.badge-ok { color: var(--ok); }
+.badge-hold { color: var(--hold); }
+
+.badge-internal {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--muted);
+}
+
+/* Keycap. A shortcut has to read as a physical key: a real edge plus a heavier
+   bottom border does that, where the previous inset shadow left it flat against
+   --soft with no outline at all. inline-block so the vertical padding cannot
+   bleed into neighbouring lines, and line-height 1.4 keeps the cap inside the
+   1.6 body line box. Size comes from --text-code (fixed rem), never em, so a
+   <kbd> nested in already-scaled text cannot compound. */
+kbd {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--control-line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--text);
+  font-size: var(--text-code);
+  font-weight: var(--w-med);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease),
+              border-color var(--duration-fast) var(--ease);
+}
+
+.button:hover { background: var(--soft); }
+.button:active { background: var(--line); }
+
+.button-primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.button-primary:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.button-primary:active { background: var(--accent); }
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* --- Form controls ----------------------------------------------------- */
+input, select, button { font: inherit; }
+
+/* type="text" was missing, so the one text input in the system (#member-id)
+   fell through to the UA control: 28px tall, 2px inset bevel, square corners,
+   and a mid-grey box in dark mode. */
+input[type="search"], input[type="text"], select {
+  min-height: var(--tap-min);
+  padding: var(--control-pad-y) var(--control-pad-x);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: var(--text);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--w-med);
+}
+
+/* --- Section rhythm ---------------------------------------------------- */
+.section { margin-top: var(--space-12); }
+
+.section > h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xl);
+  letter-spacing: -0.02em;
+}
+
+.section-intro {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+}
+
+/* min() keeps the track from forcing overflow on very narrow phones:
+   below ~300px of available width the column collapses to 100% instead. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-6);
+}
+
+/* Must sit after .grid, not up in the 640px block near the header: same
+   specificity means source order decides, and a media query earlier in the
+   file loses to the unconditional rule below it. On one column the gutter is
+   pure vertical rhythm, so it tracks the reduced --card-pad. */
+@media (max-width: 640px) {
+  .grid { gap: var(--space-4); }
+}
+
+.note {
+  max-width: 72ch;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+/* --- Footer ------------------------------------------------------------ */
+footer {
+  margin-top: var(--space-12);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+footer a { color: var(--accent); }
+
+/* Secondary footer navigation. Quiet by design: these are reference
+   destinations, not part of the onboarding path. No separator character —
+   a wrapped "·" would start a line, which reads as broken in Korean. */
+.foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.foot-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  font-size: var(--text-sm);
+  /* No resting underline: two accent-coloured labels under a rule already read
+     as links, and the underline made this quiet row shout. The underline comes
+     back on hover and keyboard focus, so the affordance is not lost. */
+  text-decoration: none;
+}
+
+.foot-links a:hover,
+.foot-links a:focus-visible { text-decoration: underline; }
+
+/* --- Motion preference ------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+    /* A scroll-driven animation takes its progress from scroll position, not
+       from time, so animation-duration above does not stop it. Measured: with
+       only the duration override a scroll() progress bar still tracked scroll
+       1:1 under `reduce`. Cutting the timeline is what actually stops it — and
+       anything driven this way must also declare a usable static state, since
+       a bar left at scaleX(0) reads as broken rather than as "no motion". */
+    animation-timeline: none !important;
+  }
+}
 
 /* --- tools page -------------------------------------------------------- */
 .what-is {
@@ -332,7 +1599,41 @@
 
 <body>
 <svg class="sprite" aria-hidden="true" focusable="false"><symbol id="gh-mark" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol></svg>
-{{NAV}}
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+<header class="site-head">
+<div class="site-head-inner">
+  <a class="brand" href="https://@@PORTAL_HOST@@/" aria-label="@@BRAND@@ 홈">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle cx="16" cy="16" r="3.6" fill="currentColor"/>
+        <circle cx="16" cy="6.5" r="2.4" fill="currentColor"/>
+        <circle cx="7.4" cy="22" r="2.4" fill="currentColor"/>
+        <circle cx="24.6" cy="22" r="2.4" fill="currentColor"/>
+        <path d="M16 12.4V8.9M13.4 18.1l-4 2.4M18.6 18.1l4 2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span class="brand-text">@@BRAND@@</span>
+  </a>
+
+  <nav class="site-nav" aria-label="@@BRAND@@ 사이트">
+    <a href="https://@@PORTAL_HOST@@/">Portal</a>
+    <a href="https://@@PORTAL_HOST@@/guide/">Guide</a>
+    <a href="https://@@PORTAL_HOST@@/skills/">Skills</a>
+    <a href="https://@@PORTAL_HOST@@/tools/" aria-current="page">Tools</a>
+    <a href="https://@@FILES_HOST@@/">Files</a>
+  </nav>
+
+  <!-- Same control, same icon, same three-state cycle as @@PORTAL_HOST@@/ops/. -->
+  <button type="button" class="icon-btn" id="theme-btn" aria-label="테마 변경">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.4" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"
+            stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+  </button>
+</div>
+</header>
 
 <div class="wrap">
 
@@ -343,7 +1644,7 @@
   <h1>Tools Hub</h1>
   <p class="subtitle">
     @@BRAND@@이 중앙에서 운영하며 회원이 지금 사용할 수 있는
-    문서 처리 · 법률정보 · 데이터 검색 도구와 서비스의 <strong>카탈로그</strong>입니다.
+    문서 처리&nbsp;· 법률정보&nbsp;· 데이터 검색 도구와 서비스의 <strong>카탈로그</strong>입니다.
   </p>
   <p class="what-is">
     <strong>Tool</strong>은 실제 실행 기능을 제공합니다.
@@ -353,24 +1654,24 @@
   <p class="meta-line" id="data-meta"></p>
 
   <details class="usage">
-    <summary>@@BRAND@@ Tool 세 계층 · 사용 방법</summary>
+    <summary>@@BRAND@@ Tool 세 계층&nbsp;· 사용 방법</summary>
     <div class="usage-body">
       <div class="usage-item">
         <strong>1. 관리형 MCP — 이미 등록되어 있음</strong>
         <p>
-          @@BRAND@@이 회원 Claude·Codex에 등록해 둔 계층입니다.
+          @@BRAND@@이 회원 Claude&#8288;·Codex에 등록해 둔 계층입니다.
           하려는 일을 그대로 요청하면 Agent가 필요한 Tool을 사용합니다.
           MCP 서버를 직접 실행하거나 설정할 필요가 없고,
           <strong>token이나 header를 입력할 일도 없습니다.</strong>
-          Kordoc · MarkItDown · Crawl4AI · Korean Law가 여기에 해당합니다 —
+          Kordoc&nbsp;· MarkItDown&nbsp;· Crawl4AI&nbsp;· Korean Law가 여기에 해당합니다 —
           문서는 Kordoc, 그 밖의 일반 파일을 Markdown으로 읽는 것은 MarkItDown,
-          웹 페이지를 읽어 오는 것은 Crawl4AI, 법령 · 판례는 Korean Law입니다.
-          로그인 · 클릭처럼 웹을 <strong>조작</strong>하는 일은 MCP가 아니라
+          웹 페이지를 읽어 오는 것은 Crawl4AI, 법령&nbsp;· 판례는 Korean Law입니다.
+          로그인&nbsp;· 클릭처럼 웹을 <strong>조작</strong>하는 일은 MCP가 아니라
           <a href="https://@@PORTAL_HOST@@/skills/#core">agent-browser Skill</a>이 맡습니다.
         </p>
         <p>
           <strong>Antigravity</strong>(<code>agy</code>)는 관리형 MCP 등록 대상이 아닙니다.
-          같은 개발환경에서 함께 쓰는 별도 Agent이며, 위 Tool은 Claude·Codex에서 바로 쓰입니다.
+          같은 개발환경에서 함께 쓰는 별도 Agent이며, 위 Tool은 Claude&#8288;·Codex에서 바로 쓰입니다.
           Paseo 앱에서 Antigravity를 쓰기 위한 인증은
           <a href="https://@@PORTAL_HOST@@/#agent-auth">Portal의 Agent 인증 안내</a>에 있습니다.
         </p>
@@ -380,7 +1681,7 @@
         <strong>2. 중앙 서비스 — 직접 쓰거나 호출할 때</strong>
         <p>
           MCP 뒤에 있는 원본 서비스입니다.
-          한글 · HWPX · 공문서를 다루는 Kordoc이 여기에 해당합니다.
+          한글&nbsp;· HWPX&nbsp;· 공문서를 다루는 Kordoc이 여기에 해당합니다.
           문서 작업은 Agent에게 그대로 요청하면 되고,
           API를 직접 호출할 때만 아래 카드의 <strong>API 문서</strong>와
           <strong>OpenAPI 명세</strong>를 참고합니다.
@@ -400,7 +1701,7 @@
       </div>
 
       <div class="usage-item">
-        <strong>3. 후보 · 보류 — 아직 제공하지 않음</strong>
+        <strong>3. 후보&nbsp;· 보류 — 아직 제공하지 않음</strong>
         <p>
           도입을 검토 중이라 지금은 쓸 수 없는 항목입니다.
           아래 목록에서 <strong>hold</strong> 배지와 점선 테두리로 구분되며,
@@ -435,7 +1736,7 @@
 
       <div class="usage-item">
         <p>
-          여기는 공용 Tool · REST · MCP 기능을 모아 둔 registry입니다.
+          여기는 공용 Tool&nbsp;· REST&nbsp;· MCP 기능을 모아 둔 registry입니다.
           요청을 대신 처리하는 게이트웨이가 아닙니다.
           Skill 사용법은 <a href="https://@@PORTAL_HOST@@/#capabilities">Portal의 Skills &amp; Tools 안내</a>에 정리되어 있습니다.
         </p>
@@ -452,7 +1753,7 @@
 </main>
 
 <footer>
-  @@BRAND@@ Tool Portal · Tool은 실제 실행 기능을 제공하고,
+  @@BRAND@@ Tool Portal&nbsp;· Tool은 실제 실행 기능을 제공하고,
   Skill은 AI가 해당 기능을 올바르게 사용하는 방법을 제공합니다.
 
   <nav class="foot-links" aria-label="보조 링크">
@@ -464,7 +1765,100 @@
 </div>
 
 <script>
-{{SHARED_JS}}
+/* ==========================================================================
+   @@BRAND@@ shared helpers
+   This block is byte-identical on skills / tools.
+   ========================================================================== */
+
+/* Escape text for HTML interpolation. Not sufficient for URL contexts —
+   use safeUrl() for anything that lands in href/src. */
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+/* Allow only http(s) URLs into href. Blocks javascript:, data:, vbscript:
+   and any other scheme, including obfuscated casing and control characters.
+   Returns "" when the value is not a safe absolute-or-relative http(s) URL. */
+function safeUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (raw === "") return "";
+
+  let parsed;
+  try {
+    parsed = new URL(raw, window.location.origin);
+  } catch {
+    return "";
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  return parsed.href;
+}
+
+/* Format a registry date as a Korean date. Reads the calendar date straight
+   out of the ISO string so the displayed value matches the registry's own date
+   regardless of the viewer's timezone. Returns "" if unparseable. */
+function formatDate(value) {
+  const raw = String(value ?? "").trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (!match) return "";
+
+  const [, year, month, day] = match;
+  return `${year}. ${month}. ${day}`;
+}
+
+/* Registry copy uses "\u00b7" as a separator in two forms, spaceless
+   ("\uc791\uc131\u00b7\ubcc0\ud658\u00b7\ud3b8\uc9d1") and spaced ("Claude \u00b7 Codex"). A line must never
+   *begin* with it, and the two forms need different fixes. Measured in a real
+   render at 16 widths, not reasoned from UAX 14:
+
+   - spaceless: a word joiner before the separator removes the break
+     opportunity in front of it and keeps the one after it.
+   - spaced: the break opportunity *is* the space, and a joiner does not
+     remove it -- Chrome still broke "\uc791\uc131 \u00b7 \ubcc0\ud658" and ". Claude \u00b7 Codex" at
+     320 / 430 / 768 / 900px. Replacing that one space with a non-breaking
+     space does remove it, and leaves the break after the separator. This is
+     the same fix `tighten_separators()` applies to static copy at build time.
+
+   Both edits are invisible in the rendered string. Applied to registry prose
+   and list items only -- never to a command that a member may copy. */
+function bindSeparators(value) {
+  return String(value ?? "")
+    .replace(/ ([\u00b7\u30fb])/g, "\u00a0$1")
+    .replace(/([^\s])([\u00b7\u30fb])/g, "$1\u2060$2");
+}
+
+/* Copy text to the clipboard, with a fallback for non-secure contexts.
+   Resolves true on success. */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 const toolsRoot = document.getElementById("tools");
 const errorBox = document.getElementById("error");

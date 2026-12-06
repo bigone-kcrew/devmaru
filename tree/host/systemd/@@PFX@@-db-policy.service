@@ -9,6 +9,6 @@ Nice=19
 IOSchedulingClass=idle
 TimeoutStartSec=900
 ProtectSystem=strict
-ReadWritePaths=/var/lib/@@PFX@@ /run /srv/@@PFX@@/backups
+ReadWritePaths=/var/lib/@@PFX@@ /run -/srv/@@PFX@@/backups
 PrivateTmp=yes
 NoNewPrivileges=yes

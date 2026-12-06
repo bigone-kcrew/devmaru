@@ -56,4 +56,34 @@ else caddy validate --config "$C/Caddyfile" 2>&1 | tail -5; echo "실패: Caddyf
 chown -R caddy:caddy /var/log/caddy
 systemctl enable caddy >/dev/null 2>&1; systemctl reload-or-restart caddy
 sleep 2; systemctl is-active --quiet caddy && echo "성공: caddy 동작 중" || { echo "실패: caddy 가 시작되지 않음(journalctl -u caddy)"; exit 1; }
+SB=/usr/local/sbin
+# >>> domain-resync (1.9.3)
+# 도메인을 바꿔 다시 설치해도 회원 블록(sites.d·members.d·apps.d)은 만들 때만 쓰는 파일이라 옛 이름으로 남고, Caddy 가 옛 이름으로 인증서를 계속 요청한다.
+# 도구가 만든 블록(첫 줄 표시)인데 주소 줄이 지금 DOMAIN 이 아니면 그 도구로 다시 쓴다. 저장한 상태 없이 파일 내용으로 판단하므로
+# 같은 도메인이면 아무것도 호출하지 않고, site.env 를 먼저 고친 뒤 update 하거나 --resume 해도 동작한다. 도구 실패는 경고만 한다(설치는 계속).
+stale(){ # <폴더> <도구> — 주소가 <이름>.<접미사> 가 아닌 도구 블록의 이름들(접미사: site·app=DOMAIN, paseo=paseo.DOMAIN)
+  local f m sfx=$DOMAIN; [ "$2" = paseo-caddy ] && sfx=paseo.$DOMAIN
+  for f in "$C/$1"/*.caddy; do
+    [ -e "$f" ] || continue; m=$(basename "$f" .caddy)
+    grep -q "^# $PFX-$2: $m " "$f" && ! grep -qxF "$m.$sfx {" "$f" && echo "$m"
+  done; return 0; }
+# 도구에는 렌더 때 DOMAIN 이 박혀 있다 — --only 로 20 단계를 건너뛰면 도구가 옛 도메인으로 다시 쓰므로, 호출 뒤 주소를 다시 확인해 «성공» 을 말한다
+still(){ stale "$1" "$2" | grep -x "$3" >/dev/null; }   # -q 를 쓰면 grep 이 먼저 끝나 stale 이 SIGPIPE(141)를 맞고 pipefail 아래서 «남지 않음» 으로 오판한다(회원 2명 이상)
+STALE_TOOL_HINT="도구가 옛 도메인으로 렌더돼 있습니다(--only 로 일부 단계만 돌렸나요?). 20 단계부터 전체를 다시 적용하세요: sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/$PFX/site.env --yes"
+for m in $(stale sites.d site-caddy); do   # 스스로 공용 락을 잡는다 — flock 으로 감싸지 않는다
+  if "$SB/$PFX-site-caddy" add "$m" 2>&1 | sed 's/^/    /'; then
+    if still sites.d site-caddy "$m"; then echo "경고: 회원 웹 블록이 옛 도메인으로 남음 — $m: $STALE_TOOL_HINT"; else echo "성공: 회원 웹 블록 새 도메인으로 — $m.$DOMAIN"; fi
+  else echo "경고: 회원 웹 블록이 옛 도메인으로 남음 — sudo $PFX-site-caddy add $m"; fi
+done
+for m in $(stale members.d paseo-caddy); do
+  if flock /run/$PFX-paseo-caddy.lock "$SB/$PFX-paseo-caddy" add "$m" 2>&1 | sed 's/^/    /'; then
+    if still members.d paseo-caddy "$m"; then echo "경고: Paseo 직접 연결 블록이 옛 도메인으로 남음 — $m: $STALE_TOOL_HINT"; else echo "성공: Paseo 직접 연결 블록 새 도메인으로 — $m.paseo.$DOMAIN"; fi
+  else echo "경고: Paseo 직접 연결 블록이 옛 도메인으로 남음(개발환경이 꺼져 있으면 켠 뒤) — sudo flock /run/$PFX-paseo-caddy.lock $PFX-paseo-caddy add $m"; fi
+done
+if [ -n "$(stale apps.d app-sync)" ]; then
+  if "$SB/$PFX-app-sync" 2>&1 | sed 's/^/    /'; then
+    if [ -n "$(stale apps.d app-sync)" ]; then echo "경고: 회원 앱 블록이 옛 도메인으로 남음 — $STALE_TOOL_HINT"; else echo "성공: 회원 앱 블록 다시 맞춤($PFX-app-sync)"; fi
+  else echo "경고: 회원 앱 블록 동기화 실패 — 1분 타이머가 다시 시도합니다(sudo $PFX-app-sync)"; fi
+fi
+# <<< domain-resync
 echo "결과: 통과"

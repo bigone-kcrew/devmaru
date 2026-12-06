@@ -58,3 +58,7 @@ sudo <접두어>-firewall off
   - 막힌 게시 포트를 쓰려면 접속하는 쪽 대역을 `ADMIN_CIDRS` 에 넣어 다시 `apply` 하거나, 게시를 127.0.0.1 로 바꾸고 리버스 프록시(Caddy)로 여세요. 예) Files 의 SFTP 2022 는 허용 목록에 없으므로 외부에서는 **차단**됩니다.
   - IPv6(`after6.rules`)와, 도커 브리지 이름이 `docker0`·`br-*` 가 아닌 구성은 다루지 않습니다.
 - 클라우드·상위 방화벽(공유기·보안 그룹)은 별도입니다.
+
+## 웹 쪽 관리자 대역 제한(Caddy, 1.9.3)
+- `ADMIN_CIDRS` 는 방화벽 말고도 Caddy 에서 Cockpit·Uptime Kuma·**n8n**(운영 웹훅 `/webhook/*` 만 예외)·**SFTPGo 관리자 화면 `/web/admin*`** 을 막는 데 쓰입니다. 대역 밖은 403. 회원용 Files 화면(`/web/client`)·API·SFTP 는 그대로입니다.
+- SFTPGo 는 로그인 반복 실패를 막는 defender 를 켭니다(SFTPGo 기본값: 30분 동안 점수 15 — 없는 계정 2점·틀린 비밀번호 1점 — 이면 그 IP 를 30분 차단). 같은 공유기 뒤 여러 사람이 함께 틀리면 함께 막힐 수 있습니다. 풀기: SFTPGo 관리자 화면의 차단 목록에서 지우거나 `sudo docker restart sftpgo`(기록은 메모리에만 있음).

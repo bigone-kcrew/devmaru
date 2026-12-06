@@ -1,9 +1,16 @@
 
-# 모듈: n8n
+# 모듈: n8n — 관리자 대역(ADMIN_CIDRS)만. 처음 여는 사람이 소유자 계정을 만들므로 공개해 두면 설치 중 낯선 사람이 선점할 수 있다.
+# 대역을 넓히려면 site.env 의 ADMIN_CIDRS 에 대역을 더하고 update 한다(docs/N8N.md).
 @@N8N_HOST@@ {
 	import access_log
 	# 회원 등록 메일·운영 알림 웹훅은 서버 안(127.0.0.1:5678)에서만 부른다 — 공개 주소로는 열지 않는다
 	@onboarding_hook path /webhook/@@PFX@@-member-onboarding* /webhook-test/@@PFX@@-member-onboarding* /webhook/@@PFX@@-ops-notify* /webhook-test/@@PFX@@-ops-notify*
 	respond @onboarding_hook 404
+	# 대역 밖에서는 외부 서비스가 부르는 운영 웹훅(/webhook/*)만 통과 — 위 404 가 먼저 적용된다(같은 respond 는 적힌 순서)
+	@denied {
+		not remote_ip @@ADMIN_CIDRS@@
+		not path /webhook/*
+	}
+	respond @denied "Forbidden" 403
 	reverse_proxy 127.0.0.1:5678
 }

@@ -220,6 +220,10 @@ def main(argv):
             det = f"보관 {rj['days']}일({rj['source']})·최소 {rj['keep_last']}개 보존" + (f"·스냅샷 {sn}개" if isinstance(sn, int) else "") + (f"·마지막 정리 {lr}" if lr else "·정리 기록 없음")
             if lr == "FAIL": it("backup", "backup_retention", "warn", "백업 보관 정리가 마지막에 실패함", det, f"sudo {PFX}-backup-retention run")
             else: it("backup", "backup_retention", "ok", "백업 보관 정책", det)
+        if run([BIN + "/systemctl", "is-active", "--quiet", f"{PFX}-backup-weekly.timer"])[0] == 0: it("backup", "backup_timer", "ok", "정기 백업 타이머 켜짐", f"{PFX}-backup-weekly.timer")
+        else: it("backup", "backup_timer", "warn", "정기 백업이 꺼져 있음", "타이머 기본값은 꺼짐 — 손으로 실행할 때만 백업됩니다", f"sudo systemctl enable --now {PFX}-backup-weekly.timer")
+        # 범위는 고정된 사실이라 자동 판정(⚠)하지 않고 사람이 확인할 항목(❔)으로 둔다
+        it("backup", "backup_scope", "manual", "백업 범위 확인 — 회원 workspace 제외·저장소가 같은 서버 디스크", f"회원 파일(/srv/{PFX}/users)은 백업 대상이 아니고 저장소(/srv/{PFX}/backups/restic)는 디스크 고장 때 함께 잃습니다", "서버 밖 사본(회원 데이터·저장소)을 따로 정하세요")
         it("backup", "backup_offsite", "manual", "저장소 암호를 서버 밖에 보관", "서버가 확인할 수 없습니다 — 비밀번호 관리자 등에 따로 보관하세요", "")
     for m, names in (("kordoc", ("kordoc",)), ("markitdown", ("markitdown",)), ("crawl4ai", ("crawl4ai", "crawl4ai-api"))):
         if has(m):

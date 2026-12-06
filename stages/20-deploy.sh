@@ -18,7 +18,7 @@ usermod -aG "$PFX" "$ADMIN_USER"
 echo "성공: 그룹 $PFX (gid $GID), $ADMIN_USER 추가"
 # 보안(1.8.3 F6): 회원 폴더 ACL 의 u:1000 은 SFTPGo 컨테이너(uid 1000)용이다. 호스트의 uid 1000 이 회원이 되면 그 회원이 전원 데이터를 읽고 쓴다.
 # uid 1000 이 비어 있으면 잠긴 서비스 계정으로 선점해 회원이 받지 못하게 한다. 관리자(ADMIN_USER)가 1000 이면 그대로 둔다.
-U1000=$(getent passwd 1000 | cut -d: -f1)
+U1000=$(getent passwd 1000 | cut -d: -f1 || true)   # 1.9.3: uid 1000 이 없으면 getent 가 2 를 돌려줘 pipefail 로 단계가 중단되던 것(Lima·일부 클라우드 이미지)
 if [ -z "$U1000" ]; then useradd -u 1000 -r -M -N -s /usr/sbin/nologin "$PFX-files" && echo "성공: uid 1000 을 서비스 계정 $PFX-files 로 선점(회원이 받지 못하게)" || echo "경고: uid 1000 을 선점하지 못했습니다 — 첫 회원이 uid 1000 을 받으면 전원 데이터에 접근합니다"
 elif [ "$U1000" != "$ADMIN_USER" ] && [ "$U1000" != "$PFX-files" ]; then echo "경고: 호스트 uid 1000 이 $U1000 입니다(관리자 아님) — 회원 폴더 ACL 의 u:1000(SFTPGo 용)으로 이 계정이 전원 데이터에 접근합니다. 회원이 아닌 계정인지 확인하세요"; fi
 # 보안(1.8.3 C1): 회원(그룹 $PFX)이 sftp 로 이 폴더의 항목을 이름 바꾸거나 새로 만들 수 있으면 root 가 실행하는 경로(<O>/scripts 등)를 바꿔치기해 root 가 된다.
@@ -31,6 +31,7 @@ install -d -o root -g "$PFX" -m 2755 "$S" "$S/users" "$S/public" "$S/services"
 install -d -o root -g "$PFX" -m 3775 "$S/shared"
 # 온보딩 폴더: 그룹(회원 포함)이 쓸 수 없다 — 회원이 파일·심볼릭 링크를 심어 root 도구가 엉뚱한 파일을 읽거나 쓰게 하는 것을 막는다(0750, setgid 없음)
 install -d -o root -g "$PFX" -m 0750 "$S/onboarding"
+install -d -o root -g root -m 0700 "/srv/$PFX/backups"   # 1.9.3: backup 모듈 없이도 db-policy(보관 기간 지난 회원 DB 덤프)가 쓸 폴더가 있어야 한다
 install -d -o root -g root -m 0755 "/etc/$PFX" "$S/admin-ops/site" "$S/admin-harness/bin" "$S/nvme" "$S/canary" "$S/public/portal" "$S/public/skills" "$S/public/tools" "$S/public/assets" "$O/config" "$O/config/env" "$O/images" "$O/compose" "$O/docs" "$O/tools"
 install -d -o root -g root -m 0700 "/etc/$PFX/secrets"
 cp_tree(){ [ -e "$R/$1" ] && { mkdir -p "$2"; rsync -a "$R/$1/" "$2/"; }; }

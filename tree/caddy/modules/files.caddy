@@ -1,6 +1,12 @@
 
-# 모듈: files (SFTPGo 웹)
+# 모듈: files (SFTPGo 웹) — 회원 화면(/web/client)·API 는 공개, 관리자 화면(/web/admin*)·관리자 토큰 발급(/api/v2/token, 회원용은 /api/v2/user/token)만 관리자 대역(ADMIN_CIDRS).
+# 설치기·도구는 127.0.0.1:8080 을 직접 부르므로 이 제한과 무관하다.
 @@FILES_HOST@@ {
 	import access_log
+	@admin_ui {
+		path /web/admin* /api/v2/token
+		not remote_ip @@ADMIN_CIDRS@@
+	}
+	respond @admin_ui "Forbidden" 403
 	reverse_proxy 127.0.0.1:8080
 }
