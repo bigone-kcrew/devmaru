@@ -42,7 +42,7 @@ DEFAULT_OPTIONAL = "n8n files kordoc markitdown crawl4ai backup"
 CORE = ["postgres", "caddy", "golden", "portal"]
 
 STAGE_TITLES = {"00": "사전 점검", "10": "패키지 설치", "20": "파일 배포·네트워크", "30": "설정·비밀 생성", "40": "서비스 기동", "45": "파일 서비스 연동", "47": "API 카탈로그", "48": "n8n 워크플로 템플릿",
-                "50": "웹 서버(Caddy) 설정", "52": "메일 자동 발송 연동", "53": "회원 안내 전달 채널", "54": "웹 관리 화면", "55": "Cockpit 설정", "56": "SMB(QUIC) 설정", "58": "AI 에이전트 계정", "60": "Golden 이미지 빌드", "65": "관리형 MCP 의존성", "70": "포털 배치", "80": "백업 준비", "85": "주기 작업 켜기", "90": "최종 점검"}
+                "50": "웹 서버(Caddy) 설정", "52": "메일 자동 발송 연동", "53": "회원 안내 전달 채널", "54": "웹 관리 화면", "55": "Cockpit 설정", "56": "SMB(QUIC) 설정", "57": "크롤링 방어(선택)", "58": "AI 에이전트 계정", "60": "Golden 이미지 빌드", "65": "관리형 MCP 의존성", "70": "포털 배치", "80": "백업 준비", "85": "주기 작업 켜기", "90": "최종 점검"}
 def title(s): return STAGE_TITLES.get(s[:2], s)
 
 def default_ssh_port():
@@ -75,6 +75,9 @@ def load_env(path, strict=False):
             try: toks = shlex.split(v, comments=True)
             except ValueError as e: sys.exit(f"실패: {path} {n}번째 줄 {k}: 따옴표가 맞지 않습니다({e})")
             # 1.9.3: 값에 공백이 있는데 따옴표가 없으면 첫 단어만 읽혀 MODULES·ADMIN_CIDRS 가 조용히 잘렸다 → 멈추고 알려 준다
+            # 1.9.4: 따옴표 없는 값 속 # 는 shlex 가 주석으로 읽어 뒤를 조용히 버린다(a#b → a, URL#조각 → URL). 주석 없이 읽은 결과와 앞쪽 단어가 다르면 멈춘다
+            if strict and (v[:1] == "#" or any(a != b for a, b in zip(toks, shlex.split(v, comments=False)))):
+                sys.exit(f"실패: {path} {n}번째 줄 {k}: 값에 # 가 있으면 따옴표로 감싸세요(안 감싸면 # 뒤가 주석으로 읽혀 잘립니다. 예: {k}=\"값#포함\")")
             if strict and len(toks) > 1: sys.exit(f"실패: {path} {n}번째 줄 {k}: 값에 공백이 있으면 따옴표로 감싸세요(예: {k}=\"{'값 전체' if SITE_SECRET_RE.search(k) else ' '.join(toks)}\")")
             out[k] = toks[0] if toks else ""
     return out
@@ -137,7 +140,7 @@ def checklist(v):
     O = f"/opt/{pfx}"; h = lambda k: R.values(v)[k + "_HOST"]
     L = [("점검", f"sudo {pfx}-doctor — 전부 «성공» 이어야 합니다"),
          ("포털", f"https://{R.values(v)['PORTAL_HOST']}/ — 회원용 안내(Guide)"),
-         ("첫 회원", f"sudo {pfx}-member-add <ID> --email <메일> — 초기 비밀번호가 화면에 표시되니 회원에게 직접 전달하세요"),
+         ("첫 회원", f"sudo {pfx}-member-add <ID> --email <메일> — " + ("화면에 표시되는 1회 열람 링크(초기 비밀번호는 링크 안에 있음)를 회원에게 전달하세요" if "link" in v.get("ONBOARD_CHANNELS", "").split() else "초기 비밀번호가 화면에 표시되니 회원에게 직접 전달하세요")),
          ("PostgreSQL", f"관리자 계정 postgres · 비밀번호는 {O}/config/env/postgres.env (root 만 읽음) · sudo docker exec -it postgres psql -U postgres")]
     if "n8n" in mods: L.append(("n8n", f"https://{h('N8N')}/ (관리자 대역만 — 대역 밖은 운영 웹훅 /webhook/* 만 열림, 회원 등 다른 곳에서 쓰려면 site.env 의 ADMIN_CIDRS 에 대역을 더하고 update) — 처음 여는 사람이 소유자 계정을 만듭니다(관리자가 먼저 열어 만드세요). 암호화 키(N8N_ENCRYPTION_KEY)는 {O}/config/env/n8n.env — 백업하세요"))
     if "files" in mods: L.append(("Files(SFTPGo)", f"https://{h('FILES')}/ — 회원 계정은 회원 등록 때 자동 생성·SSH 비밀번호와 동기화. 관리자 화면 /web/admin 은 관리자 대역만 열리고 admin 비밀번호는 {O}/compose/sftpgo/.env (SFTPGO_ADMIN_PASSWORD)"))
@@ -158,7 +161,10 @@ def checklist(v):
         L.append(("SMB(네트워크 드라이브)", f"DNS 에 {h('SMB')} 가 이 서버를 가리켜야 하고 방화벽에서 전송 포트({tr})를 열어야 합니다 · Windows 11 24H2 이상에서 \\\\{h('SMB')}\\<회원ID> · 자체 서명 인증서(TLS_MODE=internal)면 /srv/{pfx}/samba/tls/cert.pem 을 클라이언트의 «신뢰할 수 있는 루트»에 등록 · 실제 Windows 접속은 설치기가 시험하지 못했습니다 (docs/SMB.md)"))
     if "agent" in mods: L.append(("AI 에이전트", f"계정 {pfx}-agent 는 키가 없어 로그인할 수 없습니다 — sudo {pfx}-agent-key add <공개키 파일> 로 등록 · 기록 sudo {pfx}-agent-audit · docs/AGENT.md"))
     if "crawlguard" in mods: L.append(("크롤링 방어", f"지금은 monitor(기록만, 아무것도 막지 않음)입니다 — 상태 sudo {pfx}-crawlguard status · 기록 /var/lib/{pfx}/crawlguard/judge.jsonl · 72시간 이상 지켜본 뒤 sudo {pfx}-crawlguard mode enforce · docs/CRAWLGUARD.md"))
-    if "backup" in mods: L.append(("백업", f"⚠ 경고: 정기 백업 타이머는 기본으로 꺼져 있습니다(켜기 sudo systemctl enable --now {pfx}-backup-weekly.timer) · 회원 workspace(/srv/{pfx}/users)는 백업 대상이 아니고 저장소(/srv/{pfx}/backups/restic)는 같은 서버 디스크라 디스크 고장 때 함께 잃습니다 — 서버 밖 사본을 따로 정하세요 · 저장소 암호 /etc/{pfx}/secrets/restic-repository-password 를 서버 밖에도 보관하세요 · sudo {pfx}-backup-run"))
+    if "backup" in mods:
+        try: _bt = subprocess.run(["systemctl", "is-enabled", "--quiet", f"{pfx}-backup-weekly.timer"], capture_output=True, timeout=5).returncode == 0   # 1.9.4: 켜져 있으면 «꺼져 있다» 고 하지 않는다
+        except (OSError, subprocess.SubprocessError): _bt = False
+        L.append(("백업", ("정기 백업 타이머가 켜져 있습니다" if _bt else f"⚠ 경고: 정기 백업 타이머는 기본으로 꺼져 있습니다(켜기 sudo systemctl enable --now {pfx}-backup-weekly.timer)") + f" · 회원 workspace(/srv/{pfx}/users)는 백업 대상이 아니고 저장소(/srv/{pfx}/backups/restic)는 같은 서버 디스크라 디스크 고장 때 함께 잃습니다 — 서버 밖 사본을 따로 정하세요 · 저장소 암호 /etc/{pfx}/secrets/restic-repository-password 를 서버 밖에도 보관하세요 · sudo {pfx}-backup-run"))
     L.append(("자동 처리", "kordoc · markitdown · crawl4ai 키와 MCP 연결은 자동입니다(관리자 조치 없음). 회원 사이트·앱 공개와 회원 DB 도 회원 등록 때 자동 준비됩니다"))
     return L
 
@@ -217,6 +223,7 @@ def finalize(v, skip_golden=False, interactive=False):
         v["MAIL_MODE"] = "smtp" if "smtp" in chans else "n8n" if "n8n" in chans else "none"
         mods = [m for m in mods if m != "mail"] + (["mail"] if v["MAIL_MODE"] != "none" else [])
     mm = v.get("MAIL_MODE", "")
+    mm_set = bool(mm)   # MAIL_MODE 도 ONBOARD_CHANNELS 도 정하지 않은 «새 설치» 만 아래에서 link 기본을 받는다(설치된 site.env 는 둘 다 저장돼 있어 update 가 바꾸지 않는다)
     if interactive and "mail" in mods and not mm:
         mm = ask("메일 발송 방식(smtp=서버가 SMTP 로 직접 보냄 · n8n=n8n 워크플로로 보냄)", "smtp")
     mm = mm or ("smtp" if "mail" in mods else "none")
@@ -226,7 +233,7 @@ def finalize(v, skip_golden=False, interactive=False):
     if mm == "n8n" and "n8n" not in mods: mods.append("n8n")
     v["MAIL_MODE"] = mm; v["MODULES"] = " ".join(mods)
     if mm == "smtp": check_mail(v, interactive)
-    if not chans: v["ONBOARD_CHANNELS"] = {"smtp": "smtp screen", "n8n": "n8n screen"}.get(mm, "screen")   # 하위 호환: MAIL_MODE 에서 유도
+    if not chans: v["ONBOARD_CHANNELS"] = {"smtp": "smtp screen", "n8n": "n8n screen"}.get(mm, "screen" if mm_set else "link")   # MAIL_MODE 에서 유도(하위 호환). 아무것도 정하지 않았으면 1회 열람 링크(screen 은 실패 때 보루로 자동 동작)
     check_onboard(v, v["ONBOARD_CHANNELS"].split())
     return v
 

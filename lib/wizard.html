@@ -87,9 +87,9 @@ pre.cmd{background:hsl(var(--term-bg));color:hsl(var(--term-fg));padding:.8rem 1
       <label style="font-weight:400"><input type="checkbox" id="GOLDEN_OFFICE" checked> 사무 문서 도구 포함(LibreOffice·한글 글꼴, 약 +570MB — pptx·docx·xlsx 변환·확인)</label>
       <label for="N8N_WORKFLOWS">n8n 워크플로 템플릿 (n8n 설치 시)</label>
       <select id="N8N_WORKFLOWS"><option value="none">가져오지 않음(기본)</option><option value="generic">범용 템플릿 가져오기 — 회원 온보딩 메일·운영 알림(비활성 상태로)</option></select>
-      <label style="margin-top:18px">회원 안내 전달 방식 — 추가 채널 <span class="hint" style="font-weight:400">(회원 등록 때 초기 비밀번호·Paseo QR 을 어떻게 전달할지. 기본은 화면 표시이며, 어떤 채널이 실패해도 회원 등록은 끝나고 화면에 표시됩니다)</span></label>
-      <label style="font-weight:400"><input type="checkbox" id="c-link"> 1회 열람 링크 — 링크를 열면 비밀번호·QR 이 «한 번만» 보입니다(공개 도메인 443 필요)</label>
-      <div id="c-link-box" class="hide"><label for="c-ttl">링크 유효 시간(시간, 1~168)</label><input type="text" id="c-ttl" value="24">
+      <label style="margin-top:18px">회원 안내 전달 방식 — 추가 채널 <span class="hint" style="font-weight:400">(회원 등록 때 초기 비밀번호·Paseo QR 을 어떻게 전달할지. 기본은 1회 열람 링크이며, 어떤 채널이 실패해도 회원 등록은 끝나고 화면에 표시됩니다)</span></label>
+      <label style="font-weight:400"><input type="checkbox" id="c-link" checked> 1회 열람 링크 — 링크를 열면 비밀번호·QR 이 «한 번만» 보입니다(공개 도메인 443 필요)</label>
+      <div id="c-link-box"><label for="c-ttl">링크 유효 시간(시간, 1~168)</label><input type="text" id="c-ttl" value="24">
         <label style="font-weight:400" id="c-linkonly-l"><input type="checkbox" id="c-linkonly"> 메일을 켰다면, 메일에 비밀번호 대신 링크만 보냄</label></div>
       <label style="font-weight:400"><input type="checkbox" id="c-webhook"> webhook 알림 — 회원 ID·«계정이 만들어짐»(+링크)만 보냅니다. 비밀번호·QR 은 보내지 않습니다</label>
       <div id="c-webhook-box" class="hide"><label style="font-weight:400"><input type="checkbox" id="c-winc"> 알림에 1회 열람 링크도 포함(채널 구성원 전원이 링크를 열 수 있으니 비공개·소수 채널에서만 — 1회 열람 링크 사용 시)</label>

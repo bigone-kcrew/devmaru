@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.9.3 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.9.4 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,8 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.9.3](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.9.3) |
-| **필요 환경** | Ubuntu 26.04 (x86_64, arm64 미시험) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
+| **릴리스** | [v1.9.4](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.9.4) |
+| **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
 | **라이선스** | MIT ([`LICENSE`](LICENSE)) |
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 | **자동화·파일** | n8n · SFTPGo(웹/SFTP 파일 서비스) |
 | **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 |
 | **크롤링·스캔 방어** | 선택 모듈 `crawlguard`(기본 꺼짐) — IP 별 연결 한도·자동 차단·AI 학습 크롤러 거절, 켜면 monitor(기록만)로 시작 ([설명](docs/CRAWLGUARD.md)) |
-| **운영 도구** | `doctor` · `update` · restic 백업 · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
+| **운영 도구** | `doctor` · `update` · restic 백업(선택, 정기 타이머는 기본 꺼짐) · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
 
 모든 서비스는 **선택**할 수 있습니다. (필수: PostgreSQL · Caddy · Golden · 포털)
 
@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 **이렇게 흘러갑니다**
 
-1. 관리자가 회원을 등록하면 초기 비밀번호를 받습니다. 첫 로그인에서 비밀번호를 바꿉니다.
+1. 관리자가 회원을 등록하고 «1회 열람 링크»(새 설치의 기본 전달 방식)를 전해 받습니다. 링크를 열어 초기 비밀번호를 확인하고, 첫 로그인에서 비밀번호를 바꿉니다.
 2. SSH 로 접속하면 자동으로 내 개발환경(`dev-<ID>`)에 들어갑니다. 또는 Paseo 앱으로 연결합니다.
 3. 에이전트에게 «이런 사이트를 만들어 줘»라고 말합니다. 스킬과 MCP 는 이미 준비돼 있습니다.
 4. 만든 결과를 정적 페이지로, 또는 서버 앱으로 공개합니다. 내 DB 가 필요하면 바로 연결합니다.
@@ -155,7 +155,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 ### 1. 준비
 
-- **서버** — Ubuntu 26.04 LTS (x86_64; arm64 는 준비만 됨·미시험), 인터넷 연결
+- **서버** — Ubuntu 26.04 LTS (x86_64. arm64 는 Apple Silicon 맥 미니의 Lima VM 에서만 시험했습니다 — [MAC.md](docs/MAC.md)), 인터넷 연결
 - **도메인** — A 레코드: `도메인`, `portal.도메인` 필수 (`*.도메인` 와일드카드 권장)
 - **포트** — 80 · 443 개방 (인증서 자동 발급)
 - **관리자 계정** — `sudo` 가능한 리눅스 계정
@@ -267,11 +267,11 @@ ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관
 
 ## 알아 두세요
 
-- Ubuntu 26.04.1 x86_64 **에서만** 시험했습니다(arm64 · 다른 배포판은 미시험). 회원이 많을 때의 부하는 아직 보지 못했습니다.
+- Ubuntu 26.04.1 x86_64 서버와, Apple Silicon 맥 미니(M4 Pro)의 Lima VM(Ubuntu 26.04 arm64)에서 시험했습니다. 일반 arm64 서버(클라우드 등)와 다른 배포판은 시험하지 않았습니다. 맥(Lima)에서는 Lima 포트 전달기 때문에 접속자 IP 가 모두 `::1` 로 보여 `ADMIN_CIDRS`·접속 지역 제한이 실제 IP 를 보지 못하므로 **n8n·admin 모듈을 빼고 설치**해야 하고, arm64 에서는 설치 스크립트에 `DEVMARU_FORCE=1` 이 필요하며 사전 점검이 arm64 경고를 냅니다. 회원 4명 동시 부하는 맥에서 확인했지만 회원 10명 규모는 실측이 없습니다. → [맥 미니에 세우기](docs/MAC.md)
 - 메일 자동 발송과 SMB over QUIC 는 선택 모듈(`mail` · `smb`)이며 설치기가 구성합니다. 메일을 n8n 워크플로로 보내는 방식(`MAIL_MODE=n8n`)은 설치 뒤 n8n 화면에서 SMTP 자격증명을 골라 활성화해야 합니다. → [메일](docs/MAIL.md) · [SMB](docs/SMB.md)
 - SSH 접속 포트는 설치 때 묻습니다(기본 22). 설치 뒤에는 `sudo <접두어>-ssh-port` 로 접속이 끊기지 않게 바꿀 수 있습니다(콘솔 접근을 권장합니다).
 - 웹 관리 화면(선택 모듈 `admin`)은 한 명의 관리자용입니다. 접근 정책·서비스 키(kordoc·Crawl4AI) 화면은 아직 없습니다(OS·킷 업데이트 적용이 웹에 없는 것은 위 «운영자» 절 참고). 접속 지역 제한은 실제 해외 IP 에서의 접속을 시험하지 못했습니다. 화면은 개발 도구의 Chromium 으로 확인했고, 실제 브라우저별 모습·스크린리더는 확인하지 못했습니다.
-- 공개 도메인에서의 인증서 발급 흐름은 내부 인증서 모드로만 시험했습니다.
+- 공개 도메인의 인증서(Let's Encrypt) 발급은 맥 미니(Lima VM, arm64)에서 실제로 시험했습니다(LTE 접속 확인). 일반 x86 서버에서의 발급은 시험하지 않았고, 그쪽은 내부 인증서 모드로만 시험했습니다.
 - Paseo 페어링 링크는 재발급해도 같은 값인 **영구 자격증명**처럼 다뤄야 합니다. 회원에게만 전달하세요.
 - 릴리스는 `check-release.sh`(비밀 패턴 · 조직 이름 잔여 · 버전 표기 · 두 접두어 렌더링 · 문법 점검)를 통과한 것만 올립니다. Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft 스캔은 GitLab 에 올리던 1.2.1 까지만 거쳤고, GitHub 로 옮긴 뒤에는 돌리지 않았습니다(그때 억제한 규칙 1건의 근거: [구조 문서](docs/ARCHITECTURE.md#보안-스캔과-예외-투명성)).
 
@@ -284,6 +284,7 @@ ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관
 | [소규모 회사 시작 안내서](docs/SMALL-COMPANY.md) | 직원 10명 안팎·공개 도메인 — DNS · 포트 · 공개 면 점검 · 인증서 실패 · 회원 안내 · 백업 |
 | [설치 가이드](docs/INSTALL.md) | 처음 설치하는 분용 — 준비물 · 질문 · 진행 · 문제 해결 |
 | [구조](docs/ARCHITECTURE.md) | 유지보수자용 — 이름 체계 · 단계 · 모듈 추가 · 보안 스캔 예외 |
+| [맥 미니(Apple Silicon)에 세우기](docs/MAC.md) | Lima VM 로 세우는 순서 · 한계(접속자 IP) |
 | [Windows 에서 설치](docs/INSTALL.md#windows-pc-에-설치하려면) | VM(Hyper-V · VirtualBox) 만드는 순서 · WSL2(실험적) 준비 스크립트 |
 | [설치 화면](docs/INSTALL-SCREENS.md) | 터미널·웹 설치 화면 미리보기 |
 | [운영 가이드](docs/OPERATIONS.md) | 회원 추가·삭제 · DB · 웹 공개 · 업데이트 · 접속 지역 제한 · 첫 설정 점검 · 백업 · SSH 포트 바꾸기 |
@@ -292,7 +293,7 @@ ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관
 | [웹 관리 화면](docs/INSTALL.md#웹-관리-화면-선택-모듈-admin) | 켜는 법 · 접속 경로 · 인증 앱 등록 · 삭제 수명주기 설정 |
 | [접근 정책](docs/ACCESS.md) | workspace·공유 공간 읽기/쓰기 권한 |
 | [라이브 서버 이관](docs/MIGRATE-LIVE.md) | 큰 데이터를 두 서버가 켜진 채 rsync 로 옮기고 짧게 전환(IP 교체·함정 목록) |
-| [회원 안내 전달](docs/ONBOARDING.md) | 초기 비밀번호·Paseo QR 전달 채널 — 화면·메일·1회 열람 링크·webhook·출력용 |
+| [회원 안내 전달](docs/ONBOARDING.md) | 초기 비밀번호·Paseo QR 전달 채널 — 1회 열람 링크(새 설치 기본)·화면·메일·webhook·출력용 |
 | [메일](docs/MAIL.md) · [SMB](docs/SMB.md) · [n8n](docs/N8N.md) | 선택 모듈 안내 |
 | [AI 관리자](docs/ADMIN-AGENT.md) · [`AGENTS.md`](AGENTS.md) | Claude Code·Codex 로 설치·운영 |
 | [로드맵](docs/ROADMAP.md) · [변경 내역](CHANGELOG.md) | 앞으로의 계획 · 버전별 변경 |

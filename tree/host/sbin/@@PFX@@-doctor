@@ -97,7 +97,7 @@ if [ -x "/usr/local/sbin/$PFX-onboard-deliver" ]; then
   [ "$rc" = 0 ] || printf '%s\n' "$o" | grep '^실패' | while IFS= read -r l; do wrn "전달 채널 — ${l#실패: } (docs/ONBOARDING.md)"; done
   case " ${ONBOARD_CHANNELS:-} " in *" link "*)
     grep -q "$PFX-link.caddy" /etc/caddy/Caddyfile 2>/dev/null && [ -s "/etc/caddy/$PFX-link.caddy" ] && pass "Caddy 에 /start/* 연결(1회 열람 링크)" || wrn "Caddy 에 /start/* 연결이 없음 — sudo python3 /opt/devmaru-kit/bin/devmaru-install --config $SITE --yes --only 50,53"
-    h=$(curl -ks -o /dev/null -m 10 -D - --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/start/$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n' | head -c 43)" 2>/dev/null | tr -d '\r' || true)
+    h=$(curl -ks -o /dev/null -m 10 -D - --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/start/$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n' | head -c 43)/probe" 2>/dev/null | tr -d '\r' || true)
     case "$h" in
       HTTP/*" 404"*) printf '%s' "$h" | grep -qi '^cache-control: *no-store' && printf '%s' "$h" | grep -qi '^referrer-policy: *no-referrer' && pass "공개 주소 /start/ 응답(404)·보안 헤더 확인" || wrn "공개 주소 /start/ 응답에 보안 헤더(Cache-Control·Referrer-Policy)가 없음";;
       "") wrn "공개 주소 /start/ 점검 불가(인증서 발급 전이거나 DNS 가 이 서버를 가리키지 않음)";;

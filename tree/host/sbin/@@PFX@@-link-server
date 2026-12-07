@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SITE = "/etc/@@PFX@@/site.env"
 STORE = "/run/@@PFX@@-link"
-TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43,86}")
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{22,86}")   # 1.9.4: 새 링크는 22자(128비트), 1.9.3 이하로 발급한 43자 링크도 계속 열린다
 PATH_RE = re.compile(r"/start/([^/?#]+)(?:\?.*)?")   # 정확히 /start/<토큰> 만(끝 슬래시·// 변형·대소문자 변형은 404)
 FAIL_LIMIT, FAIL_WINDOW = 10, 900   # IP 별: 15분 안에 10번 실패하면 가장 오래된 실패가 15분 지날 때까지 차단
 FORM_TTL, MAX_BODY, SWEEP_SECS, MAX_FORMS = 600, 1024, 600, 8
@@ -35,6 +35,7 @@ def log(msg):
 _lock = threading.Lock()
 _fails = {}   # ip -> [시각...]
 _gone = {}   # 링크 해시 -> ("used"|"expired", 시각)  안내 문구용(메모리·상한 5000). 토큰을 가진 사람에게만 의미가 있다
+_active = {}   # 처리 중인 핸들러 -> 끊을 시각(연결마다 Timer 스레드를 만들지 않고 감시 스레드 하나가 본다: 연결 1개 = 스레드 1개)
 _forms = {}   # 링크 해시 -> [(폼 토큰, 만료)...] 최신 8개(미리보기 봇이 먼저 열어도 사람의 폼이 살아 있게). 메모리 상한 = 링크 수 x 8
 
 def blocked(ip):
@@ -100,6 +101,13 @@ def sweep():
                 _forms[k] = [x for x in _forms[k] if x[1] > now]
                 if not _forms[k]: _forms.pop(k, None)
             for k in [k for k, l in _fails.items() if not l or now - l[-1] > FAIL_WINDOW]: _fails.pop(k, None)
+
+def watchdog():
+    while True:
+        time.sleep(1)
+        now = time.time()
+        with _lock: late = [h for h, t in _active.items() if t <= now]
+        for h in late: h._kill()
 
 FONT_PATH = "/usr/local/libexec/@@PFX@@-ui/Pretendard.woff2"
 try:
@@ -168,12 +176,12 @@ class H(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()   # slowloris: 바이트를 조금씩 흘려 소켓 제한을 계속 갱신해도 요청 전체가 DEADLINE 초를 넘기면 연결을 끊는다(헤더 읽기 포함)
-        self._dl = threading.Timer(DEADLINE, self._kill); self._dl.daemon = True; self._dl.start()
+        with _lock: _active[self] = time.time() + DEADLINE
     def _kill(self):
         try: self.connection.shutdown(socket.SHUT_RDWR)
         except OSError: pass
     def finish(self):
-        self._dl.cancel()
+        with _lock: _active.pop(self, None)
         try: super().finish()
         except OSError: pass
 
@@ -282,7 +290,9 @@ class Server(ThreadingHTTPServer):
                 request.settimeout(1); request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nRetry-After: 5\r\nConnection: close\r\n\r\n")
             except OSError: pass
             self.shutdown_request(request); return
-        super().process_request(request, client_address)
+        try: super().process_request(request, client_address)
+        except BaseException:   # 스레드를 못 만들면(RuntimeError) process_request_thread 의 finally 가 돌지 않으므로 여기서 반납한다
+            self._sem.release(); raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
         finally: self._sem.release()
@@ -293,7 +303,7 @@ def main():
     env = read_env(SITE)
     port = int(env.get("ONBOARD_LINK_PORT", "8431") or "8431")
     if not os.path.isdir(STORE): sys.exit(f"저장소가 없습니다: {STORE}")
-    threading.Thread(target=sweep, daemon=True).start()
+    threading.Thread(target=sweep, daemon=True).start(); threading.Thread(target=watchdog, daemon=True).start()
     srv = Server(("127.0.0.1", port), H)
     log(f"@@PFX@@-link-server 시작 127.0.0.1:{port}")
     srv.serve_forever()

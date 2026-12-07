@@ -5,12 +5,12 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "실패: root 로 실행하세요 (sudo bash)" >&2; exit 1; }
 . /etc/os-release
 [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = "26.04" ] || { echo "경고: Ubuntu 26.04 에서만 검증되었습니다(현재 ${PRETTY_NAME:-?})" >&2; [ "${DEVMARU_FORCE:-0}" = 1 ] || { echo "계속하려면 DEVMARU_FORCE=1" >&2; exit 1; }; }
-case "$(uname -m)" in x86_64) ;; aarch64|arm64) echo "경고: arm64 는 시험하지 않았습니다(x86_64 에서만 검증)" >&2; [ "${DEVMARU_FORCE:-0}" = 1 ] || { echo "계속하려면 DEVMARU_FORCE=1" >&2; exit 1; };; *) echo "실패: x86_64(또는 arm64) 만 지원합니다" >&2; exit 1;; esac
+case "$(uname -m)" in x86_64) ;; aarch64|arm64) echo "경고: arm64 는 Apple Silicon 맥의 Lima VM 에서만 시험했습니다(일반 arm64 서버는 미시험 — docs/MAC.md)" >&2; [ "${DEVMARU_FORCE:-0}" = 1 ] || { echo "계속하려면 DEVMARU_FORCE=1" >&2; exit 1; };; *) echo "실패: x86_64(또는 arm64) 만 지원합니다" >&2; exit 1;; esac
 DEST=/opt/devmaru-kit
 if [ -n "${DEVMARU_LOCAL:-}" ]; then            # 시험용: 이미 받은 tarball 경로
   T="$DEVMARU_LOCAL"
 else
-  REF="${DEVMARU_REF:-1.9.3}"
+  REF="${DEVMARU_REF:-1.9.4}"
   # 배포처: github(기본) · gitlab — DEVMARU_SOURCE 로 고른다. DEVMARU_BASE(예전 방식, <기본주소>/<버전>/파일) 나 DEVMARU_URL 을 직접 지정하면 그대로 쓴다.
   if [ -n "${DEVMARU_BASE:-}" ]; then DEFAULT_URL="$DEVMARU_BASE/$REF/devmaru-kit-$REF.tar.gz"
   else

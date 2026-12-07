@@ -42,7 +42,8 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 UMask=0077
 MemoryMax=128M
-TasksMax=64
+# 연결 최대 64(연결당 스레드 1개) + 메인·sweep·감시 스레드 + 여유
+TasksMax=128
 
 [Install]
 WantedBy=multi-user.target

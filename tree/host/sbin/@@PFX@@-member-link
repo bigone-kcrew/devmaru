@@ -100,7 +100,7 @@ def issue(user, env, ttl=None, machine=False):
     if not must_change(user): die(f"{user} 은(는) 초기 비밀번호를 이미 바꾼 것으로 보여 링크를 만들지 않습니다")
     hours = ttl_hours(env, ttl); u = ensure_store()
     revoke(user)
-    token = secrets.token_urlsafe(32)                 # 256 비트
+    token = secrets.token_urlsafe(16)                 # 128 비트 = 22자(1.9.3 까지는 256 비트·43자)
     h = hashlib.sha256(token.encode()).hexdigest()    # 서버에는 해시만 둔다
     d = os.path.join(ONBOARD, user)
     url = (safe_read(d, "pairing-url.txt", 4096) or b"").decode("utf-8", "replace").strip().splitlines()
@@ -140,7 +140,7 @@ def check(env):
     except KeyError: print(f"실패: 서비스 계정 {LINK_USER} 없음"); bad = 1
     if subprocess.run(["systemctl", "is-active", "--quiet", "@@PFX@@-link.service"]).returncode == 0: print("성공: @@PFX@@-link.service 동작 중")
     else: print("실패: @@PFX@@-link.service 가 동작하지 않습니다(journalctl -u @@PFX@@-link)"); bad = 1
-    probe = "/start/" + secrets.token_urlsafe(32)
+    probe = "/start/" + secrets.token_urlsafe(32) + "/probe"   # 토큰 뒤 /probe: 링크 서비스가 실패로 세지 않는 경로(점검이 자기 IP 를 차단하지 않게)
     try: urllib.request.urlopen(f"http://127.0.0.1:{port}{probe}", timeout=5)
     except urllib.error.HTTPError as e:
         hs = {k.lower(): v for k, v in e.headers.items()}

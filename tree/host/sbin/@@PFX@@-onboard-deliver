@@ -9,7 +9,7 @@
 #   «비밀(비밀번호·링크·QR)을 전달한 다른 채널이 하나도 성공하지 못했을 때» 마지막 보루로만 실행된다. webhook 은 비밀을 싣지 않으므로
 #   «전달 성공» 으로 치지 않는다. link 는 발급한 URL 을 화면에 출력한다(관리자가 회원에게 전달).
 # 비밀(비밀번호·링크 URL)은 --secret-fd(기본 표준 출력)에만 쓴다 — member-add 는 이것을 로그 파일 밖(터미널)으로 보낸다.
-import argparse, base64, grp, html, json, os, pwd, re, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, base64, grp, html, json, os, pwd, re, secrets, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 SITE = "/etc/@@PFX@@/site.env"
 SECRETS = "/etc/@@PFX@@/secrets"
@@ -180,6 +180,24 @@ def ch_link(c):
     print(f"안내: 링크는 {c.env.get('ONBOARD_LINK_TTL_HOURS', '24') or '24'}시간 안에 한 번만 열립니다. 회원에게 전달하세요(열면 확인 화면 → «열기» 를 눌러야 비밀번호가 보입니다)")
     return "1회 열람 링크 발급"
 
+def link_preflight(env):
+    """링크를 발급하기 전에 서비스가 실제로 응답하는지 본다(몇 초 제한). 문제가 있으면 이유 한 줄, 정상이면 "".
+    ① 127.0.0.1:포트 ② 공개 주소 /start/<임의> — 둘 다 링크 서비스 고유 응답(404·429 + no-store·no-referrer)이어야 한다.
+    서비스가 죽었거나 Caddy 조각이 없으면 /start/* 는 Caddyfile 기본 응답(Caddy OK 200)으로 떨어지므로 그것도 걸러낸다."""
+    port = env.get("ONBOARD_LINK_PORT", "8431") or "8431"
+    def mine(code, hs): return code in (404, 429) and hs.get("cache-control") == "no-store" and hs.get("referrer-policy") == "no-referrer"
+    try: urllib.request.urlopen(f"http://127.0.0.1:{port}/start/" + secrets.token_urlsafe(16) + "/probe", timeout=3); return "링크 서비스가 예상 밖 응답(200)을 합니다"
+    except urllib.error.HTTPError as e:
+        if not mine(e.code, {k.lower(): v for k, v in e.headers.items()}): return f"링크 서비스(127.0.0.1:{port})가 예상 밖 응답({e.code})을 합니다"
+    except Exception as e: return f"링크 서비스(127.0.0.1:{port})가 응답하지 않습니다({type(e).__name__}) — journalctl -u @@PFX@@-link"
+    try: r = subprocess.run(["curl", "-ks", "-o", "/dev/null", "-m", "4", "-D", "-", "--resolve", "@@DOMAIN@@:443:127.0.0.1", "https://@@DOMAIN@@/start/" + secrets.token_urlsafe(16) + "/probe"], capture_output=True, text=True, timeout=8).stdout
+    except (OSError, subprocess.TimeoutExpired): r = ""
+    lines = r.replace("\r", "").splitlines(); st = lines[0].split() if lines else []
+    hs = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+    if not st: return "공개 주소(https://@@DOMAIN@@/start/)에 연결하지 못했습니다(Caddy 중지·인증서 발급 전)"
+    if not (len(st) > 1 and st[1].isdigit() and mine(int(st[1]), hs)): return f"공개 주소 /start/ 가 링크 서비스로 이어지지 않습니다(응답 {st[1] if len(st) > 1 else '?'}) — Caddy 연결 확인: sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/@@PFX@@/site.env --yes --only 50,53"
+    return ""
+
 def include_link(env): return env.get("ONBOARD_WEBHOOK_INCLUDE_LINK", "0") == "1"
 
 def webhook_text(c):
@@ -262,8 +280,10 @@ def deliver(a):
     if not c.password: print("경고: 초기 비밀번호 파일을 읽을 수 없어 전달 채널을 실행하지 못했습니다"); return 1
     harden_files(os.path.join(ONBOARD, c.user), "n8n" in chans)
     if "link" in chans:   # 링크는 먼저 만든다 — smtp(MAIL_LINK_ONLY)·webhook 이 목록에서 앞에 있어도 같은 링크를 쓴다
-        r = subprocess.run([MEMBER_LINK, "issue", c.user, "--machine"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip().startswith("https://"): c.link = r.stdout.strip().splitlines()[0]
+        why = link_preflight(env)   # 서비스가 응답하지 않으면 발급하지 않는다 — 발급하면 봉인이 예약돼 비밀번호 파일이 지워진다
+        r = subprocess.run([MEMBER_LINK, "issue", c.user, "--machine"], capture_output=True, text=True) if not why else None
+        if why: c.link_err = "링크 서비스 점검 실패: " + why
+        elif r.returncode == 0 and r.stdout.strip().startswith("https://"): c.link = r.stdout.strip().splitlines()[0]
         else: c.link_err = "링크 발급 실패: " + ((r.stderr or "").strip().splitlines() or ["원인 불명"])[-1].removeprefix("실패: ")
     def run(ch):
         try: note = RUN[ch](c); c.ok[ch] = True; print(f"성공: 전달 채널 {ch} — {note}")
