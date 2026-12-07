@@ -8,6 +8,28 @@
 
 ---
 
+## 1.9.5 — 2026-12-07 — 맥 설치 도우미(install-mac.sh)
+
+### 새 기능
+- 저장소 루트에 `install-mac.sh`(릴리스 tarball 에도 포함). 맥 터미널에서 `curl -fsSL <저장소 raw 주소>/install-mac.sh | bash`(sudo 없음, README 참고). 서버 킷 자체는 바뀌지 않았습니다.
+
+### 동작
+- 점검(Darwin·arm64, Intel 은 `DEVMARU_MAC_FORCE=1` 일 때만) → 명령줄 도구·Homebrew 는 **없으면 자동 설치하지 않고 명령을 안내하고 종료** → Lima 가 없으면 `brew install lima` 만 자동 → 도메인·서비스 이름·이메일·TLS(acme/internal=`--skip-dns`)·VM 사양 질문(`/dev/tty`, 없거나 `DEVMARU_MAC_YES=1` 이면 환경변수) → `~/.devmaru-mac/lima-<이름>.yaml`(docs/MAC.md 와 같은 정의) → `limactl start`·`autostart enable` → VM 안에 `~/devmaru-site.env` 와 실행기를 쓰고 `nohup` 으로 설치 → 15초마다 `[n/22]` 단계 감시 → `devmaru-doctor` 결과·다음 할 일.
+- 다시 실행하면 같은 이름 VM 은 재생성하지 않고 이어서: 진행 중이면 감시만, 미완료면 `devmaru-install --resume`, 완료면 점검만. `limactl delete`·`rm -rf` 는 쓰지 않습니다. 실패하면 비밀 값(password·token·secret)을 가린 로그 끝 40줄과 재실행 안내를 보여 줍니다.
+- 설정 파일을 깨는 문자(따옴표·`#`·`$`·백틱·개행 등)는 서비스 이름·이메일에서 거부합니다. macOS 기본 bash 3.2 에서 안 되는 구문(연관 배열·`${v,,}`·`mapfile`)을 쓰지 않았습니다.
+- docs/MAC.md 에 «빠른 방법» 절과 «설치 뒤 VM 사양 바꾸기» 절 추가.
+
+### 한계
+- 명령줄 도구·Homebrew 설치는 사람이 합니다. n8n·admin 모듈은 넣지 않습니다(Lima 의 접속자 IP 문제). 설치 뒤 VM 사양 변경 시 정지가 반드시 필요한지·디스크를 줄일 수 있는지는 확인하지 못했습니다.
+
+- **사양 관측(x86 시험 VM):** 메모리 8GiB·스왑 없는 VM 에서 회원 개발환경 컨테이너가 10여 개 동시에 떠 있으면 가용 메모리가 바닥나 서비스가 응답하지 않았습니다(1.9.4 검증 중 시험 회원이 남아 발생 — 킷 결함은 아님). 도우미의 기본 메모리는 맥 전체의 절반(8~24GiB)이며 `docs/MAC.md` 의 사양 행에 같은 관측을 적었습니다. 회원이 적어도 16GiB 이상으로 시작하는 것이 안전합니다.
+
+### 확인한 것 / 확인 못 한 것
+- 확인: 가짜 명령(uname·sysctl·brew·limactl 등)으로 점검·yaml·분기·감시 루프·실패 경로·위험 문자 거부·맥 쪽 sudo 없음을 시험(`tests/install_mac_test.sh`), 생성된 VM 안 스크립트를 리눅스에서 실제 실행해 site.env 를 셸로 읽는 것까지.
+- **확인 못 함:** 실제 macOS 에서의 실행, 실제 `limactl`·`brew` 와의 동작(`limactl list -q`·`list --format '{{.Status}}'`·`shell … -- bash -s` 의 표준입력 전달 포함), bash 3.2 에서의 실제 동작(코드상 호환만 검토), `limactl shell` 로 띄운 `setsid nohup` 프로세스가 세션 종료 뒤에도 살아남는지.
+
+---
+
 ## 1.9.4 — 2026-12-07 — 회원 안내 기본 채널을 1회 열람 링크로 · 링크 주소 22자 · 링크 서비스 보강
 
 > 초기 비밀번호를 화면에서 복사해 메신저로 보내지 않게 하려는 결정입니다. **새 설치에만 적용**되고, 이미 설치한 서버는 `update` 해도 채널이 바뀌지 않습니다. 회원 컨테이너를 다시 만들 필요도 없습니다(`member-update-all` 불필요).
