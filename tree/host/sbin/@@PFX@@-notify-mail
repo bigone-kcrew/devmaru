@@ -2,17 +2,22 @@
 # @@PFX@@-notify-mail (root) — 회원 등록 안내 메일을 SMTP 로 직접 보낸다(n8n 불필요, 파이썬 표준 라이브러리만).
 #   @@PFX@@-notify-mail send --user <ID> --email <주소> --password-file <파일>   등록 안내(초기 비밀번호는 파일에서만 읽는다)
 #   @@PFX@@-notify-mail send --user <ID> --email <주소> --link-file <파일>    비밀번호·QR 대신 1회 열람 링크만 보낸다(MAIL_LINK_ONLY=1). 링크는 명령줄(ps 에 보임)이 아니라 0600 파일로 받는다
+#   @@PFX@@-notify-mail send --user <ID> --email <주소> --paseo --link-file <파일>   Paseo 연결 중심 메일(MAIL_PASEO=1): Paseo 버튼·페어링 주소·회원 ID·SSH 한 줄(MAIL_SHOW_SSH)·안내 링크 + «초기 비밀번호 보기» 1회 열람 링크. 비밀번호·QR 첨부는 없다. 페어링 주소는 /srv/<접두어>/onboarding/<ID>/pairing-url.txt 에서 파일로만 읽는다
+#   @@PFX@@-notify-mail preview --paseo --out <파일> [--dark] [--no-ssh]          가짜 값으로 Paseo 메일 HTML 을 파일로 만든다(발송·root 불필요). --dark 는 다크 모드를 강제로 보이게 한다
 #   @@PFX@@-notify-mail notice --email <주소>                             관리자 알림 1통(본문은 표준입력). 회원 삭제 수명주기 타이머가 쓴다
 #   @@PFX@@-notify-mail --check                                          SMTP 연결·인증만 시험(메일은 보내지 않음)
 #   @@PFX@@-notify-mail --test <주소>                                    시험 메일 1통
 # 설정: /etc/@@PFX@@/secrets/smtp.env (0600) — SMTP_HOST SMTP_PORT SMTP_SECURITY(starttls|ssl|none) SMTP_USER SMTP_PASSWORD MAIL_FROM [SMTP_VERIFY=0]
 # 비밀번호는 명령줄·로그에 남기지 않는다. 오류 메시지에서도 가린다.
-import argparse, os, re, smtplib, ssl, sys
+import argparse, html, os, re, smtplib, ssl, stat, sys
 from email.message import EmailMessage
 
 CONF = "/etc/@@PFX@@/secrets/smtp.env"
 SITE = "/etc/@@PFX@@/site.env"
 ONBOARD = "/srv/@@PFX@@/onboarding"
+ROOT_UID = 0   # 온보딩 폴더·파일은 root 소유여야 읽는다(회원이 심은 파일·심볼릭 링크 방어)
+BRAND = "@@BRAND@@"
+PASEO_LINK_RE = re.compile(r"(?:https|paseo)://[^\s\"'<>]+")   # 페어링 주소 형식(fullmatch). 그 밖의 형식은 거부
 USER_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")   # 사용 전 fullmatch. 괄호·주석·따옴표·비ASCII 는 허용하지 않는다
 
@@ -98,11 +103,119 @@ def member_message(c, user, email, password):
         m.add_attachment(open(qr, "rb").read(), maintype="image", subtype="png", filename="pairing.png")
     return m
 
+# --- Paseo 연결 중심 메일(MAIL_PASEO=1) -------------------------------------------------------------------
+# 본문에 비밀번호·QR 첨부는 없다. 초기 비밀번호로 가는 길은 «1회 열람 링크» 뿐(MAIL_LINK_ONLY 와 같은 링크) → onboard-deliver 는 이 메일을 비밀 전달로 센다.
+# 외부 이미지·글꼴·추적 픽셀 없음(원격 자원을 불러오지 않는다). 인라인 CSS + 표 레이아웃. 다크 모드는 <style> 의 prefers-color-scheme.
+PASEO_HTML = """<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+<title>{{SUBJECT}}</title>
+<style>
+@media (prefers-color-scheme: dark){
+ .bg{background:#0f1115 !important}.card{background:#1a1d23 !important}.tx{color:#e8eaed !important}.mu{color:#a0a7b0 !important}
+ .code{background:#11141a !important;border-color:#343a44 !important;color:#e8eaed !important}.btn{background:#8aa9ff !important}.btnt{color:#0b1020 !important}
+ .num{background:#26334f !important;color:#c6d4ff !important}.hr{border-color:#343a44 !important}
+ .sec{background:#14171c !important;border-color:#343a44 !important}.btn2{background:#1a1d23 !important;border-color:#8aa9ff !important}.btn2t,.lnk{color:#8aa9ff !important}
+}
+@media (max-width:480px){.pad{padding:28px 20px !important}.big{font-size:22px !important}}
+</style></head>
+<body class="bg" style="margin:0;padding:0;background:#f4f5f7;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;font-size:1px;line-height:1px;">휴대폰에서 이 링크를 누르면 Paseo 앱이 내 개발환경에 연결됩니다.&#8199;&zwnj;&#8199;&zwnj;&#8199;&zwnj;&#8199;&zwnj;&#8199;&zwnj;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="bg" style="background:#f4f5f7;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+<tr><td class="mu" style="padding:0 8px 12px;font:600 14px/1.4 -apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#57606a;">{{BRAND}}</td></tr>
+<tr><td class="card pad" style="background:#ffffff;border-radius:16px;padding:36px 32px;font:16px/1.6 -apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#1f2328;">
+ <p class="tx big" style="margin:0 0 8px;font-size:24px;line-height:1.35;font-weight:700;color:#1f2328;">{{USER}} 님, Paseo 에 연결하세요</p>
+ <p class="tx" style="margin:0 0 28px;font-size:17px;line-height:1.6;color:#1f2328;">아래 버튼을 누르면 Paseo 앱이 {{BRAND}} 개발환경에 연결됩니다.</p>
+ <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td align="center" style="padding:0 0 28px;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td align="center" class="btn" bgcolor="#2952d9" style="background:#2952d9;border-radius:12px;">
+   <a href="{{LINK}}" class="btnt" style="display:block;padding:18px 24px;font:700 18px/1.3 -apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#ffffff;text-decoration:none;border-radius:12px;">Paseo 로 연결하기</a>
+  </td></tr></table>
+ </td></tr></table>
+ <p class="tx" style="margin:0 0 8px;font-size:15px;line-height:1.6;font-weight:600;color:#1f2328;">버튼이 눌리지 않으면 아래 주소를 복사해 Paseo 앱에서 여세요</p>
+ <div class="code" style="margin:0 0 28px;padding:14px 16px;background:#f1f3f5;border:1px solid #d0d7de;border-radius:10px;font:14px/1.5 'SFMono-Regular',Menlo,Consolas,monospace;color:#1f2328;word-break:break-all;word-wrap:break-word;">{{LINK}}</div>
+ <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td valign="top" width="36" style="padding:0 0 14px;"><div class="num" style="width:26px;height:26px;border-radius:13px;background:#e3eaff;color:#1d3fa8;text-align:center;font:700 14px/26px sans-serif;">1</div></td><td class="tx" style="padding:0 0 14px;font-size:16px;line-height:1.6;color:#1f2328;">휴대폰이나 PC 에 <b>Paseo 앱</b>을 설치하세요.</td></tr>
+  <tr><td valign="top" width="36" style="padding:0 0 14px;"><div class="num" style="width:26px;height:26px;border-radius:13px;background:#e3eaff;color:#1d3fa8;text-align:center;font:700 14px/26px sans-serif;">2</div></td><td class="tx" style="padding:0 0 14px;font-size:16px;line-height:1.6;color:#1f2328;">이 메일의 <b>연결 링크</b>를 휴대폰이나 PC 에서 여세요.</td></tr>
+  <tr><td valign="top" width="36" style="padding:0 0 24px;"><div class="num" style="width:26px;height:26px;border-radius:13px;background:#e3eaff;color:#1d3fa8;text-align:center;font:700 14px/26px sans-serif;">3</div></td><td class="tx" style="padding:0 0 24px;font-size:16px;line-height:1.6;color:#1f2328;">Paseo 앱에 내 개발환경이 나타나면 연결이 끝난 것입니다.</td></tr>
+ </table>
+ {{SSH_BLOCK}}<p class="tx" style="margin:0 0 28px;font-size:15px;line-height:1.6;color:#1f2328;">처음 해야 할 일은 <a href="{{PORTAL}}" class="lnk" style="color:#2952d9;font-weight:600;">안내 페이지</a>에 순서대로 적혀 있습니다.</p>
+ <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="sec" style="padding:18px 20px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:12px;">
+  <p class="tx" style="margin:0 0 4px;font-size:15px;line-height:1.5;font-weight:700;color:#1f2328;">초기 비밀번호</p>
+  <p class="mu" style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#57606a;">비밀번호는 메일에 적지 않았습니다. 아래 버튼을 누르면 확인 화면 뒤에 <b>한 번만</b> 보이고, 한 번 열면 링크는 사라집니다. 기간(보통 24시간)이 지나면 열리지 않습니다.</p>
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" class="btn2" bgcolor="#ffffff" style="background:#ffffff;border:2px solid #2952d9;border-radius:10px;">
+   <a href="{{ONCE}}" class="btn2t" style="display:block;padding:12px 20px;font:700 15px/1.3 -apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#2952d9;text-decoration:none;">초기 비밀번호 보기(한 번만 열림)</a>
+  </td></tr></table>
+ </td></tr></table>
+ <div class="hr" style="margin:28px 0 16px;border-top:1px solid #d0d7de;font-size:0;line-height:0;">&nbsp;</div>
+ <p class="mu" style="margin:0;font-size:13px;line-height:1.6;color:#57606a;">이 링크는 한 번 연결하면 계속 쓰이는 접속 열쇠입니다. 다른 사람에게 전달하거나 공개된 곳에 올리지 마세요. 새 기기에 연결할 때만 쓰세요.</p>
+</td></tr>
+<tr><td class="mu" style="padding:16px 8px 0;font:13px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;color:#57606a;" align="center">이 메일은 자동으로 발송되었습니다.</td></tr>
+</table></td></tr></table></body></html>
+"""
+
+def paseo_check_link(link):
+    if not PASEO_LINK_RE.fullmatch(link or ""): raise ValueError("Paseo 연결 링크 형식이 올바르지 않습니다(https:// 또는 paseo:// 주소여야 합니다)")
+    return link
+
+def once_check_link(link):
+    if not re.fullmatch(r"https://[^\s\"'<>]+", link or ""): raise ValueError("1회 열람 링크 형식이 올바르지 않습니다")
+    return link
+
+PORTAL = "https://@@PORTAL_HOST@@/guide/"
+
+def paseo_html(brand, user, link, once, ssh="", theme=None):
+    """ssh: «ssh <ID>@호스트» 한 줄(비면 터미널 줄을 뺀다). theme: None(실제 메일) · "light"/"dark"(미리보기 전용 — prefers-color-scheme 대신 강제)."""
+    e = html.escape; subject = f"[{brand}] Paseo 연결 링크"
+    h = PASEO_HTML
+    if theme: h = h.replace("@media (prefers-color-scheme: dark)", "@media all" if theme == "dark" else "@media not all", 1)
+    blk = (f'<p class="tx" style="margin:0 0 8px;font-size:15px;line-height:1.6;font-weight:600;color:#1f2328;">첫 로그인(터미널)</p>'
+           f'<div class="code" style="margin:0 0 20px;padding:12px 16px;background:#f1f3f5;border:1px solid #d0d7de;border-radius:10px;font:14px/1.5 \'SFMono-Regular\',Menlo,Consolas,monospace;color:#1f2328;word-break:break-all;">{e(ssh, quote=True)}</div>') if ssh else ""
+    h = h.replace("{{SSH_BLOCK}}", blk)
+    for k, v in (("SUBJECT", subject), ("BRAND", brand), ("USER", user), ("LINK", paseo_check_link(link)), ("ONCE", once_check_link(once)), ("PORTAL", PORTAL)):
+        h = h.replace("{{" + k + "}}", e(v, quote=True))
+    return h
+
+def paseo_message(c, user, email, link, once, show_ssh=True, brand=BRAND):
+    m = EmailMessage(); ssh = site_ssh().replace("<ID>", user) if show_ssh else ""
+    m["Subject"] = f"[{brand}] Paseo 연결 링크"; m["From"] = c["MAIL_FROM"]; m["To"] = email
+    m.set_content(
+        f"안녕하세요, {user} 님.\n\n{brand} 개발환경 계정이 만들어졌습니다. Paseo 앱으로 바로 연결할 수 있습니다.\n\n"
+        f"[Paseo 연결 링크]\n{paseo_check_link(link)}\n\n"
+        "1. 휴대폰이나 PC 에 Paseo 앱을 설치하세요.\n2. 위 링크를 휴대폰이나 PC 에서 열거나, 주소를 복사해 Paseo 앱에서 여세요.\n3. Paseo 앱에 내 개발환경이 나타나면 연결이 끝난 것입니다.\n\n"
+        f"[회원 ID] {user}\n" + (f"[첫 로그인(터미널)] {ssh}\n" if ssh else "") + f"[안내 페이지] {PORTAL}\n\n"
+        f"[초기 비밀번호 — 한 번만 열림]\n비밀번호는 메일에 적지 않았습니다. 아래 링크를 열고 «열기» 를 누르면 한 번만 보이고, 한 번 열면 링크는 사라집니다(보통 24시간 안에 열어야 합니다).\n{once_check_link(once)}\n\n"
+        "Paseo 연결 링크는 한 번 연결하면 계속 쓰이는 접속 열쇠입니다. 다른 사람에게 전달하거나 공개된 곳에 올리지 마세요. 새 기기에 연결할 때만 쓰세요.\n\n"
+        "이 메일은 자동으로 발송되었습니다.\n")
+    m.add_alternative(paseo_html(brand, user, link, once, ssh), subtype="html")
+    return m
+
+def read_pairing_link(user):
+    """pairing-url.txt 를 «심볼릭 링크 아님·일반 파일·root 소유» 로 읽는다. 없거나 비면 None(값은 어디에도 출력하지 않는다)."""
+    d = os.path.join(ONBOARD, user)
+    try:
+        ds = os.lstat(d)
+        if stat.S_ISLNK(ds.st_mode) or not stat.S_ISDIR(ds.st_mode) or ds.st_uid != ROOT_UID or ds.st_mode & 0o022: die("온보딩 폴더가 안전하지 않습니다(root 소유가 아니거나 심볼릭 링크이거나 쓰기 권한이 넓음)")
+        fd = os.open(os.path.join(d, "pairing-url.txt"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError: return None
+    except OSError as e: die(f"Paseo 연결 링크 파일을 열 수 없습니다({e.strerror})")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT_UID: die("Paseo 연결 링크 파일이 일반 파일이 아니거나 root 소유가 아닙니다")
+        b = os.read(fd, 4097)
+    finally: os.close(fd)
+    lines = b[:4096].decode("utf-8", "replace").strip().splitlines()
+    return lines[0].strip() if lines else None
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", nargs="?", choices=["send", "notice"]); ap.add_argument("--user"); ap.add_argument("--email"); ap.add_argument("--password-file"); ap.add_argument("--link-file")
+    ap.add_argument("action", nargs="?", choices=["send", "notice", "preview"]); ap.add_argument("--user"); ap.add_argument("--email"); ap.add_argument("--password-file"); ap.add_argument("--link-file")
+    ap.add_argument("--paseo", action="store_true"); ap.add_argument("--out"); ap.add_argument("--dark", action="store_true"); ap.add_argument("--no-ssh", action="store_true")
     ap.add_argument("--check", action="store_true"); ap.add_argument("--test", metavar="주소")
     a = ap.parse_args()
+    if a.action == "preview":   # 발송 없음·설정 불필요: 가짜 값으로 HTML 을 파일로 만든다(실제 링크를 쓰지 않는다)
+        if not (a.paseo and a.out): ap.error("preview 에는 --paseo 와 --out <파일> 이 필요합니다")
+        open(a.out, "w", encoding="utf-8").write(paseo_html(BRAND, "alice", "https://example.org/pair/EXAMPLE", "https://example.org/start/EXAMPLE", "" if a.no_ssh else site_ssh().replace("<ID>", "alice"), "dark" if a.dark else "light")); print(f"성공: 미리보기 HTML → {a.out}"); return
     if os.geteuid() != 0: die("root 로 실행하세요(sudo)")
     c = load_conf()
     if a.check:
@@ -122,13 +235,20 @@ def main():
         m = EmailMessage(); m["Subject"] = "[@@BRAND@@] 회원 삭제 안내"; m["From"] = c["MAIL_FROM"]; m["To"] = a.email
         m.set_content(body.rstrip("\n") + "\n\n이 메일은 자동으로 발송되었습니다.\n"); deliver(c, m); print(f"성공: 안내 메일을 보냈습니다 → {a.email}"); return
     if a.action != "send": ap.error("send · notice 또는 --check · --test 중 하나가 필요합니다")
-    if not (a.user and a.email and (a.password_file or a.link_file)): ap.error("send 에는 --user --email 과 --password-file(또는 --link-file)이 필요합니다")
+    if not (a.user and a.email and (a.password_file or a.link_file)): ap.error("send 에는 --user --email 과 --password-file(또는 --link-file [--paseo])이 필요합니다")
+    if a.paseo and not a.link_file: ap.error("--paseo 에는 --link-file(1회 열람 링크 파일)이 필요합니다")
     if not USER_RE.fullmatch(a.user): die("회원 ID 형식이 올바르지 않습니다")
     if not ADDR_RE.fullmatch(a.email): die("받는 주소 형식이 올바르지 않습니다")
     if a.link_file:
         try: link = open(a.link_file, encoding="utf-8").read().strip()
         except OSError as e: die(f"링크 파일을 읽을 수 없습니다: {e.strerror}")
         if not re.fullmatch(r"https://\S+", link): die("링크 형식이 올바르지 않습니다")
+        if a.paseo:   # Paseo 연결 중심 메일: 페어링 주소(파일에서만 읽음)와 1회 열람 링크가 둘 다 있어야 보낸다
+            pair = read_pairing_link(a.user)
+            if not pair: die("Paseo 연결 링크 파일(pairing-url.txt)이 없거나 비어 있어 메일을 보내지 않았습니다 — Paseo 준비 상태를 확인하세요", (link,))
+            try: m = paseo_message(c, a.user, a.email, pair, link, read_env(SITE).get("MAIL_SHOW_SSH", "1") != "0")
+            except ValueError as e: die(str(e), (link, pair))
+            deliver(c, m, (link, pair)); print(f"성공: Paseo 연결 메일을 보냈습니다 → {a.email}"); return
         deliver(c, link_message(c, a.user, a.email, link), (link,)); print(f"성공: 링크 안내 메일을 보냈습니다 → {a.email}"); return
     try: password = open(a.password_file, encoding="utf-8").read().rstrip("\r\n")
     except OSError as e: die(f"초기 비밀번호 파일을 읽을 수 없습니다: {e.strerror}")

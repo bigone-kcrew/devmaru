@@ -76,6 +76,9 @@ ONBOARD_CHANNELS="link"
 ```
 - `MODULES` 에 `n8n`·`admin` 을 **뺀 이유**는 2절 첫 줄입니다. `crawl4ai`(웹 수집)는 **넣었습니다**: arm64 에서 컨테이너 2개 healthy, 실제 페이지 수집(`POST 127.0.0.1:3431/crawl`, 상태 200·제목·본문 추출)까지 확인했습니다. 이미지가 약 10.8GB 라 디스크를 더 씁니다(VM 디스크 여유 계산에 넣으세요).
 - DNS 가 이미 서버를 가리키고 공유기 80/443 이 맥으로 오는 상태여야 `TLS_MODE=acme` 가 인증서를 받습니다.
+- **DNS 는 `@`(= `example.org` 자체)와 `*` 두 줄 모두** 필요합니다. 1회 열람 링크(`https://example.org/start/…`)가 도메인 자체 주소를 쓰므로 `@` 가 없으면 링크가 열리지 않습니다(실제 설치에서 `*` 만 있어 막힐 뻔했습니다).
+- **관리 화면(admin)을 맥에서 쓰려면** 인터넷에 열지 않고 `ssh -L 8444:127.0.0.1:8444 <맥 사용자>@<맥 주소>` 로 터널을 만든 뒤 `https://localhost:8444/` 로 엽니다. 인터넷에서 직접 열려면 `ADMIN_WEB_CIDRS` 에 `::1/128`(전달기 때문에 모든 접속자가 `::1` 로 보임)을 넣어야 하는데, 그러면 **사실상 누구나 로그인 화면에 닿게 됩니다**(Linux 비밀번호+TOTP 와 잠금에만 의존) — 위험을 이해한 경우에만 하세요.
+- **포털 Skills·Tools 화면**: `<접두어>-portal-sync`(1.9.6)가 Core 스킬 목록과 설치된 도구 목록을 채웁니다. 선택 설치용 Catalog 스킬은 킷에 포함하지 않으므로 비어 있습니다.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.sh \

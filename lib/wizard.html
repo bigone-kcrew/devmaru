@@ -91,6 +91,8 @@ pre.cmd{background:hsl(var(--term-bg));color:hsl(var(--term-fg));padding:.8rem 1
       <label style="font-weight:400"><input type="checkbox" id="c-link" checked> 1회 열람 링크 — 링크를 열면 비밀번호·QR 이 «한 번만» 보입니다(공개 도메인 443 필요)</label>
       <div id="c-link-box"><label for="c-ttl">링크 유효 시간(시간, 1~168)</label><input type="text" id="c-ttl" value="24">
         <label style="font-weight:400" id="c-linkonly-l"><input type="checkbox" id="c-linkonly"> 메일을 켰다면, 메일에 비밀번호 대신 링크만 보냄</label></div>
+      <label style="font-weight:400"><input type="checkbox" id="c-paseo"> 메일을 켰다면, 메일에 «Paseo 연결 버튼 + 초기 비밀번호 보기(1회 열람 링크)» 를 넣음(1회 열람 링크 필요 · 비밀번호는 본문에 없음)</label>
+      <label style="font-weight:400"><input type="checkbox" id="c-showssh" checked> 위 메일에 터미널 접속(ssh) 안내 줄 포함 — 외부 SSH 가 열려 있지 않은 서버(맥 등)에서는 끄세요</label>
       <label style="font-weight:400"><input type="checkbox" id="c-webhook"> webhook 알림 — 회원 ID·«계정이 만들어짐»(+링크)만 보냅니다. 비밀번호·QR 은 보내지 않습니다</label>
       <div id="c-webhook-box" class="hide"><label style="font-weight:400"><input type="checkbox" id="c-winc"> 알림에 1회 열람 링크도 포함(채널 구성원 전원이 링크를 열 수 있으니 비공개·소수 채널에서만 — 1회 열람 링크 사용 시)</label>
         <label for="c-wfmt">형식</label><select id="c-wfmt"><option value="generic">일반(JSON)</option><option value="slack">Slack</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select>
@@ -136,6 +138,7 @@ async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content
 function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+q.key).value.trim());values.TLS_MODE=$('#TLS_MODE').value;values.N8N_WORKFLOWS=$('#N8N_WORKFLOWS').value;values.WORKSPACE_OTHERS=$('#WORKSPACE_OTHERS').value;values.SHARED_DEFAULT=$('#SHARED_DEFAULT').value;values.GOLDEN_VOICE=$('#GOLDEN_VOICE').checked?'1':'0';values.GOLDEN_OFFICE=$('#GOLDEN_OFFICE').checked?'1':'0';
   const ch=[],mailOn=$('#mods input[value=mail]').checked;if(mailOn)ch.push('smtp');if($('#c-n8n').checked)ch.push('n8n');if($('#c-link').checked)ch.push('link');if($('#c-webhook').checked)ch.push('webhook');if($('#c-print').checked)ch.push('print');ch.push('screen');values.ONBOARD_CHANNELS=ch.join(' ');
   if($('#c-link').checked){values.ONBOARD_LINK_TTL_HOURS=$('#c-ttl').value.trim();if(mailOn&&$('#c-linkonly').checked)values.MAIL_LINK_ONLY='1'}
+  if(mailOn&&$('#c-paseo').checked){values.MAIL_PASEO='1';if(!$('#c-showssh').checked)values.MAIL_SHOW_SSH='0'}
   if($('#c-webhook').checked){const f=values.ONBOARD_WEBHOOK_FORMAT=$('#c-wfmt').value;if($('#c-winc').checked)values.ONBOARD_WEBHOOK_INCLUDE_LINK='1';if(f==='telegram'){values.ONBOARD_WEBHOOK_TELEGRAM_BOT_TOKEN=$('#c-wtok').value.trim();values.ONBOARD_WEBHOOK_TELEGRAM_CHAT_ID=$('#c-wchat').value.trim()}else values.ONBOARD_WEBHOOK_URL=$('#c-wurlv').value.trim()}
   if(mailOn){values.MAIL_MODE=$('#m-MODE').value;if(values.MAIL_MODE==='smtp'){values.MAIL_SMTP_HOST=$('#m-HOST').value.trim();values.MAIL_SMTP_PORT=$('#m-PORT').value.trim();values.MAIL_SMTP_SECURITY=$('#m-SEC').value;values.MAIL_SMTP_USER=$('#m-USER').value.trim();values.MAIL_SMTP_PASSWORD=$('#m-PW').value;values.MAIL_FROM=$('#m-FROM').value.trim()}}
   const modules=[...document.querySelectorAll('#mods input')].filter(i=>i.checked).map(i=>i.value);return{values,modules}}
@@ -146,7 +149,7 @@ function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+
   $('#f-PFX').addEventListener('input',()=>{if(!touched.BRAND){const v=$('#f-PFX').value;$('#f-BRAND').value=v?v.charAt(0).toUpperCase()+v.slice(1):''}});
   $('#f-DOMAIN').addEventListener('input',()=>{if(!touched.ADMIN_EMAIL)$('#f-ADMIN_EMAIL').value='admin@'+$('#f-DOMAIN').value.trim()});
   $('#m-MODE').addEventListener('change',()=>$('#m-smtp').classList.toggle('hide',$('#m-MODE').value!=='smtp'));
-  const tg=(id,box)=>$(id).addEventListener('change',()=>$(box).classList.toggle('hide',!$(id).checked));tg('#c-link','#c-link-box');tg('#c-webhook','#c-webhook-box');
+  const tg=(id,box)=>$(id).addEventListener('change',()=>$(box).classList.toggle('hide',!$(id).checked));const xo=(a,b)=>$(a).addEventListener('change',()=>{if($(a).checked)$(b).checked=false});xo('#c-linkonly','#c-paseo');xo('#c-paseo','#c-linkonly');tg('#c-link','#c-link-box');tg('#c-webhook','#c-webhook-box');
   $('#c-wfmt').addEventListener('change',()=>{const t=$('#c-wfmt').value==='telegram';$('#c-wtg').classList.toggle('hide',!t);$('#c-wurl').classList.toggle('hide',t)});
   const mailBox=$('#mods input[value=mail]');if(mailBox)mailBox.addEventListener('change',()=>$('#mailcard').classList.toggle('hide',!mailBox.checked));
   if(init.state==='running'){go(true)}})();

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+# @@PFX@@-portal-sync [--check] (root) — 포털 /skills/·/tools/ 가 설치 직후 비어 보이지 않게 채운다(1.9.6, 멱등).
+#   Core 스킬: 현재 Golden 이미지(GOLDEN_IMAGE)의 /opt/@@PFX@@/skills/*/SKILL.md → skills/index.json 의 core_skills·core_source + skills/index.html 의 Core 카드
+#     (<!-- core-cards:begin --> … <!-- core-cards:end --> 사이. 마커가 없으면 «Core Skill 목록은 … ls» 안내 문장 앞에 만든다)
+#   도구: site.env 의 MODULES 에 켜진 kordoc·markitdown·crawl4ai → tools/index.json 항목. 이 3종이 아닌 항목(운영자가 넣은 것)·catalog `skills` 배열·다른 필드는 그대로 둔다.
+#   --check: 바꿀 것이 있으면 종료 코드 1(아무것도 쓰지 않음) · 기본: 적용(임시 파일 + 원자 교체, root:root 644, 실패하면 기존 파일 유지).
+#   Golden 이미지가 없으면 Core 는 건너뛰고(경고) 도구만 맞춘다. 카탈로그 스킬(서드파티)은 라이선스·크기 때문에 킷에 없다 — Catalog 는 비어 있는 채로 둔다.
+# 시험용 환경변수: PS_ROOT(경로 접두) PS_DOCKER(docker 명령)
+import html, json, os, re, subprocess, sys, tempfile, time
+
+PFX = "@@PFX@@"
+ROOT = os.environ.get("PS_ROOT", "")
+DOCKER = os.environ.get("PS_DOCKER", "docker")
+PUB = f"{ROOT}/srv/{PFX}/public"
+SITE, DEVENV = f"{ROOT}/etc/{PFX}/site.env", f"{ROOT}/opt/{PFX}/config/dev-container.env"
+CORE_DIR = f"/opt/{PFX}/skills"
+BEGIN, END = "<!-- core-cards:begin -->", "<!-- core-cards:end -->"
+NOTE_RE = re.compile(r'^[ \t]*<p class="s-note">이 서버의 Core Skill 목록은.*$', re.M)
+AGENTS = ["claude", "codex", "antigravity"]
+
+def env(path):
+    out = {}
+    try:
+        for l in open(path, encoding="utf-8"):
+            k, s, v = l.strip().partition("=")
+            if s and not k.startswith("#"): out[k] = v.strip("\"'")
+    except OSError: pass
+    return out
+
+def cut(s, n=200): s = " ".join(s.split()); return s if len(s) <= n else s[:n - 1] + "…"
+
+def parse_skill(name, text):
+    """frontmatter 의 description. `>`/`>-`/`|` 블록은 첫 문장, 못 구하면 이름."""
+    m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    desc = ""
+    for i, l in enumerate(lines):
+        if l.startswith("description:"):
+            v = l[12:].strip()
+            if v[:1] in ">|":
+                blk = []
+                for b in lines[i + 1:]:
+                    if b[:1] in " \t" or not b.strip(): blk.append(b.strip())
+                    else: break
+                v = " ".join(x for x in blk if x)
+                v = re.split(r"(?<=[.!?。])\s", v, 1)[0]
+            desc = v.strip("\"'")
+            break
+    return cut(desc or name)
+
+def core_from_image():
+    gi = env(DEVENV).get("GOLDEN_IMAGE", "")
+    if not re.fullmatch(r"[A-Za-z0-9._:/@-]{1,200}", gi): return None, "GOLDEN_IMAGE 없음"
+    sh = f'for d in {CORE_DIR}/*/; do [ -f "$d/SKILL.md" ] || continue; echo "@@@ $(basename "$d")"; head -n 40 "$d/SKILL.md"; done'
+    try: r = subprocess.run([DOCKER, "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "sh", gi, "-c", sh], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError): return None, f"이미지({gi}) 실행 실패"
+    if r.returncode != 0 or not r.stdout.strip(): return None, f"이미지({gi})에서 스킬을 읽지 못함"
+    out = []
+    for blk in r.stdout.decode("utf-8", "replace").split("@@@ ")[1:]:
+        name, _, text = blk.partition("\n")
+        name = name.strip()
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name): out.append((name, parse_skill(name, text)))
+    return sorted(out), None
+
+def core_entry(name, desc):
+    return {"name": name, "display_name": name, "description": desc, "group": "core", "primary_use": desc, "status": "core",
+            "default_provided": True, "managed": True, "install_required": False, "agents": AGENTS}
+
+TOOLS = {  # 모듈 → (표시 이름, 분류, 설명, 기능, 사용 예, 관련 스킬, 한계, MCP 도구)
+    "kordoc": ("Kordoc", "문서", "HWP·HWPX·PDF·DOCX 등 한국 문서를 Markdown 으로 읽고 HWPX 를 검증하는 관리형 MCP.", ["문서 → Markdown 변환", "HWPX 검증"], ["이 hwpx 파일 내용을 정리해 줘"], ["kordoc"], ["서버 안에서만 접근 가능"], ["health", "validate_hwpx"]),
+    "markitdown": ("MarkItDown", "문서", "Office·PDF·HTML 문서를 Markdown 으로 바꾸는 관리형 MCP.", ["문서 → Markdown 변환"], ["이 pptx 를 Markdown 으로 바꿔 줘"], [], ["서버 안에서만 접근 가능"], ["markitdown_health", "markitdown_convert"]),
+    "crawl4ai": ("Crawl4AI", "수집", "웹 페이지·사이트를 수집해 Markdown 으로 돌려주는 관리형 MCP.", ["단일 페이지 수집", "사이트 수집"], ["이 주소의 본문을 가져와 줘"], [], ["서버 안에서만 접근 가능", "대상 사이트 약관 준수"], ["crawl4ai_health", "crawl4ai_crawl", "crawl4ai_site"]),
+}
+
+def tool_entry(mod):
+    dn, cat, desc, cap, ex, rel, lim, mcp = TOOLS[mod]
+    return {"name": mod, "display_name": dn, "category": cat, "type": "MCP", "primary_interface": "Managed MCP", "status": "active", "visibility": "members",
+            "exposure": "internal", "description": desc, "availability": "회원 개발환경에서 사용", "capabilities": cap, "usage_examples": ex,
+            "related_skills": rel, "limitations": lim, "mcp_tools": mcp}
+
+def load(path, default):
+    try: return json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError): return default
+
+def cards(core):
+    li = "\n".join(f'    <li class="s-card" data-core-skill="{html.escape(n)}">\n      <p class="s-head"><code>{html.escape(n)}</code></p>\n      <p class="s-desc">{html.escape(d)}</p>\n    </li>' for n, d in core)
+    return f'  {BEGIN}\n  <ul class="s-grid">\n{li}\n  </ul>\n  {END}'
+
+def put(path, data):
+    """임시 파일 + 원자 교체. root:root 644."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".portal-sync.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(data)
+        os.chmod(tmp, 0o644)
+        try: os.chown(tmp, 0, 0)
+        except PermissionError: pass
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+def main():
+    if sys.argv[1:] not in ([], ["--check"]): print(f"사용법: {PFX}-portal-sync [--check]", file=sys.stderr); return 2
+    check = bool(sys.argv[1:])
+    if not check and os.geteuid() != 0 and not ROOT: print("실패: root 로 실행하세요", file=sys.stderr); return 2
+    writes = {}   # 경로 → 새 내용
+    sj, tj, hp = f"{PUB}/skills/index.json", f"{PUB}/tools/index.json", f"{PUB}/skills/index.html"
+    core, why = core_from_image()
+    if core is None: print(f"경고: Core 스킬 건너뜀 — {why}")
+    else:
+        old = load(sj, {"schema_version": 1}); new = dict(old)
+        new["core_skills"] = [core_entry(n, d) for n, d in core]
+        src = dict(old.get("core_source") or {}); targets = src.get("targets") or AGENTS
+        src.update({"canonical_path": CORE_DIR, "sync_tool": f"{PFX}-skill-sync", "managed_marker": f".{PFX}-managed", "targets": targets, "count": len(core)})
+        new["core_source"] = src; new.setdefault("skills", [])
+        if new != old:
+            new["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); writes[sj] = json.dumps(new, ensure_ascii=False, indent=2) + "\n"
+        try: h = open(hp, encoding="utf-8").read()
+        except OSError: h = None; print(f"경고: {hp} 없음 — 카드 건너뜀")
+        if h is not None:
+            block = cards(core)
+            if BEGIN in h and END in h: nh = re.sub(re.escape(BEGIN) + ".*?" + re.escape(END), lambda m: block.strip(), h, 1, re.S)
+            elif NOTE_RE.search(h): nh = NOTE_RE.sub(lambda m: block + "\n" + m.group(0), h, 1)
+            else: nh = h; print("경고: Core 카드 삽입 위치를 찾지 못함 — 건너뜀")
+            if nh != h: writes[hp] = nh
+    mods = set(env(SITE).get("MODULES", "").split())
+    old = load(tj, {"schema_version": 1, "tools": []}); new = dict(old)
+    keep = [t for t in old.get("tools", []) if not (isinstance(t, dict) and t.get("name") in TOOLS)]
+    new["tools"] = [tool_entry(m) for m in TOOLS if m in mods] + keep
+    if new != old: new["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); writes[tj] = json.dumps(new, ensure_ascii=False, indent=2) + "\n"
+    if check:
+        for p in writes: print(f"변경 필요: {p}")
+        print("결과: 바꿀 것 있음" if writes else "결과: 최신"); return 1 if writes else 0
+    for p, d in writes.items():
+        try: put(p, d); print(f"성공: {p} 갱신")
+        except OSError as e: print(f"실패: {p} — {e.strerror}(기존 파일 유지)"); return 1
+    if not writes: print("안내: 바꿀 것 없음")
+    return 0
+
+if __name__ == "__main__": sys.exit(main())

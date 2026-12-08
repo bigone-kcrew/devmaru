@@ -32,7 +32,7 @@ QUESTIONS = [  # (키, 설명, 기본값 함수)
 OPTIONAL_VARS = {"N8N_WORKFLOWS": "none", "WORKSPACE_OTHERS": "none", "SHARED_DEFAULT": "rw", "GOLDEN_VOICE": "0", "GOLDEN_OFFICE": "1", "TLS_MODE": "acme", "SSH_PORT": "22", "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "ADMIN_LOCAL_PORT": "8444", "ADMIN_LAN_ADDR": "", "ADMIN_RETENTION_DAYS": "7", "ADMIN_ARCHIVE_KEEP_DAYS": "30", "ADMIN_AUTO_DELETE": "0"}   # 설정 파일에서만 바꾸는 옵션(음성 모델 포함·사무 문서 도구 제외·인증서 방식 internal)
 OPTIONAL = ["n8n", "files", "kordoc", "markitdown", "crawl4ai", "ollama", "uptime-kuma", "cockpit", "backup", "mail", "smb", "agent", "admin", "crawlguard"]
 DEPS = {"smb": ["files"]}   # 선택하면 같이 켜지는 모듈(mail 은 n8n 불필요 — MAIL_MODE=n8n 일 때만 n8n 이 같이 켜진다)
-MAIL_KEYS = ["MAIL_MODE", "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_SECURITY", "MAIL_SMTP_USER", "MAIL_FROM", "MAIL_SMTP_VERIFY", "MAIL_TEST_SEND", "MAIL_LINK_ONLY"]   # 비밀 아님(site.env 에 기록). 비밀번호는 /etc/<접두어>/secrets/
+MAIL_KEYS = ["MAIL_MODE", "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_SECURITY", "MAIL_SMTP_USER", "MAIL_FROM", "MAIL_SMTP_VERIFY", "MAIL_TEST_SEND", "MAIL_LINK_ONLY", "MAIL_PASEO", "MAIL_SHOW_SSH"]   # 비밀 아님(site.env 에 기록). 비밀번호는 /etc/<접두어>/secrets/
 ETC = "/etc"   # 시험이 바꿀 수 있게 상수로 둔다
 ONBOARD_CHANNELS = ["screen", "smtp", "n8n", "link", "webhook", "print"]   # 회원 안내 전달 채널(docs/ONBOARDING.md)
 WEBHOOK_FORMATS = ["generic", "slack", "discord", "telegram"]
@@ -243,6 +243,10 @@ def check_onboard(v, chans):
         v["ONBOARD_CHANNELS"] = " ".join(chans + ["screen"])   # 비밀을 전달하는 채널이 없으면 화면 표시를 보루로 둔다
     if v.get("MAIL_LINK_ONLY", "0") not in ("0", "1"): raise PlanError("MAIL_LINK_ONLY 는 0 또는 1 입니다")
     if v.get("MAIL_LINK_ONLY") == "1" and not ("smtp" in chans and "link" in chans): raise PlanError("MAIL_LINK_ONLY=1 은 smtp 와 link 채널이 모두 있어야 합니다")
+    if v.get("MAIL_PASEO", "0") not in ("0", "1"): raise PlanError("MAIL_PASEO 는 0 또는 1 입니다")
+    if v.get("MAIL_SHOW_SSH", "1") not in ("0", "1"): raise PlanError("MAIL_SHOW_SSH 는 0 또는 1 입니다")
+    if v.get("MAIL_PASEO") == "1" and v.get("MAIL_LINK_ONLY") == "1": raise PlanError("MAIL_PASEO 와 MAIL_LINK_ONLY 는 동시에 1 일 수 없습니다")
+    if v.get("MAIL_PASEO") == "1" and not ("smtp" in chans and "link" in chans): raise PlanError("MAIL_PASEO=1 은 smtp 와 link 채널이 모두 있어야 합니다")
     if "link" in chans:
         v.setdefault("ONBOARD_LINK_TTL_HOURS", "24"); v.setdefault("ONBOARD_LINK_PORT", "8431")
         if not (v["ONBOARD_LINK_TTL_HOURS"].isdigit() and 1 <= int(v["ONBOARD_LINK_TTL_HOURS"]) <= 168): raise PlanError("ONBOARD_LINK_TTL_HOURS 는 1~168(시간) 정수입니다")

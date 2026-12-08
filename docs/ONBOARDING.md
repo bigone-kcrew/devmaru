@@ -20,7 +20,7 @@
 | `print` | 출력용 한 장 안내문 파일 | 관리자가 인쇄해 전달 | 종이(대면 전달) |
 
 - 채널은 **적은 순서대로** 시도하고, **한 채널이 실패해도 다음을 계속**합니다. 어떤 채널이 실패해도 **회원 등록은 이미 끝나 있습니다.**
-- `screen` 은 목록 어디에 쓰든(없어도) **비밀을 전달한 다른 채널이 하나도 성공하지 못했을 때 마지막 보루로** 실행됩니다. `webhook` 은 비밀을 싣지 않으므로 «전달 성공» 으로 치지 않습니다.
+- `screen` 은 목록 어디에 쓰든(없어도) **비밀을 전달한 다른 채널이 하나도 성공하지 못했을 때 마지막 보루로** 실행됩니다. `webhook` 은 비밀을 싣지 않으므로 «전달 성공» 으로 치지 않습니다. `MAIL_LINK_ONLY=1`·`MAIL_PASEO=1` 메일은 1회 열람 링크(= 비밀번호로 가는 길)가 들어 있어 «전달 성공» 으로 칩니다(성공하면 `screen` 보루 없음·링크 유효 시간 뒤 봉인).
 - `smtp` 와 `n8n` 은 둘 다 메일 방식이라 같이 쓸 수 없습니다.
 
 ## 설정 예
@@ -31,6 +31,8 @@ ONBOARD_CHANNELS="smtp link webhook"      # 메일 + 1회 열람 링크 + 알림
 ONBOARD_LINK_TTL_HOURS=24                 # 링크 유효 시간(1~168, 기본 24)
 ONBOARD_LINK_PORT=8431                    # 127.0.0.1 포트(기본 8431)
 MAIL_LINK_ONLY=0                          # 1: 메일에 비밀번호·QR 대신 링크만(smtp + link)
+MAIL_PASEO=0                              # 1: Paseo 연결 중심 메일 + «초기 비밀번호 보기» 1회 열람 링크(smtp + link). MAIL_LINK_ONLY 와 동시에 1 불가
+MAIL_SHOW_SSH=1                           # MAIL_PASEO 메일의 «첫 로그인(터미널) ssh» 줄(0 이면 뺌 — 외부 SSH 가 없는 서버용)
 ONBOARD_WEBHOOK_FORMAT=slack              # generic | slack | discord | telegram
 ONBOARD_WEBHOOK_INCLUDE_LINK=0            # 1: 알림에 1회 열람 링크도 싣기(기본 0 — 아래 webhook 절의 경고 참고)
 ONBOARD_WEBHOOK_URL_FILE=/etc/<접두어>/secrets/onboard-webhook-url
@@ -41,7 +43,8 @@ ONBOARD_WEBHOOK_URL_FILE=/etc/<접두어>/secrets/onboard-webhook-url
 | 기본(1.9.4 부터 새 설치) | `ONBOARD_CHANNELS` · `MAIL_MODE` 모두 없음 → `link` |
 | 옛 동작(화면에 비밀번호 표시) | `screen` |
 | 메일로만 | `smtp` (→ [메일 가이드](MAIL.md)) |
-| 메일 + 안전하게 링크로 | `smtp link` + `MAIL_LINK_ONLY=1` |
+| 메일 + 안전하게 링크로 | `smtp link` + `MAIL_LINK_ONLY=1` (메일 = 1회 열람 링크 → **비밀 전달**) |
+| 메일에 Paseo 연결 버튼 + 비밀번호는 1회 열람 링크로 | `smtp link` + `MAIL_PASEO=1` (메일 = Paseo 연결·ID·ssh·안내 링크 + 1회 열람 링크 → **비밀 전달**. → [메일 가이드](MAIL.md)) |
 | 메신저로 «알림»만 | `link webhook`(알림에는 ID·생성 사실만, 링크는 관리자가 따로 전달) |
 | 대면 전달 | `print` |
 
@@ -148,4 +151,5 @@ ONBOARD_WEBHOOK_URL_FILE=/etc/<접두어>/secrets/onboard-webhook-url
 | 링크 서비스가 안 뜸 | `journalctl -u <접두어>-link` · `sudo <접두어>-member-link --check` · 포트 충돌이면 `ONBOARD_LINK_PORT` 변경 |
 | 공개 주소에서 404/연결 안 됨 | `sudo <접두어>-doctor` 의 `/start/*` 항목 · Caddyfile 에 `<접두어>-link.caddy` import 가 없으면 50 단계 다시 실행(첫 설치 후 업데이트한 서버) |
 | webhook 이 안 감 | `--check`(주소 형식·파일 권한) → `--test-webhook`. 회원 등록 로그에 상태 코드만 남습니다 |
+| Paseo 연결 메일이 안 감 | `MAIL_PASEO=1` 은 `smtp` 와 `link` 가 둘 다 필요하고 `MAIL_LINK_ONLY` 와 같이 쓸 수 없습니다. 링크 발급이 실패하거나 `pairing-url.txt` 가 없으면(Paseo 미준비) 메일을 보내지 않고 «실패» 한 줄만 남깁니다(값 비출력) |
 | 메일이 비밀번호 대신 링크로 안 감 | `MAIL_LINK_ONLY=1` 은 `smtp` 와 `link` 가 둘 다 필요. 링크 발급이 실패하면 메일은 보내지 않고 화면 표시로 대신합니다 |

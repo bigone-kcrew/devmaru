@@ -148,9 +148,10 @@ def ch_screen(c):
 
 def ch_smtp(c):
     if not EMAIL_RE.fullmatch(c.email or ""): raise RuntimeError("회원 이메일 형식이 올바르지 않습니다")
-    link_only = c.env.get("MAIL_LINK_ONLY", "0") == "1"
-    if link_only:
-        if not c.link: raise RuntimeError("MAIL_LINK_ONLY=1 인데 링크가 없어 메일을 보내지 않았습니다(link 채널 확인)")
+    link_only = c.env.get("MAIL_LINK_ONLY", "0") == "1"; paseo = c.env.get("MAIL_PASEO", "0") == "1"
+    if link_only and paseo: raise RuntimeError("MAIL_LINK_ONLY 와 MAIL_PASEO 는 동시에 1 일 수 없습니다 — 메일을 보내지 않았습니다")
+    if link_only or paseo:   # 둘 다 메일에 «1회 열람 링크(= 비밀번호로 가는 길)» 가 들어가므로 비밀 전달로 센다(성공 판정·봉인 예약이 같다). Paseo 주소는 notify-mail 이 pairing-url.txt 에서 직접 읽는다
+        if not c.link: raise RuntimeError(("MAIL_PASEO=1" if paseo else "MAIL_LINK_ONLY=1") + " 인데 1회 열람 링크가 없어 메일을 보내지 않았습니다(link 채널 확인)")
         cmd = None   # 링크는 명령줄에 싣지 않는다(ps·/proc/*/cmdline 노출) — 0600 임시 파일로 넘긴다
     else: cmd = [NOTIFY_MAIL, "send", "--user", c.user, "--email", c.email, "--password-file", c.pwfile]
     if not os.access(NOTIFY_MAIL, os.X_OK): raise RuntimeError(f"{os.path.basename(NOTIFY_MAIL)} 명령이 없습니다")
@@ -159,14 +160,14 @@ def ch_smtp(c):
         if cmd is None:
             fd, lf = tempfile.mkstemp(prefix=".link-", dir=SECRETS)   # 0600
             with os.fdopen(fd, "w", encoding="utf-8") as fh: fh.write(c.link + "\n")
-            cmd = [NOTIFY_MAIL, "send", "--user", c.user, "--email", c.email, "--link-file", lf]
+            cmd = [NOTIFY_MAIL, "send", "--user", c.user, "--email", c.email, "--link-file", lf] + (["--paseo"] if paseo else [])
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     finally:
         if lf:
             try: os.unlink(lf)
             except OSError: pass
     if r.returncode: raise RuntimeError("SMTP 로 메일을 보내지 못했습니다: " + c.mask((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "원인 불명"))
-    return "메일에 비밀번호 대신 링크를 보냈습니다" if link_only else "안내 메일을 보냈습니다"
+    return "Paseo 연결 + 1회 열람 링크 메일을 보냈습니다(비밀번호는 본문에 없음)" if paseo else "메일에 비밀번호 대신 링크를 보냈습니다" if link_only else "안내 메일을 보냈습니다"
 
 def ch_n8n(c):
     try: tok = open(N8N_TOKEN, encoding="utf-8").read().strip()
@@ -327,6 +328,8 @@ def check(env):
         if r.returncode and not r.stdout.strip(): say(False, "link: 점검을 실행하지 못했습니다")
     if "print" in chans: say(os.path.isdir(ONBOARD), f"print: 온보딩 폴더 {ONBOARD}")
     if "webhook" in chans and include_link(env): print("경고: webhook 에 1회 열람 링크를 싣습니다(ONBOARD_WEBHOOK_INCLUDE_LINK=1) — 채널 구성원 전원이 링크를 열 수 있습니다")
+    if "smtp" in chans and env.get("MAIL_PASEO") == "1" and env.get("MAIL_LINK_ONLY") == "1": say(False, "MAIL_LINK_ONLY 와 MAIL_PASEO 가 동시에 1 입니다(메일이 가지 않음)")
+    if "smtp" in chans and env.get("MAIL_PASEO") == "1" and "link" not in chans: say(False, "MAIL_PASEO=1 인데 link 채널이 꺼져 있습니다(메일이 가지 않고 화면 표시로 대신됨)")
     if include_link(env) and "link" not in chans: say(False, "ONBOARD_WEBHOOK_INCLUDE_LINK=1 인데 link 채널이 꺼져 있습니다")
     if "smtp" in chans and env.get("MAIL_LINK_ONLY") == "1" and "link" not in chans: say(False, "MAIL_LINK_ONLY=1 인데 link 채널이 꺼져 있습니다(메일이 가지 않고 화면 표시로 대신됨)")
     return 1 if n else 0
