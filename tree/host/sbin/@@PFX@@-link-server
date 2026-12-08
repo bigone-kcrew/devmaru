@@ -34,7 +34,6 @@ def log(msg):
 
 _lock = threading.Lock()
 _fails = {}   # ip -> [시각...]
-_gone = {}   # 링크 해시 -> ("used"|"expired", 시각)  안내 문구용(메모리·상한 5000). 토큰을 가진 사람에게만 의미가 있다
 _active = {}   # 처리 중인 핸들러 -> 끊을 시각(연결마다 Timer 스레드를 만들지 않고 감시 스레드 하나가 본다: 연결 1개 = 스레드 1개)
 _forms = {}   # 링크 해시 -> [(폼 토큰, 만료)...] 최신 8개(미리보기 봇이 먼저 열어도 사람의 폼이 살아 있게). 메모리 상한 = 링크 수 x 8
 
@@ -63,12 +62,6 @@ def load(h):
     if exp < time.time(): return None, "expired"
     return rec, "ok"
 
-def gone(h, why):
-    with _lock:
-        if len(_gone) > 5000:
-            for k in sorted(_gone, key=lambda k: _gone[k][1])[:2500]: _gone.pop(k, None)
-        _gone[h] = (why, time.time())
-
 def take(h):
     """원자적 소비: 이름을 바꾸는 데 성공한 한 요청만 내용을 받는다."""
     src = os.path.join(STORE, h + ".json"); dst = os.path.join(STORE, f"{h}.{secrets.token_hex(4)}.taken")
@@ -79,7 +72,6 @@ def take(h):
     try: os.unlink(dst)
     except OSError: pass
     if not rec or float(rec.get("exp", 0)) < time.time(): return None
-    gone(h, "used")
     return rec
 
 def sweep():
@@ -93,7 +85,7 @@ def sweep():
                     if n.endswith((".taken", ".tmp")):
                         if now - os.stat(p).st_mtime > 60: os.unlink(p)
                     elif n.endswith(".json"):
-                        if float(json.load(open(p, encoding="utf-8")).get("exp", 0)) < now: os.unlink(p); gone(n[:-5], "expired")
+                        if float(json.load(open(p, encoding="utf-8")).get("exp", 0)) < now: os.unlink(p)
                 except (OSError, ValueError): pass
         except OSError: pass
         with _lock:
@@ -208,12 +200,9 @@ class H(BaseHTTPRequestHandler):
         n = secrets.token_urlsafe(12); self.send(code, page(n, title, f"<p>{html.escape(text)}</p>"), n, extra)
 
     def bad(self, ip, code=404, h=None):
-        """실패로 센다. 문구는 가능한 만큼 구분한다: 이미 열림 · 기간 지남 · 그 밖(없는 링크)"""
+        """실패로 센다. 이미 열림·기간 지남·없는 링크는 **같은** 안내(토큰이 존재했는지 알려 주는 오라클을 만들지 않는다)."""
         fail(ip)
-        why = _gone.get(h, ("", 0))[0] if h else ""
-        if why == "used": self.msg(code, "이미 열린 링크", "이 링크는 이미 열렸습니다. 본인이 연 것이 아니라면 다른 사람이 먼저 열었을 수 있으니 관리자에게 알리세요.")
-        elif why == "expired": self.msg(code, "기간이 지난 링크", "이 링크는 유효 기간이 지났습니다. 관리자에게 새 링크를 요청하세요.")
-        else: self.msg(code, "열 수 없는 링크", "링크가 없거나 이미 사용했거나 기간이 지났습니다. 관리자에게 새 링크를 요청하세요.")
+        self.msg(code, "열 수 없는 링크", "이미 사용했거나 만료된 링크입니다. 관리자에게 새 링크 발급을 요청하세요.")
 
     def route(self):
         try: self._route()
@@ -243,7 +232,6 @@ class H(BaseHTTPRequestHandler):
     def do_confirm(self, ip, h, token):
         rec, st = load(h)
         if not rec:
-            if st == "expired": gone(h, "expired")
             log(f"무효 GET link={h[:8]} ip={ip}"); return self.bad(ip, 404, h)
         form = secrets.token_urlsafe(24)
         with _lock: _forms[h] = (_forms.get(h, []) + [(form, time.time() + FORM_TTL)])[-MAX_FORMS:]

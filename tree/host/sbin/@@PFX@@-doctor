@@ -98,6 +98,15 @@ if [ -x "/usr/local/sbin/$PFX-onboard-deliver" ]; then
   case " ${ONBOARD_CHANNELS:-} " in *" link "*)
     grep -q "$PFX-link.caddy" /etc/caddy/Caddyfile 2>/dev/null && [ -s "/etc/caddy/$PFX-link.caddy" ] && pass "Caddy 에 /start/* 연결(1회 열람 링크)" || wrn "Caddy 에 /start/* 연결이 없음 — sudo python3 /opt/devmaru-kit/bin/devmaru-install --config $SITE --yes --only 50,53"
     h=$(curl -ks -o /dev/null -m 10 -D - --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/start/$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n' | head -c 43)/probe" 2>/dev/null | tr -d '\r' || true)
+    # 1회 열람 링크는 https://$DOMAIN/start/…(도메인 자체 @) 라서 @ A 레코드가 이 서버를 가리켜야 열린다(internal 인증서·내부망 설치는 점검하지 않음)
+    # >>> dns-apex-check
+    if [ "${TLS_MODE:-acme}" != internal ]; then
+      dip=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1{print $1}'); my=$(curl -s -m 8 https://api.ipify.org 2>/dev/null || true)
+      if [ -z "$dip" ]; then wrn "DNS: 도메인 자체($DOMAIN, @)가 풀리지 않습니다 — 1회 열람 링크(https://$DOMAIN/start/…)가 열리지 않습니다. @ A 레코드를 이 서버로 만드세요"
+      elif [ -n "$my" ] && [ "$dip" != "$my" ]; then wrn "DNS: 도메인 자체($DOMAIN, @) → $dip 가 이 서버 공인 IP($my)와 다릅니다 — 1회 열람 링크가 열리지 않을 수 있습니다"
+      else pass "DNS 도메인 자체(@) $DOMAIN → ${dip}(1회 열람 링크)"; fi
+    fi
+    # <<< dns-apex-check
     case "$h" in
       HTTP/*" 404"*) printf '%s' "$h" | grep -qi '^cache-control: *no-store' && printf '%s' "$h" | grep -qi '^referrer-policy: *no-referrer' && pass "공개 주소 /start/ 응답(404)·보안 헤더 확인" || wrn "공개 주소 /start/ 응답에 보안 헤더(Cache-Control·Referrer-Policy)가 없음";;
       "") wrn "공개 주소 /start/ 점검 불가(인증서 발급 전이거나 DNS 가 이 서버를 가리키지 않음)";;

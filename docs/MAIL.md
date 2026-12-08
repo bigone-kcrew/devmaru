@@ -45,7 +45,7 @@ MAIL_SMTP_SECURITY=starttls
 MAIL_SMTP_USER=noreply@example.org
 MAIL_FROM=noreply@example.org
 # 비밀번호는 설정 파일에 쓰지 말고 파일이나 환경변수로 전달합니다
-#   MAIL_SMTP_PASSWORD_FILE=/root/smtp-password.txt      (파일 내용 = 비밀번호 한 줄)
+#   MAIL_SMTP_PASSWORD_FILE=/root/smtp-password.txt      (첫 줄 = 비밀번호. 파일은 root 소유 600 또는 400 이어야 하며 아니면 거부합니다. 환경변수 MAIL_SMTP_PASSWORD_FILE 로도 줄 수 있습니다. 비밀번호가 비어 있으면 설치가 중단됩니다)
 #   MAIL_SMTP_PASSWORD='…'  sudo --preserve-env=MAIL_SMTP_PASSWORD devmaru-install …   (환경변수 — `sudo -E` 는 환경에 따라 값을 전달하지 못해 빈 비밀번호가 저장될 수 있습니다)
 ```
 

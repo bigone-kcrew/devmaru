@@ -51,6 +51,11 @@ if [ -d "$R/host/pam" ]; then install -m 0644 "$R"/host/pam/* /usr/share/pam-con
 cp_tree golden "$O/images/dev"; rm -rf "$O"/images/dev/skills/memory-{save,forget,status}   # 1.2.0: 제거된 memory 스킬(rsync 는 지우지 않으므로 옛 설치에 남은 것을 치운다)
 install -d -m 0755 "$O/images/dev/releases"   # Golden 운영 도구(<접두어>-golden)의 릴리스 기록 자리
 cp_tree images/postgres "$O/images/postgres"; cp_tree compose "$O/compose"
+# 1.9.7: 운영 안내 페이지(/ops)를 기본 제공 — 이미 있으면 덮어쓰지 않는다(운영자가 고쳤을 수 있다. 새 판으로 바꾸려면 파일을 지우고 이 단계를 다시)
+if [ -f "$R/ops/index.html" ]; then
+  if [ -e "$S/admin-ops/site/index.html" ]; then echo "안내: 운영 안내 페이지가 이미 있어 그대로 둡니다($S/admin-ops/site/index.html)"
+  else install -m 0644 -o root -g root "$R/ops/index.html" "$S/admin-ops/site/index.html" && echo "성공: 운영 안내 페이지 $S/admin-ops/site/index.html"; fi
+fi
 cp_tree managed-mcp "$O/managed-mcp"; cp_tree member-tools "$O/member-tools"; cp_tree bootstrap "$O/bootstrap"
 cp_tree config/agent-defaults "$O/config/agent-defaults"; cp_tree api-catalog/bin "$O/api-catalog/bin"; cp_tree caddy "$O/caddy"; cp_tree samba "$O/samba"; cp_tree n8n-workflows "$O/n8n-workflows"
 systemctl daemon-reload

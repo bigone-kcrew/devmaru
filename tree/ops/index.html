@@ -1,0 +1,904 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@@BRAND@@ 운영 안내</title>
+<meta name="description" content="@@BRAND@@ 서버(devmaru 킷) 관리자용 운영 안내. 킷 문서 기준.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23171717'/%3E%3Ccircle%20cx='16'%20cy='16'%20r='3.6'%20fill='%23ffffff'/%3E%3Ccircle%20cx='16'%20cy='6.5'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='7.4'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='24.6'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Cpath%20d='M16%2012.4V8.9M13.4%2018.1l-4%202.4M18.6%2018.1l4%202.4'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+/* 포털(@@PORTAL_HOST@@/skills/)과 같은 테마 컨트롤: system -> light -> dark, <html data-theme>. */
+(function () {
+  var root = document.documentElement;
+  var THEMES = ["system", "light", "dark"];
+  var LABELS = { system: "테마: 시스템 설정", light: "테마: 밝게", dark: "테마: 어둡게" };
+  var STORE = "aiclub-theme";
+  root.classList.add("js");
+  function readStored() {
+    try { var v = window.localStorage.getItem(STORE); return THEMES.indexOf(v) > -1 ? v : "system"; }
+    catch (err) { return "system"; }
+  }
+  var theme = readStored();
+  function applyTheme(name) {
+    if (name === "system") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", name);
+    var b = document.getElementById("theme-btn");
+    if (b) { b.setAttribute("aria-label", LABELS[name] + " (눌러서 변경)"); b.setAttribute("title", LABELS[name]); }
+    try { window.localStorage.setItem(STORE, name); } catch (err) {}
+  }
+  applyTheme(theme);
+  function wire() {
+    var b = document.getElementById("theme-btn");
+    if (!b) return;
+    applyTheme(theme);
+    b.addEventListener("click", function () { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; applyTheme(theme); });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
+})();
+</script>
+<style>
+/* 토큰은 @@PORTAL_HOST@@/skills/ 의 공유 층(룩 C)에서 그대로 가져왔다. 외부 글꼴(@import)은 뺐다. */
+:root {
+  --ac-teal-700: #0d6d60; --ac-teal-300: #4fd8c0;
+  --ac-amber-700: #865809; --ac-amber-300: #f5b13d;
+  --ac-red-700: #b42318;  --ac-red-300: #ff9d94;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 18px; --radius-xl: 24px; --radius-pill: 9999px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-base: 1rem;
+  --w-med: 500; --w-bold: 600;
+  --font-sans: "Pretendard", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "D2Coding", monospace;
+  --duration-fast: 150ms; --ease: ease-in-out;
+  --tap-min: 44px; --wrap-max: 1120px; --head-h: 61px;
+  color-scheme: light dark;
+  --bg: oklch(1 0 0); --card: oklch(1 0 0);
+  --text: oklch(0.145 0 0); --text-2: oklch(0.371 0 0); --muted: oklch(0.54 0 0);
+  --line: oklch(0.922 0 0); --line-strong: oklch(0.87 0 0); --control-line: oklch(0.6 0 0); --soft: oklch(0.97 0 0);
+  --accent: oklch(0.488 0.243 264.376); --ring: oklch(0.488 0.243 264.376);
+  --primary: oklch(0.205 0 0); --primary-fg: oklch(0.985 0 0);
+  --ok: var(--ac-teal-700); --hold: var(--ac-amber-700); --danger: var(--ac-red-700);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(0.145 0 0); --card: oklch(0.205 0 0);
+    --text: oklch(0.985 0 0); --text-2: oklch(0.87 0 0); --muted: oklch(0.708 0 0);
+    --line: oklch(1 0 0 / 10%); --line-strong: oklch(1 0 0 / 20%); --control-line: oklch(1 0 0 / 40%); --soft: oklch(0.269 0 0);
+    --accent: oklch(0.707 0.165 254.624); --ring: oklch(0.707 0.165 254.624);
+    --primary: oklch(0.922 0 0); --primary-fg: oklch(0.205 0 0);
+    --ok: var(--ac-teal-300); --hold: var(--ac-amber-300); --danger: var(--ac-red-300);
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: oklch(0.145 0 0); --card: oklch(0.205 0 0);
+  --text: oklch(0.985 0 0); --text-2: oklch(0.87 0 0); --muted: oklch(0.708 0 0);
+  --line: oklch(1 0 0 / 10%); --line-strong: oklch(1 0 0 / 20%); --control-line: oklch(1 0 0 / 40%); --soft: oklch(0.269 0 0);
+  --accent: oklch(0.707 0.165 254.624); --ring: oklch(0.707 0.165 254.624);
+  --primary: oklch(0.922 0 0); --primary-fg: oklch(0.205 0 0);
+  --ok: var(--ac-teal-300); --hold: var(--ac-amber-300); --danger: var(--ac-red-300);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--head-h) + var(--space-4)); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: var(--text-sm); line-height: 1.6;
+  -webkit-text-size-adjust: 100%; word-break: keep-all; overflow-wrap: break-word; }
+code, pre, kbd { font-family: var(--font-mono); word-break: normal; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+h1, h2, h3 { letter-spacing: -0.02em; text-wrap: balance; }
+p, li, td { text-wrap: pretty; }
+
+.skip-link { position: fixed; left: var(--space-4); top: -100px; z-index: 100; padding: var(--space-3) var(--space-4); background: var(--card);
+  color: var(--text); border: 1px solid var(--control-line); border-radius: var(--radius-pill); text-decoration: none; font-weight: var(--w-med); }
+.skip-link:focus { top: var(--space-4); }
+
+/* 헤더 — 포털과 같은 구조 */
+.site-head { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid var(--line); background: var(--bg); }
+.site-head-inner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); max-width: var(--wrap-max); margin: 0 auto; padding: var(--space-2) var(--space-6); }
+.brand { display: inline-flex; align-items: center; min-height: var(--tap-min); gap: var(--space-2); color: inherit; text-decoration: none; font-weight: var(--w-bold); letter-spacing: -0.02em; white-space: nowrap; }
+.brand-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-sm); background: var(--text); color: var(--bg); }
+.site-nav { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; }
+.site-nav a { display: inline-flex; align-items: center; min-height: var(--tap-min); padding: var(--space-2) var(--space-3); border-radius: var(--radius-pill);
+  color: var(--muted); text-decoration: none; font-size: var(--text-sm); font-weight: var(--w-med); transition: background-color var(--duration-fast) var(--ease); }
+.site-nav a:hover { background: var(--soft); color: var(--text); }
+.icon-btn { display: none; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; margin-left: var(--space-1); padding: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: inherit; cursor: pointer; }
+.js .icon-btn { display: inline-grid; }
+.icon-btn:hover { background: var(--soft); }
+
+.wrap { max-width: var(--wrap-max); margin: 0 auto; padding: var(--space-12) var(--space-6) var(--space-16); }
+.masthead h1 { font-size: clamp(1.875rem, 1.1rem + 2.4vw, 3rem); line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; margin: 0 0 var(--space-3); }
+.masthead .sub { font-size: 1.125rem; line-height: 1.75rem; color: var(--text-2); max-width: 62ch; margin: 0 0 var(--space-4); }
+.meta-line { color: var(--muted); font-size: var(--text-sm); margin: 0; }
+.notice { margin: var(--space-6) 0 0; padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in oklab, var(--hold) 55%, var(--line)); border-radius: var(--radius-lg); background: var(--card); }
+
+/* 목차 */
+.toc { margin-top: var(--space-8); padding: var(--space-4) var(--space-6); border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-xs); }
+.toc h2 { font-size: var(--text-xs); font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--space-2); }
+.toc ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px var(--space-4); }
+.toc a { display: flex; gap: var(--space-2); min-height: 36px; align-items: center; color: var(--text); text-decoration: none; padding: 0 var(--space-2); border-radius: var(--radius-md); }
+.toc a:hover { background: var(--soft); }
+.toc .n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.6em; font-size: var(--text-xs); }
+
+/* 섹션 */
+.sec { margin-top: var(--space-12); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.sec > h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; margin: 0 0 var(--space-3); }
+.sec > h2 .en { font-size: var(--text-sm); font-weight: 500; color: var(--muted); letter-spacing: 0; margin-left: var(--space-2); }
+.sec h3 { font-size: 1.0625rem; font-weight: 600; margin: var(--space-6) 0 var(--space-2); }
+.prose { color: var(--text-2); max-width: 75ch; line-height: 1.6rem; }
+p code, li code, td code, .cmd-desc code { padding: 0.1rem 0.3rem; border-radius: 0.25rem; background: var(--soft); font-size: 0.8125rem; font-weight: 600; }
+
+.callout { margin: var(--space-4) 0; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); }
+.callout.warn { border-color: color-mix(in oklab, var(--hold) 60%, var(--line)); }
+.callout.danger { border-color: color-mix(in oklab, var(--danger) 60%, var(--line)); }
+.callout .ttl { font-weight: 600; margin: 0 0 var(--space-1); }
+.callout p { margin: var(--space-1) 0; }
+.callout ul { margin: var(--space-1) 0; padding-left: 1.2em; }
+
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); margin: var(--space-3) 0; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+caption { text-align: left; padding: var(--space-3) var(--space-4) 0; font-weight: 600; }
+th, td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+td code { word-break: break-all; }
+
+/* 명령 카드 */
+.cmds { display: grid; gap: var(--space-3); margin: var(--space-3) 0; }
+@media (min-width: 900px) { .cmds { grid-template-columns: 1fr 1fr; } }
+.cmd { padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); min-width: 0; }
+.cmd[data-risk="approve"], .cmd[data-risk="danger"] { border-color: color-mix(in oklab, var(--danger) 45%, var(--line)); }
+.cmd-top { display: flex; gap: var(--space-2); align-items: flex-start; }
+.cmd-code { flex: 1 1 auto; min-width: 0; display: block; font-size: 0.8125rem; font-weight: 600; white-space: pre-wrap; word-break: break-all; }
+.copy { display: none; flex: 0 0 auto; min-height: 32px; padding: 0 0.875rem; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg); color: var(--text); font: inherit; font-size: var(--text-xs); font-weight: 500; cursor: pointer; }
+.js .copy { display: inline-flex; align-items: center; }
+.copy:hover { background: var(--soft); }
+.cmd-meta { display: flex; flex-wrap: wrap; gap: 4px; margin: var(--space-2) 0 0; }
+.cmd-desc { margin: var(--space-2) 0 0; color: var(--text-2); }
+
+.badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--radius-pill); border: 1px solid var(--line); font-size: var(--text-xs); font-weight: 500; line-height: 1.5; white-space: nowrap; background: var(--bg); color: var(--text-2); }
+.b-read  { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 45%, var(--line)); }
+.b-state { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.b-appr  { color: var(--hold); border-color: color-mix(in oklab, var(--hold) 55%, var(--line)); }
+.b-danger{ color: var(--danger); border-color: color-mix(in oklab, var(--danger) 55%, var(--line)); font-weight: 600; }
+.b-roll  { color: var(--text); border-style: dashed; border-color: var(--control-line); }
+.b-mac, .b-vm { color: var(--muted); }
+.b-unv   { color: var(--danger); border-style: dashed; border-color: color-mix(in oklab, var(--danger) 55%, var(--line)); }
+.b-site  { color: var(--text); background: var(--soft); }
+.unv { color: var(--danger); font-weight: 500; }
+
+pre.block { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--soft); overflow-x: auto; font-size: 0.8125rem; line-height: 1.55; }
+.foot { margin-top: var(--space-16); color: var(--muted); font-size: var(--text-xs); border-top: 1px solid var(--line); padding-top: var(--space-4); }
+.top-link { font-size: var(--text-xs); margin-top: var(--space-3); display: inline-block; }
+
+@media (max-width: 640px) {
+  :root { --head-h: 53px; }
+  .wrap { padding: var(--space-6) var(--space-4) var(--space-12); }
+  .site-head-inner { flex-wrap: nowrap; gap: var(--space-2); padding: var(--space-1) var(--space-3); }
+  .brand { min-width: var(--tap-min); justify-content: center; margin-left: -9px; }
+  .brand-text { display: none; }
+  .icon-btn { margin-left: 0; width: var(--tap-min); height: var(--tap-min); }
+  .site-nav { flex: 1 1 auto; flex-wrap: nowrap; gap: 0; margin-left: 0; justify-content: space-between; }
+  .site-nav a { min-width: var(--tap-min); justify-content: center; padding: 0 var(--space-3); }
+  .toc { padding: var(--space-4); }
+  th, td { padding: var(--space-2) var(--space-3); }
+  .cmd { padding: 0.875rem 1rem; }
+}
+@media (max-width: 400px) {
+  .site-nav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .site-nav a { min-width: 0; padding: 0 var(--space-2); font-size: var(--text-xs); }
+  th { white-space: normal; }
+  td a { word-break: break-all; }
+}
+</style>
+</head>
+
+<body>
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+<header class="site-head">
+<div class="site-head-inner">
+  <a class="brand" href="https://@@PORTAL_HOST@@/" aria-label="@@BRAND@@ 홈">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle cx="16" cy="16" r="3.6" fill="currentColor"/><circle cx="16" cy="6.5" r="2.4" fill="currentColor"/>
+        <circle cx="7.4" cy="22" r="2.4" fill="currentColor"/><circle cx="24.6" cy="22" r="2.4" fill="currentColor"/>
+        <path d="M16 12.4V8.9M13.4 18.1l-4 2.4M18.6 18.1l4 2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span class="brand-text">@@BRAND@@</span>
+  </a>
+  <nav class="site-nav" aria-label="@@BRAND@@ 사이트">
+    <a href="https://@@PORTAL_HOST@@/">Portal</a>
+    <a href="https://@@PORTAL_HOST@@/guide/">Guide</a>
+    <a href="https://@@PORTAL_HOST@@/skills/">Skills</a>
+    <a href="https://@@PORTAL_HOST@@/tools/">Tools</a>
+    <a href="https://@@FILES_HOST@@/">Files</a>
+  </nav>
+  <button type="button" class="icon-btn" id="theme-btn" aria-label="테마 변경">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.4" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+  </button>
+</div>
+</header>
+
+<div class="wrap">
+<main id="main">
+
+<div class="masthead" id="top">
+  <h1>@@BRAND@@ 운영 안내</h1>
+  <p class="sub">@@BRAND@@ 서버(devmaru 킷)를 관리자가 점검·운영할 때 보는 페이지입니다. 명령은 서버 안에서 <code>sudo @@PFX@@-*</code> 로 실행합니다(맥 Lima 서버라면 VM 안에서).</p>
+  <p class="meta-line">기준 문서: devmaru 킷의 <code>docs/*.md</code> · <code>AGENTS.md</code> · <code>CHANGELOG.md</code> · 이 페이지는 설치 때 한 번 놓이며 <code>update</code> 가 덮어쓰지 않습니다(고쳐 써도 됩니다)</p>
+  <p class="notice"><strong>이 페이지는 킷 문서 기준이며 서버 상태를 자동 반영하지 않습니다.</strong> 지금 상태는 서버에서 <code>sudo @@PFX@@-doctor</code> 로 확인하세요.</p>
+</div>
+
+<nav class="toc" aria-labelledby="toc-h">
+  <h2 id="toc-h">목차</h2>
+  <ol>
+    <li><a href="#home"><span class="n">01</span>현재 상태</a></li>
+    <li><a href="#published"><span class="n">02</span>공개 주소</a></li>
+    <li><a href="#changes"><span class="n">03</span>변경 이력</a></li>
+    <li><a href="#quick"><span class="n">04</span>퀵스타트</a></li>
+    <li><a href="#legend"><span class="n">05</span>배지 읽는 법</a></li>
+    <li><a href="#helpers"><span class="n">06</span>명령 색인</a></li>
+    <li><a href="#vm"><span class="n">07</span>VM · 세션 운영</a></li>
+    <li><a href="#agent"><span class="n">08</span>AI 에이전트에게 맡길 때</a></li>
+    <li><a href="#members"><span class="n">09</span>회원 · 사용자 관리</a></li>
+    <li><a href="#golden"><span class="n">10</span>Golden Image</a></li>
+    <li><a href="#docs"><span class="n">11</span>Kordoc · 변환 도구</a></li>
+    <li><a href="#skills"><span class="n">12</span>Skills &amp; Tools</a></li>
+    <li><a href="#services"><span class="n">13</span>서비스 · 관리 링크</a></li>
+    <li><a href="#storage"><span class="n">14</span>파일 · 접근 정책</a></li>
+    <li><a href="#caddy"><span class="n">15</span>Caddy · 웹 복구</a></li>
+    <li><a href="#docker"><span class="n">16</span>Docker · 서비스 점검</a></li>
+    <li><a href="#backup"><span class="n">17</span>Backup · DR</a></li>
+    <li><a href="#migrate"><span class="n">18</span>이관 · 신규 설치</a></li>
+    <li><a href="#emergency"><span class="n">19</span>긴급 · 롤백</a></li>
+  </ol>
+</nav>
+
+<!-- ==================== 01 현재 상태 ==================== -->
+<section class="sec" id="home" aria-labelledby="home-h">
+  <h2 id="home-h">현재 상태 <span class="en">Status</span></h2>
+  <p class="prose">서버 구성입니다. «설치 값» 은 설치 때 정한 값이라 나중에 바꾸면 이 표와 달라질 수 있습니다. «확인 못 함» 은 이 페이지가 모르는 값이니 적어 둔 명령으로 확인하세요.</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="서버 구성 표">
+    <table>
+      <thead><tr><th scope="col">항목</th><th scope="col">값</th><th scope="col">출처</th></tr></thead>
+      <tbody>
+        <tr><td>도메인</td><td><code>@@DOMAIN@@</code></td><td><span class="badge b-site">설치 값</span></td></tr>
+        <tr><td>접두어</td><td><code>@@PFX@@</code> — 명령은 <code>@@PFX@@-*</code>, 경로는 <code>/opt/@@PFX@@</code> · <code>/srv/@@PFX@@</code> · <code>/etc/@@PFX@@</code></td><td><span class="badge b-site">설치 값</span></td></tr>
+        <tr><td>하드웨어 · 가상화</td><td>설치 환경에 따라 다릅니다. 맥(Lima)에 세운 서버라면 맥 터미널에서 <code>limactl shell &lt;VM 이름&gt;</code> 으로 VM 안에 들어가고, 그 밖의 서버는 SSH 로 접속합니다</td><td><span class="badge b-unv">확인 못 함</span></td></tr>
+        <tr><td>킷 버전</td><td>1.9.x — <span class="unv">정확한 판은 확인 못 함</span>. <code>sudo @@PFX@@-update --check</code> 가 현재 판과 최신 판을 보여 줍니다</td><td><span class="badge b-unv">확인 못 함</span></td></tr>
+        <tr><td>모듈</td><td>설치한 서비스 목록 — <code>grep '^MODULES=' /etc/@@PFX@@/site.env</code></td><td>—</td></tr>
+        <tr><td>회원 안내 전달</td><td>기본은 1회 열람 링크(<code>link</code>). 실제 채널은 <code>grep '^ONBOARD_CHANNELS=' /etc/@@PFX@@/site.env</code></td><td>—</td></tr>
+        <tr><td>접근 정책</td><td><code>WORKSPACE_OTHERS</code>(기본 <code>none</code>: 다른 회원이 내 workspace 를 못 봄) · <code>SHARED_DEFAULT</code>(기본 <code>rw</code>) — <code>sudo @@PFX@@-access status</code></td><td>—</td></tr>
+        <tr><td>웹 관리 화면</td><td><code>admin</code> 모듈을 켰다면 로그인 = 관리자 Linux 비밀번호 + TOTP</td><td>—</td></tr>
+        <tr><td>방화벽(ufw) 적용 여부</td><td><span class="unv">확인 못 함</span> — <code>sudo @@PFX@@-firewall status</code></td><td><span class="badge b-unv">확인 못 함</span></td></tr>
+        <tr><td>주간 백업 타이머</td><td>킷 기본은 꺼짐. 켰는지 <span class="unv">확인 못 함</span> — <code>systemctl list-timers '@@PFX@@-backup*'</code></td><td><span class="badge b-unv">확인 못 함</span></td></tr>
+        <tr><td>회원 수 · Golden 버전</td><td>이 페이지에 적지 않습니다. <code>sudo @@PFX@@-doctor</code> · <code>grep '^GOLDEN_IMAGE=' /opt/@@PFX@@/config/dev-container.env</code></td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout danger">
+    <p class="ttl">맥 Lima 서버라면: 접속자 IP 가 모두 <code>::1</code> 로 보일 수 있습니다</p>
+    <p>Lima 포트 전달기를 거치면 VM 안의 Caddy 가 진짜 접속자 IP 를 보지 못합니다(docs/MAC.md 2절). 이런 서버에서는:</p>
+    <ul>
+      <li><strong><code>ADMIN_CIDRS</code> · <code>OPS_CIDRS</code> 로 막는 화면과 접속 지역 제한(<code>@@PFX@@-geo</code>)이 의미가 없습니다.</strong></li>
+      <li><code>::1</code> 을 허용 대역에 넣으면 <strong>포털 <code>/ops</code> · files 관리자 화면(<code>/web/admin</code>) · 웹 관리 화면(admin)이 인터넷에 열립니다</strong>. 막는 것은 각 화면의 로그인뿐입니다.</li>
+      <li>킷 문서의 권장은 «<code>::1</code> 을 허용 대역에 넣지 말고, 관리 화면은 SSH 터널로 열기» 입니다(<a href="#services">13절</a>).</li>
+      <li>일반 서버(접속자 IP 가 그대로 보이는 서버)는 해당 없습니다. 어느 쪽인지는 <code>sudo @@PFX@@-doctor</code> · docs/MAC.md 로 확인하세요.</li>
+      <li>이 페이지(<code>/ops</code>)도 공개될 수 있다는 전제로 비밀·회원 ID 를 넣지 않았습니다.</li>
+    </ul>
+  </div>
+  <div class="callout warn">
+    <p class="ttl">맥 Lima 서버라면: 맥 재부팅 · 정전</p>
+    <ul>
+      <li>VM 은 로그인한 사용자의 LaunchAgent(<code>limactl autostart enable</code>)라 <strong>맥에 GUI 로그인한 뒤에야</strong> 시작합니다.</li>
+      <li><strong>FileVault 가 켜져 있으면</strong> 부팅 뒤 사람이 비밀번호를 넣기 전에는 SSH · VM · 서비스가 모두 올라오지 않습니다.</li>
+      <li>맥 기본값(<code>autorestart 0</code>)이면 정전 뒤 자동으로 켜지지 않습니다. <code>sudo pmset -a autorestart 1</code> 의 실제 효과는 <span class="unv">킷에서도 확인 못 함</span>.</li>
+      <li>FileVault · 자동 로그인 · autorestart 는 운영자가 정합니다(보안과 편의의 선택, docs/MAC.md).</li>
+      <li>DHCP 로 맥 IP 가 바뀌면 공유기 포워딩(80/443)이 끊깁니다 → 공유기에서 맥에 IP 고정(DHCP 예약).</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 02 공개 주소 ==================== -->
+<section class="sec" id="published" aria-labelledby="published-h">
+  <h2 id="published-h">공개 주소 <span class="en">Published</span></h2>
+  <p class="prose">인터넷에서 처음 온 사람이 보는 것입니다(docs/SMALL-COMPANY.md 6절). 맥 Lima 서버라면 80/443 만 바깥(0.0.0.0)으로 전달합니다(docs/MAC.md 의 VM 정의).</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="공개 주소 표">
+    <table>
+      <thead><tr><th scope="col">주소</th><th scope="col">보이는 것</th><th scope="col">비고</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://@@PORTAL_HOST@@/">@@PORTAL_HOST@@</a></td><td>Guide · Skills · Tools — <strong>공개</strong></td><td><code>/ops</code>(이 페이지)는 <code>OPS_CIDRS</code>(없으면 <code>ADMIN_CIDRS</code>) 안의 IP 에서만 열립니다</td></tr>
+        <tr><td><a href="https://@@FILES_HOST@@/">@@FILES_HOST@@</a></td><td>SFTPGo 로그인 화면(회원은 ID + 현재 비밀번호)</td><td>관리자 화면 <code>/web/admin</code> 은 <code>ADMIN_CIDRS</code> 밖에서 403</td></tr>
+        <tr><td><code>@@DOMAIN@@/start/&lt;22자&gt;</code></td><td>1회 열람 링크 — 확인 화면 → «열기» 한 번만</td><td>도메인 자체(<code>@</code>) DNS 가 있어야 열림. 지역 제한 대상 아님</td></tr>
+        <tr><td><code>&lt;ID&gt;.@@DOMAIN@@/&lt;프로젝트&gt;/</code></td><td>회원이 공개한 정적 사이트 — <strong>인증 없음</strong>(의도된 동작)</td><td>회원 ID 는 인증서 투명성 목록에 공개됨 → 실명·고객사 이름을 ID 로 쓰지 말 것</td></tr>
+        <tr><td><code>@@DOMAIN@@</code></td><td>«Caddy OK» 한 줄, <code>/assets</code>, <code>/start/*</code></td><td></td></tr>
+        <tr><td>웹 관리 화면(admin)</td><td>로그인 화면(Linux 비밀번호 + TOTP)</td><td>킷 기본 호스트는 <code>admin.&lt;도메인&gt;</code>. 실제 주소는 <span class="unv">확인 못 함</span></td></tr>
+        <tr><td>kordoc · markitdown · crawl4ai</td><td>인터넷 경로 없음(127.0.0.1 에만 게시)</td><td></td></tr>
+        <tr><td>회원 SSH · SFTP(2022)</td><td>—</td><td>맥 Lima 서버라면 VM 정의가 80/443 만 바깥으로 전달합니다. 바깥에서 회원 SSH · SFTP 2022 가 닿는지는 <span class="unv">확인 못 함</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 03 변경 이력 ==================== -->
+<section class="sec" id="changes" aria-labelledby="changes-h">
+  <h2 id="changes-h">변경 이력 <span class="en">Changes</span></h2>
+  <p class="prose">킷 쪽 최근 변경(CHANGELOG 요약)입니다. 서버에 어느 판까지 적용됐는지는 <span class="unv">확인 못 함</span> — <code>sudo @@PFX@@-update --check</code> 가 «현재 판 이후의 변경 내역» 을 보여 줍니다.</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="변경 이력 표">
+    <table>
+      <thead><tr><th scope="col">날짜</th><th scope="col">무엇</th></tr></thead>
+      <tbody>
+        <tr><td>2026-12-08</td><td>킷 1.9.7 — 이 운영 안내 페이지를 킷이 기본 제공(<code>/ops</code>) · <code>OPS_CIDRS</code>(선택) · SMTP 비밀번호 파일/환경변수 처리 · 1회 열람 링크 소비 안내 · 도메인 자체(@) DNS 점검 · 회원 목록의 «삭제» 바로가기.</td></tr>
+        <tr><td>2026-12-08</td><td>킷 1.9.6 — <code>MAIL_PASEO=1</code>(Paseo 연결 중심 메일) · <code>MAIL_SHOW_SSH</code> · 메일 디자인 · <code>@@PFX@@-portal-sync</code> 로 포털 Skills · Tools 자동 채움.</td></tr>
+        <tr><td>2026-12-07</td><td>킷 1.9.5 — 맥 설치 도우미 <code>install-mac.sh</code>(서버 킷 자체 변경 없음).</td></tr>
+        <tr><td>2026-12-07</td><td>킷 1.9.4 — 새 설치의 기본 안내 채널이 1회 열람 링크(<code>link</code>), 링크 토큰 22자. 이미 설치한 서버는 <code>update</code> 로 채널이 바뀌지 않음.</td></tr>
+        <tr><td>2026-12-06</td><td>킷 1.9.3 — uid 1000 없는 환경(맥 Lima) 설치 결함 · 설정 파일 따옴표 검사 · 포털 페이지 조립 수정. n8n · SFTPGo 관리자 화면이 <code>ADMIN_CIDRS</code> 밖에서 403.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 04 퀵스타트 ==================== -->
+<section class="sec" id="quick" aria-labelledby="quick-h">
+  <h2 id="quick-h">퀵스타트 <span class="en">Quick start</span></h2>
+  <p class="prose">관리 작업을 시작할 때 이 순서로 봅니다. <strong>읽기 전용부터</strong>, 오류가 나면 멈추고 원인을 확인합니다(AGENTS.md 행동 규칙).</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">limactl shell &lt;VM 이름&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-mac">맥</span><span class="badge b-read">READ</span><span class="badge b-site">설치 값</span></div>
+      <p class="cmd-desc">(맥 Lima 서버라면) 맥 터미널에서 VM 안으로 들어갑니다. 아래 명령은 모두 서버(VM) 안에서 실행합니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-doctor</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">컨테이너 · DB 확장 · Caddy · 포털 · Golden · 디스크 · 재부팅 대비를 한 번에 점검. «결과: 통과» 여야 합니다. 맥 Lima 서버라면 TOTP · 비밀번호 · <code>systemd-networkd-wait-online</code> 경고가 예상됩니다(docs/MAC.md). <code>--json</code> 은 기계용.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-setup-check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">첫 설정을 마쳤는지(✅ 완료 · ⬜ 할 일 · ⚠ 문제 · ❔ 수동 확인). 종료 코드 3 = 할 일·문제 있음.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-maintenance status</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">정비 작업(update · service-update · restore · golden rc · 회원 갱신 · 백업)이 돌고 있는지 <code>idle</code>/<code>busy</code>. busy 면 다른 정비를 시작하지 않습니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-update-all --check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">작업 중인 회원(tmux)이 있는지 READY/BUSY. 업데이트 · 재시작 전에 봅니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-help</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">서버에 설치된 관리 명령 요약. 이 페이지와 다르면 서버 쪽이 맞습니다.</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 05 배지 ==================== -->
+<section class="sec" id="legend" aria-labelledby="legend-h">
+  <h2 id="legend-h">배지 읽는 법 <span class="en">Legend</span></h2>
+  <p class="prose">명령 카드의 배지는 세 축입니다. 색만으로 구분하지 않고 항상 글자를 함께 씁니다.</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="배지 표">
+    <table>
+      <thead><tr><th scope="col">배지</th><th scope="col">축</th><th scope="col">뜻</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge b-mac">맥</span></td><td>실행 위치</td><td>(맥 Lima 서버라면) 맥 미니의 macOS 터미널에서 실행합니다.</td></tr>
+        <tr><td><span class="badge b-vm">VM</span></td><td>실행 위치</td><td><code>limactl shell &lt;VM 이름&gt;</code> 로 들어간 VM 안에서 실행합니다(맥 Lima 서버가 아니면 서버에 SSH 로 접속한 상태. 대부분 <code>sudo</code>).</td></tr>
+        <tr><td><span class="badge b-read">READ</span></td><td>위험도</td><td>읽기 · 계획만. 아무것도 바꾸지 않습니다.</td></tr>
+        <tr><td><span class="badge b-state">STATE</span></td><td>위험도</td><td>설정 · 상태를 바꾸지만 같은 도구로 되돌릴 수 있습니다.</td></tr>
+        <tr><td><span class="badge b-appr">승인 필요</span></td><td>위험도</td><td>AGENTS.md «승인이 필요한 명령» 표에 있는 명령. AI 에이전트는 실행하지 않고 준비만 하며, 사람이 확인하고 실행합니다.</td></tr>
+        <tr><td><span class="badge b-danger">DANGER</span></td><td>위험도</td><td>되돌릴 수 없거나(삭제 · 덮어쓰기) 서버에 접속할 수 없게 될 수 있습니다.</td></tr>
+        <tr><td><span class="badge b-roll">ROLLBACK</span></td><td>위험도</td><td>직전 상태로 되돌리는 명령.</td></tr>
+        <tr><td>(배지 없음)</td><td>출처</td><td>킷 문서(<code>docs/*.md</code> · <code>AGENTS.md</code>)에 있는 명령 · 동작. 이 서버에서 실행해 확인한 것은 아닙니다.</td></tr>
+        <tr><td><span class="badge b-site">설치 값</span></td><td>출처</td><td>설치 때 정해진 이 서버의 값(킷이 채워 넣음).</td></tr>
+        <tr><td><span class="badge b-unv">확인 못 함</span></td><td>출처</td><td>문서나 이 페이지로는 확인하지 못한 것. 추측으로 채우지 않았습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 06 명령 색인 ==================== -->
+<section class="sec" id="helpers" aria-labelledby="helpers-h">
+  <h2 id="helpers-h">명령 색인 <span class="en">Helper Index</span></h2>
+  <p class="prose">이 페이지에 나오는 <code>@@PFX@@-*</code> 명령과 설명이 있는 절입니다. 모두 VM 안에서 <code>sudo</code> 로 실행합니다(<code>golden check</code> · <code>golden progress</code> 는 sudo 불필요).</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="명령 색인 표">
+    <table>
+      <thead><tr><th scope="col">명령</th><th scope="col">용도</th><th scope="col">절</th></tr></thead>
+      <tbody>
+        <tr><td><code>@@PFX@@-doctor</code> · <code>setup-check</code> · <code>maintenance</code> · <code>help</code></td><td>점검 · 첫 설정 · 정비 락 · 요약</td><td><a href="#quick">04</a></td></tr>
+        <tr><td><code>@@PFX@@-member-tmux-status</code> · <code>member-tmux-kill-all</code></td><td>회원 작업(tmux) 확인 · 강제 종료</td><td><a href="#vm">07</a></td></tr>
+        <tr><td><code>@@PFX@@-member-add</code> · <code>member-status</code> · <code>member-remove</code></td><td>회원 등록 · 상태 · 삭제</td><td><a href="#members">09</a></td></tr>
+        <tr><td><code>@@PFX@@-member-password</code> · <code>member-link</code> · <code>onboarding-seal</code> · <code>onboard-deliver</code> · <code>notify-mail</code></td><td>초기 비밀번호 · 1회 열람 링크 · 안내 전달 · 메일</td><td><a href="#members">09</a></td></tr>
+        <tr><td><code>@@PFX@@-member-suspend</code> · <code>member-lifecycle</code> · <code>member-archive</code> · <code>member-limits</code></td><td>정지 · 삭제 수명주기 · 아카이브 · 자원 한도</td><td><a href="#members">09</a></td></tr>
+        <tr><td><code>@@PFX@@-member-db-setup</code> · <code>paseo-pair-create</code></td><td>회원 DB · Paseo 페어링</td><td><a href="#members">09</a></td></tr>
+        <tr><td><code>@@PFX@@-golden</code> · <code>member-update-all</code> · <code>member-runtime-recreate-all</code></td><td>Golden 이미지 · 회원 컨테이너 갱신</td><td><a href="#golden">10</a></td></tr>
+        <tr><td><code>@@PFX@@-portal-sync</code> · <code>mcp-remote</code></td><td>포털 Skills · Tools · 외부 MCP</td><td><a href="#skills">12</a></td></tr>
+        <tr><td><code>@@PFX@@-admin-setup</code></td><td>웹 관리 화면 TOTP · 잠금 해제</td><td><a href="#services">13</a></td></tr>
+        <tr><td><code>@@PFX@@-access</code> · <code>workspace-create</code> · <code>users-lock</code></td><td>접근 정책 · 공유 프로젝트 · 회원 폴더 최상위</td><td><a href="#storage">14</a></td></tr>
+        <tr><td><code>@@PFX@@-site-caddy</code></td><td>회원 웹 공개 블록</td><td><a href="#caddy">15</a></td></tr>
+        <tr><td><code>@@PFX@@-update</code> · <code>service-update</code> · <code>support-bundle</code></td><td>킷 · 서비스 업데이트 · 진단 묶음</td><td><a href="#docker">16</a></td></tr>
+        <tr><td><code>@@PFX@@-backup-run</code> · <code>backup-retention</code> · <code>restore</code></td><td>백업 · 보관 · 복구</td><td><a href="#backup">17</a></td></tr>
+        <tr><td><code>@@PFX@@-migrate</code></td><td>서버 이관</td><td><a href="#migrate">18</a></td></tr>
+        <tr><td><code>@@PFX@@-firewall</code> · <code>ssh-port</code></td><td>방화벽 · SSH 포트(접속 불가 위험)</td><td><a href="#emergency">19</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 07 VM · 세션 ==================== -->
+<section class="sec" id="vm" aria-labelledby="vm-h">
+  <h2 id="vm-h">VM · 세션 운영 <span class="en">Lima · tmux</span></h2>
+  <p class="prose"><strong>맥(Lima)에 세운 서버를 위한 절입니다.</strong> 일반 서버는 tmux 명령만 보면 됩니다(<code>limactl</code> · <code>pmset</code> 은 해당 없음).</p>
+  <p class="prose">VM 을 멈추면 <strong>회원 컨테이너가 모두 멈춥니다</strong>. 멈추기 · 사양 변경 · 업데이트 전에는 작업 중인 회원부터 확인합니다.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">limactl list</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-mac">맥</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">VM 목록과 상태(Running/Stopped). Lima 표준 명령입니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-tmux-status</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">모든 회원의 tmux 세션 유무(집계). 세션 제목 · 대화 내용은 열어 보지 않습니다.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-tmux-kill-all --yes</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
+      <p class="cmd-desc">회원의 실행 중 작업(Claude · Codex 포함)을 강제 종료합니다. 회원과 먼저 조율하세요.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">limactl stop &lt;VM 이름&gt;
+limactl edit &lt;VM 이름&gt; --cpus N --memory GiB
+limactl start &lt;VM 이름&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-mac">맥</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">VM 사양 바꾸기(docs/MAC.md 3-F). 회원이 없는 시간에. <span class="unv">정지가 반드시 필요한지 · 디스크를 줄일 수 있는지는 킷에서도 확인 못 함.</span> 시험된 사양은 6코어 · 24GiB 에서 회원 4명 동시 부하 통과, 10명 사양은 실측 없음.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">limactl autostart enable &lt;VM 이름&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-mac">맥</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">맥 로그인 때 VM 자동 시작(LaunchAgent). 켜져 있는지는 <span class="unv">확인 못 함</span>(설치 도우미 <code>install-mac.sh</code> 는 켭니다).</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo pmset -a sleep 0</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-mac">맥</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">맥 잠자기 방지(시험 맥 설정). 실제 값은 <span class="unv">확인 못 함</span>.</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 08 AI 에이전트 ==================== -->
+<section class="sec" id="agent" aria-labelledby="agent-h">
+  <h2 id="agent-h">AI 에이전트에게 맡길 때 <span class="en">Agents</span></h2>
+  <p class="prose">Claude Code · Codex 같은 에이전트에게 점검을 맡길 때는 서버의 <code>/opt/@@PFX@@/AGENTS.md</code> 를 먼저 읽게 합니다. <code>agent</code>(전용 계정) 모듈이 없는 서버라면 root 가 필요한 명령은 <strong>관리자가 직접</strong> <code>! sudo …</code> 로 실행합니다.</p>
+  <div class="callout">
+    <p class="ttl">AGENTS.md 행동 규칙 요약</p>
+    <ul>
+      <li>읽기 전용부터(<code>doctor --json</code>, <code>--plan</code>, <code>--check</code>). 오류가 나면 멈추고 원인 · 수정안을 설명한 뒤 승인받기.</li>
+      <li>«승인 필요» 명령은 실행하지 말고 준비해서 보여 주기. 한 번에 하나씩, 변경 뒤 <code>doctor</code>.</li>
+      <li>비밀(<code>*.env</code> · <code>secrets/</code> · 토큰 · 비밀번호 · 페어링 링크)은 열거나 옮기지 않기. 위치만 안내.</li>
+      <li>회원의 대화 · 세션 제목 · 작업물(<code>/srv/@@PFX@@/users/&lt;ID&gt;</code>)은 열람하지 않기. 집계만.</li>
+      <li>sudo 비밀번호를 대신 입력하거나 우회하지 않기. 설정 파일은 고치기 전에 <code>.bak.&lt;날짜&gt;</code> 사본.</li>
+      <li>출력에 비밀이 섞일 수 있으면 <code>어떤 명령 | @@PFX@@-mask</code> 로 걸러서 보기.</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 09 회원 ==================== -->
+<section class="sec" id="members" aria-labelledby="members-h">
+  <h2 id="members-h">회원 · 사용자 관리 <span class="en">Members</span></h2>
+  <p class="prose">회원 ID 규칙: 소문자로 시작, 소문자 · 숫자 · <code>_</code> · <code>-</code>, 2~32자. 하이픈이 있으면 회원 DB 자동 생성을 건너뜁니다. 웹 관리 화면(admin)에서도 같은 도구로 대부분을 할 수 있습니다(TOTP 재확인).</p>
+
+  <h3>등록과 안내 전달</h3>
+  <div class="cmds">
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-add &lt;ID&gt; --email &lt;주소&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">리눅스 계정 · 회원 폴더 · 개발 컨테이너 <code>dev-&lt;ID&gt;</code> · 회원 DB · <code>&lt;ID&gt;.@@DOMAIN@@</code> 블록 · 파일 서비스 계정 · Paseo 페어링을 한 번에 만듭니다. <code>ONBOARD_CHANNELS</code> 에 따라 안내 메일 · 1회 열람 링크 등이 나갑니다(새 설치 기본은 <code>link</code>). <strong>화면에 나온 링크 · 비밀번호는 대화 · 로그 · 메신저에 옮기지 마세요.</strong></p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-onboard-deliver --check
+sudo @@PFX@@-notify-mail --check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">전달 채널(링크 서비스 · 메일) 점검. <code>notify-mail --check</code> 는 SMTP 연결 · 인증만 보고 메일은 보내지 않습니다. 시험 메일은 <code>--test &lt;주소&gt;</code>.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-link status</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">남은 1회 열람 링크와 남은 시간(토큰은 보여 주지 않음). <code>--check</code> 는 링크 서비스 기동 · 응답 헤더 점검.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-onboarding-seal &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">온보딩 폴더의 페어링 · 초기 안내 임시 파일 삭제(링크도 폐기). 링크 · 메일 전달이 성공하면 유효 시간 뒤 자동 봉인됩니다.</p></article>
+  </div>
+  <div class="callout warn">
+    <p class="ttl">1회 열람 링크 — 한 번 열면 끝</p>
+    <ul>
+      <li>형식 <code>https://@@DOMAIN@@/start/&lt;22자&gt;</code>. 열면 확인 화면만 나오고(미리보기 봇이 열어도 소비되지 않음), «열기» 를 누르면 초기 비밀번호 · 접속 방법 · Paseo QR 이 <strong>한 번</strong> 나온 뒤 폐기됩니다. 기본 24시간(<code>ONBOARD_LINK_TTL_HOURS</code>).</li>
+      <li><strong>VM 을 재부팅하면</strong> 아직 안 연 링크와 초기 비밀번호 임시 파일(<code>/run</code>, 메모리)이 사라집니다.</li>
+      <li>다시 보내야 하면 <code>sudo @@PFX@@-member-password reset &lt;ID&gt;</code>(새 임시 비밀번호 + 새 링크, 현재 비밀번호는 즉시 무효). <code>member-link issue &lt;ID&gt;</code> 는 봉인했거나 · 재부팅했거나 · 회원이 이미 비밀번호를 바꿨으면 거부합니다.</li>
+      <li>회원이 «이미 열린 링크» 를 봤다면 누군가 먼저 연 것입니다 → 비밀번호 재발급. 열람 화면의 Paseo 페어링(영구 자격증명)도 노출된 것이지만, <span class="unv">페어링 키 교체 절차는 킷 문서에 없습니다(확인 못 함)</span>.</li>
+    </ul>
+  </div>
+
+  <h3>상태와 비밀번호</h3>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-status &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">회원 계정 · DB 상태.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-password status</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">회원별 초기 비밀번호 기한(사용 전 N일 남음 / 만료됨(잠금) / 변경됨 / 제외). 기본 7일(<code>INITIAL_PASSWORD_DAYS</code>) 안에 안 바꾸면 «비밀번호 로그인만» 잠깁니다. Paseo 는 영향 없음.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-password reset &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">새 임시 비밀번호와 새 1회 열람 링크를 만들고 기한을 새로 시작합니다. 새 값은 터미널에 <strong>한 번만</strong> 표시되고 로그에 남지 않습니다. 정지 · 삭제 중 회원과 관리자 계정은 거부.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-db-setup &lt;ID&gt; --rotate</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">회원 DB 암호 교체(<code>~/.pgpass</code> 갱신, 기존 앱이 끊길 수 있음). <code>--dry-run</code> 으로 먼저 확인.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-paseo-pair-create &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">Paseo 페어링 링크 · 안내 파일 다시 만들기. 링크는 재발급해도 같은 값인 <strong>영구 자격증명</strong>입니다. 회원에게만 전달하세요.</p></article>
+  </div>
+
+  <h3>자원 한도 · 정지 · 삭제</h3>
+  <div class="cmds">
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-limits get &lt;ID&gt;
+sudo @@PFX@@-member-limits set &lt;ID&gt; …</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">회원 컨테이너 메모리 · swap · CPU 한도(<code>get</code> 은 읽기). 실행 중 컨테이너는 재생성 없이 적용. 현재 사용량보다 낮게 줄이면 거부. <code>set</code> 의 정확한 인자 형식은 킷 문서에 없어 <span class="unv">확인 못 함</span> — 웹 관리 화면 회원 상세 «자원 한도» 를 쓰거나 서버의 사용법 출력을 보세요.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-suspend status &lt;ID&gt;
+sudo @@PFX@@-member-suspend suspend &lt;ID&gt;
+sudo @@PFX@@-member-suspend resume &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">SSH · 열린 세션 · 개발 컨테이너 · 파일 서비스 · DB 로그인 · 공개 사이트 · 안 연 링크를 한꺼번에 막고, 재개하면 정지 전 상태만 되돌립니다. 일부 실패면 «부분 정지» — 같은 명령으로 재시도.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-lifecycle status
+sudo @@PFX@@-member-lifecycle request-delete &lt;ID&gt;
+sudo @@PFX@@-member-lifecycle cancel &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">권장 삭제 경로: 정지 + 아카이브 → 보관(<code>ADMIN_RETENTION_DAYS</code>, 기본 7일, 그동안 <code>cancel</code> 로 되돌림) → 최종 삭제. 아카이브는 <code>/srv/@@PFX@@/archives/members/</code>(root 전용), 백업에는 들어가지 않습니다.</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-lifecycle final-delete &lt;ID&gt; --archive &lt;아카이브ID&gt; --confirm &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
+      <p class="cmd-desc">삭제 가능일이 지난 뒤 관리자가 직접. 아카이브 재검증(sha256) 등을 모두 통과해야 실행. <strong>되돌릴 수 없음.</strong></p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-archive create &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">회원 데이터 · 홈 · DB 덤프를 zstd 로 묶음(온보딩 파일 · 초기 비밀번호는 넣지 않음). 디스크 · 시간을 많이 씁니다. <code>delete</code> 는 아카이브 삭제. 인자 형식은 CHANGELOG · AGENTS.md 기준이며 세부 옵션은 <span class="unv">확인 못 함</span>.</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-remove &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
+      <p class="cmd-desc">즉시 삭제(컨테이너 · 파일 서비스 계정 · 리눅스 계정 · 홈 · 웹 블록, DB 는 잠그고 보관 표시). <strong>되돌릴 수 없음</strong> — 보통은 위 <code>member-lifecycle</code> 을 씁니다.</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 10 Golden ==================== -->
+<section class="sec" id="golden" aria-labelledby="golden-h">
+  <h2 id="golden-h">Golden Image <span class="en">Dev environment</span></h2>
+  <p class="prose">회원 개발환경 컨테이너가 쓰는 이미지(<code>@@PFX@@-dev:&lt;버전&gt;</code>)입니다. 어떤 이미지를 쓸지는 포인터 한 줄 <code>GOLDEN_IMAGE=</code>(<code>/opt/@@PFX@@/config/dev-container.env</code>)가 정합니다. 기본은 <code>@@PFX@@-update</code> 가 킷이 정한 버전으로 빌드하고, 업스트림 도구 새 버전을 직접 올릴 때만 아래 운영자 흐름을 씁니다.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">@@PFX@@-golden check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">현황 + 업스트림 신버전(인터넷 필요). 종료 코드 0 최신 · 10 업데이트 있음 · 1 조회 실패.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-golden rc --plan
+sudo @@PFX@@-golden rc [버전]
+@@PFX@@-golden progress &lt;버전&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">RC 빌드 → selftest → canary → 회차 검증(수십 분, 디스크 여유 60GB 이상 권장). 포인터 · 회원 컨테이너는 바꾸지 않습니다. <code>rc</code> 뒤 <code>releases/&lt;버전&gt;.changes</code> 를 사람이 적어야 승격됩니다.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-golden promote &lt;버전&gt; --plan
+sudo @@PFX@@-golden promote &lt;버전&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">stable 태그 · manifest · 포인터 이동. 포인터 백업 <code>dev-container.env.bak.&lt;시각&gt;</code> 이 남습니다.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-update-all --check
+sudo @@PFX@@-member-update-all</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">전체 회원 컨테이너를 새 이미지로 재생성(계정 · 홈 · workspace 유지). tmux 세션이 하나라도 있으면 전체 중단. 관리자 계정 제외.</p></article>
+  </div>
+  <div class="callout">
+    <p class="ttl">알아 둘 것</p>
+    <ul>
+      <li>arm64 서버(맥 Lima 포함)에서는 Golden 도 arm64 로 빌드됩니다. 킷은 맥에서 arm64 빌드 · <code>golden selftest</code> · <code>canary</code> 통과를 확인했습니다(docs/MAC.md 4절). 운영자 흐름(rc → promote → 롤백) 전체는 <span class="unv">VM 에서만 시험, 실서버 미시험</span>(docs/GOLDEN.md).</li>
+      <li>canary 의 MCP 확인은 kordoc · markitdown · crawl4ai 를 봅니다 — 설치한 모듈만 해당합니다.</li>
+      <li>롤백은 <a href="#emergency">19절</a>.</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 11 Kordoc ==================== -->
+<section class="sec" id="docs" aria-labelledby="docs-h">
+  <h2 id="docs-h">Kordoc · 변환 도구 <span class="en">Kordoc · MarkItDown · Crawl4AI</span></h2>
+  <p class="prose">문서 변환(Kordoc · MarkItDown)과 웹 수집(Crawl4AI)은 설치기가 키를 만들고 회원 컨테이너에 MCP 로 자동 연결합니다. 관리자가 따로 할 일은 없습니다(docs/INSTALL.md 첫 설정 표).</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="변환 도구 표">
+    <table>
+      <thead><tr><th scope="col">서비스</th><th scope="col">게시 주소</th><th scope="col">비고</th></tr></thead>
+      <tbody>
+        <tr><td>kordoc</td><td><code>127.0.0.1:3400</code></td><td>인터넷 경로 없음</td></tr>
+        <tr><td>markitdown</td><td><code>127.0.0.1:3410</code></td><td>인터넷 경로 없음</td></tr>
+        <tr><td>crawl4ai (+ <code>crawl4ai-api</code>)</td><td><code>127.0.0.1:3431</code></td><td>이미지 약 10.8GB. 맥에서 기동 · 실제 페이지 수집은 확인, <span class="unv">회원 컨테이너의 MCP 경유 수집은 킷에서도 확인 못 함</span>(docs/MAC.md)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-service-update kordoc --plan</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">서비스 하나의 갱신 계획. 적용은 <a href="#docker">16절</a>의 <code>--apply</code>(승인 필요). 헬스는 대표 컨테이너 하나만 보므로 crawl4ai 게이트웨이는 따로 확인합니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo docker logs kordoc --tail 50</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">최근 로그. 회원 MCP 연결이 안 되면 회원 컨테이너에서 <code>claude mcp list</code>, 허브는 <code>127.0.0.1:18940/healthz</code>(OPERATIONS.md 문제 해결).</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 12 Skills ==================== -->
+<section class="sec" id="skills" aria-labelledby="skills-h">
+  <h2 id="skills-h">Skills &amp; Tools <span class="en">Portal</span></h2>
+  <p class="prose">포털 <a href="https://@@PORTAL_HOST@@/skills/">Skills</a> · <a href="https://@@PORTAL_HOST@@/tools/">Tools</a> 는 <code>@@PFX@@-portal-sync</code>(킷 1.9.6)가 Golden 이미지의 Core 스킬과 켠 모듈의 도구 목록으로 채웁니다. 기존 Catalog · 수동 항목은 보존합니다. 선택 설치용 Catalog 스킬은 킷에 들어 있지 않아 비어 있습니다.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-portal-sync</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">포털 Skills · Tools 다시 채우기. 실행 인자 · 출력은 킷 문서에 자세히 없어 <span class="unv">확인 못 함</span>. 킷 1.9.6 미만이면 명령이 없습니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-mcp-remote list</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">기본 꺼짐인 외부 공개 MCP 후보와 켜짐 여부. <code>enable</code> · <code>disable &lt;이름&gt;</code> 은 회원에게 보이는 서비스가 바뀌므로 승인 필요. 켜도 회원이 서비스 쪽에서 토큰을 신청해야 연결됩니다.</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 13 서비스 ==================== -->
+<section class="sec" id="services" aria-labelledby="services-h">
+  <h2 id="services-h">서비스 · 관리 링크 <span class="en">Services</span></h2>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="서비스 표">
+    <table>
+      <thead><tr><th scope="col">서비스</th><th scope="col">형태</th><th scope="col">관리</th></tr></thead>
+      <tbody>
+        <tr><td>PostgreSQL</td><td>컨테이너 <code>postgres</code>(pgvector · pg_bigm), 회원 DB 자동</td><td><code>sudo docker exec -it postgres psql -U postgres</code>. 주 버전(18) 올리기는 지원 안 함</td></tr>
+        <tr><td>Caddy</td><td>호스트 서비스(<code>journalctl -u caddy</code>)</td><td><a href="#caddy">15절</a></td></tr>
+        <tr><td>Files (SFTPGo)</td><td>컨테이너 <code>sftpgo</code> · <a href="https://@@FILES_HOST@@/">@@FILES_HOST@@</a> · SFTP 2022</td><td>관리자 화면 <code>/web/admin</code>, 계정 <code>admin</code>, 비밀번호 위치 <code>/opt/@@PFX@@/compose/sftpgo/.env</code>(값은 열지 말 것)</td></tr>
+        <tr><td>kordoc · markitdown · crawl4ai</td><td>컨테이너, 127.0.0.1 전용</td><td><a href="#docs">11절</a></td></tr>
+        <tr><td>회원 개발환경</td><td>컨테이너 <code>dev-&lt;ID&gt;</code></td><td><a href="#golden">10절</a></td></tr>
+        <tr><td>1회 열람 링크</td><td>호스트 서비스 <code>@@PFX@@-link.service</code>(127.0.0.1:8431)</td><td><code>journalctl -u @@PFX@@-link</code> · <code>sudo @@PFX@@-member-link --check</code></td></tr>
+        <tr><td>메일(SMTP)</td><td>발송 도구, 비밀번호는 <code>/etc/@@PFX@@/secrets/smtp.env</code></td><td><code>sudo @@PFX@@-notify-mail --check</code></td></tr>
+        <tr><td>웹 관리 화면(admin)</td><td>Linux 비밀번호 + TOTP, 감사 로그 <code>/var/log/@@PFX@@/admin-audit.log</code></td><td>아래</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>웹 관리 화면 열기</h3>
+  <p class="prose">관리 화면(admin)은 접속 허용 대역(<code>ADMIN_WEB_CIDRS</code>) 안에서만 열립니다. 맥 Lima 서버라면 접속자 IP 가 보이지 않으므로 권장 방식은 SSH 터널입니다(docs/MAC.md, <a href="#home">01절</a>).</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">ssh -L 8444:127.0.0.1:8444 &lt;서버 사용자&gt;@&lt;서버 주소&gt;(맥 Lima 서버라면 맥 사용자@맥 주소)</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">관리 PC 에서 터널을 만든 뒤 <code>https://localhost:8444/</code>. 자체 인증서 경고는 정상. 포트 8444 는 기본값이며 서버의 <code>ADMIN_LOCAL_PORT</code> 는 <span class="unv">확인 못 함</span>.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-admin-setup totp-enroll</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">TOTP 등록. QR · 복구 코드가 한 번만 표시됩니다(파일 · 파이프로 보내면 거부). 복구 코드는 따로 보관.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-admin-setup unlock --restart</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">로그인 실패 잠금 해제(열린 웹 세션도 모두 끊김). 인증 앱을 잃었으면 <code>totp-reset</code>(기존 앱 · 복구 코드 무효).</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 14 파일 ==================== -->
+<section class="sec" id="storage" aria-labelledby="storage-h">
+  <h2 id="storage-h">파일 · 접근 정책 <span class="en">Files · Access</span></h2>
+  <ul class="prose">
+    <li>회원은 <a href="https://@@FILES_HOST@@/">@@FILES_HOST@@</a> 에 ID 와 <strong>현재 SSH 비밀번호</strong>로 로그인합니다(SSH 에서 바꾼 비밀번호가 동기화됨). SFTP 클라이언트는 포트 <code>2022</code> — 바깥에서 닿는지는 <span class="unv">확인 못 함</span>(<a href="#published">02절</a>).</li>
+    <li>알려진 한계: 초기 비밀번호는 SFTPGo 에서 첫 로그인 뒤 바꾸지 않아도 무기한 유효합니다 → 회원에게 첫 SSH 로그인에서 바꾸라고 안내.</li>
+    <li>SFTPGo 는 로그인 반복 실패 IP 를 30분 차단합니다(defender). 맥 Lima 서버에서는 모든 접속자가 같은 IP(<code>::1</code>)로 보일 수 있어 한 사람의 실패가 전원 차단으로 번질 가능성이 있습니다. 풀기: 관리자 화면 차단 목록에서 삭제 또는 <code>sudo docker restart sftpgo</code>.</li>
+    <li>Windows 네트워크 드라이브(Samba)는 <code>smb</code> 모듈을 켠 서버에서만 쓸 수 있습니다(docs/SMB.md).</li>
+  </ul>
+  <h3>접근 정책 — <code>WORKSPACE_OTHERS</code></h3>
+  <p class="prose"><code>read</code> 로 두면 다른 회원이 내 workspace 를 <strong>읽을 수 있습니다</strong>(기본 <code>none</code>; 컨테이너 안 <code>/members/&lt;회원&gt;</code>, 읽기 전용). 쓰기는 어떤 설정에서도 불가, 프로젝트 안 <code>.private/</code> 는 항상 닫힘. 이 정책은 보안 경계가 아닙니다 — 비밀은 <code>.private/</code> 에.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-access status
+sudo @@PFX@@-access verify</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">정책과 실제 권한의 어긋남 · 실제 회원 계정으로 접근 확인.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-access set workspace-others none
+sudo @@PFX@@-access apply --all --plan
+sudo @@PFX@@-access apply --all</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">읽기를 닫을 때의 순서(되돌리려면 <code>read</code> 로 다시 set · apply). 기존 프로젝트 안쪽까지는 <code>apply &lt;ID&gt; --full</code>(무거움, 한 명씩). 이미 떠 있는 컨테이너는 <code>member-update-all</code> 로 다시 만들어야 <code>/members</code> 마운트가 반영됩니다.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">@@PFX@@-workspace-create &lt;이름&gt; --shared [--readers=all|ID,ID] [--writers=all|ID,ID]</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">공유 프로젝트(<code>/shared/workspaces/…</code>)를 프로젝트별 권한으로 만들기. 이 명령은 Golden 이미지(개발환경)에 들어 있습니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-users-lock plan</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">회원 폴더 최상위 root 소유(5B). 1.9.1 이후 새 설치는 처음부터 적용(<code>USERS_TOP_ROOT=1</code>). 서버 값은 <span class="unv">확인 못 함</span>(<code>plan</code> 으로). <code>apply</code> · <code>rollback</code> 은 승인 필요.</p></article>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 15 Caddy ==================== -->
+<section class="sec" id="caddy" aria-labelledby="caddy-h">
+  <h2 id="caddy-h">Caddy · 웹 복구 <span class="en">Web</span></h2>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-site-caddy status</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">회원별 웹 블록 · 포트 일치, 공용 정적 공개 on/off.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-site-caddy add &lt;ID&gt;
+sudo @@PFX@@-site-caddy remove &lt;ID&gt;
+sudo @@PFX@@-site-caddy shared on|off</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">회원 블록 다시 만들기 · 지우기, 공용 정적 공개(포털 주소 아래 <code>&lt;프로젝트&gt;/</code>) 켜기 · 끄기.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo journalctl -u caddy -n 50</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">인증서 발급 · 설정 오류. 웹 접근 로그는 <code>/var/log/caddy/access.log</code>.</p></article>
+  </div>
+  <div class="callout">
+    <p class="ttl"><code>&lt;ID&gt;.@@DOMAIN@@</code> 이 안 열리거나 인증서 오류일 때 (docs/SMALL-COMPANY.md 7절)</p>
+    <ul>
+      <li>공유기 80/443 이 <strong>서버 IP</strong>(맥 Lima 서버라면 맥 IP)로 포워딩되는지(80 이 닿아야 발급), 그 IP 가 바뀌지 않았는지.</li>
+      <li>DNS: <code>@</code> 와 <code>*</code> 두 줄이 공인 IP 를 가리키는지 — <code>dig +short @@PORTAL_HOST@@</code>. CAA 레코드가 있으면 letsencrypt.org 허용.</li>
+      <li>Let's Encrypt 주당 발급 한도(회원 · 앱마다 인증서가 따로 나감). 재설치 · 도메인 변경 반복 주의.</li>
+      <li>(맥 Lima 서버라면) VM 이 떠 있는지(<code>limactl list</code>) — 맥 재부팅 뒤 로그인 전이면 웹이 모두 멈춰 있습니다.</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 16 Docker ==================== -->
+<section class="sec" id="docker" aria-labelledby="docker-h">
+  <h2 id="docker-h">Docker · 서비스 점검 <span class="en">Update</span></h2>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">컨테이너 상태. 로그는 <code>sudo docker logs &lt;컨테이너&gt; --tail 50</code>(회원 <code>dev-*</code> 로그는 보지 않습니다). 디스크는 <code>docker system df</code>.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-update --check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">새 킷 릴리스와 변경 내역(서비스 버전 변경 포함). 웹 관리 화면 «킷 업데이트 확인» 과 같음.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-backup-run
+sudo @@PFX@@-member-update-all --check
+sudo @@PFX@@-update
+sudo @@PFX@@-member-update-all
+sudo @@PFX@@-doctor</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">킷 업데이트 순서(docs/SMALL-COMPANY.md 11절). <code>update</code> 는 설치 단계를 다시 실행(비밀 · 설정 유지)하지만 <strong>실행 중인 회원 컨테이너는 바꾸지 않으므로</strong> <code>member-update-all</code> 이 필요합니다. 회원이 작업 중이 아닌 시간에. 킷 적용은 웹에서 하지 않습니다.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-service-update --all --check</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">실행 중 이미지와 compose 이미지가 다른지 · 헬스. 서비스 하나는 <code>&lt;서비스&gt; --plan</code>.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-service-update &lt;서비스&gt; --apply</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">백업 → 이미지 → 올리기 → 헬스, 실패하면 이전 이미지 · compose 로 자동 롤백. <strong>DB 데이터는 자동으로 되돌리지 않습니다</strong>(실패 메시지의 복원 명령 참고). 웹 «서비스» 탭에서도 하나씩 가능(TOTP · 이름 재입력 · 10일 안 백업 필요).</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-support-bundle</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">진단 묶음(<code>/root/@@PFX@@-support-&lt;호스트&gt;-&lt;날짜&gt;.tar.gz</code>). 비밀은 마스킹되지만 도메인 · 회원 ID · IP 는 들어 있으니 전달 전에 직접 열어 확인.</p></article>
+  </div>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="로그 위치 표">
+    <table>
+      <caption>로그 · 설정 위치</caption>
+      <thead><tr><th scope="col">무엇</th><th scope="col">위치</th></tr></thead>
+      <tbody>
+        <tr><td>설치 로그</td><td><code>/var/log/@@PFX@@-install.log</code></td></tr>
+        <tr><td>Golden 빌드 로그</td><td><code>/var/log/@@PFX@@-golden-build.log</code></td></tr>
+        <tr><td>회원 등록 로그(비밀번호 없음)</td><td><code>/srv/@@PFX@@/logs/member-add/</code></td></tr>
+        <tr><td>설정(비밀 없음)</td><td><code>/etc/@@PFX@@/site.env</code> — 공백 있는 값은 따옴표 필수</td></tr>
+        <tr><td>비밀(root 전용, 열지 말 것)</td><td><code>/opt/@@PFX@@/config/env/*.env</code> · <code>/etc/@@PFX@@/secrets/</code></td></tr>
+        <tr><td>서비스 업데이트 백업</td><td><code>/var/backups/@@PFX@@/service-update/</code> (자동 삭제 안 함)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 17 Backup ==================== -->
+<section class="sec" id="backup" aria-labelledby="backup-h">
+  <h2 id="backup-h">Backup · DR <span class="en">restic</span></h2>
+  <p class="prose">백업 대상은 DB 덤프 · 설정 · 회원 메타 · SFTPGo 입니다. <strong>회원 workspace(작업 파일)는 포함되지 않습니다.</strong> 저장소 <code>/srv/@@PFX@@/backups/restic</code> 은 <strong>같은 서버 디스크</strong>(맥 Lima 서버라면 VM 디스크)라 디스크 고장에는 대비가 안 됩니다.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-backup-run</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">DR 스냅샷. 결과 <code>/var/lib/@@PFX@@/backup-last.status</code>. 부하가 있으니 시간대 확인. 성공 뒤 보관 정리가 자동 실행됩니다.</p></article>
+    <article class="cmd" data-risk="state"><div class="cmd-top"><code class="cmd-code">sudo systemctl enable --now @@PFX@@-backup-weekly.timer</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-state">STATE</span></div>
+      <p class="cmd-desc">매주 일요일 새벽 자동 백업(킷 기본은 꺼짐). 상태는 <span class="unv">확인 못 함</span>.</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-backup-retention status
+sudo @@PFX@@-backup-retention plan &lt;일수&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">보관 일수(기본 30, 7~3650) · 스냅샷 수 · «지워질 수» 미리 보기. <code>set</code> · <code>run</code> 은 오래된 스냅샷을 영구 삭제하므로 <span class="badge b-appr">승인 필요</span>(최소 3개는 남음).</p></article>
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-restore list
+sudo @@PFX@@-restore plan all</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">스냅샷 목록 · 복원 계획(아무것도 바꾸지 않음). 범위는 <code>db</code> · <code>config</code> · <code>members</code> · <code>all</code>.</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-restore apply &lt;범위&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
+      <p class="cmd-desc">현재 데이터를 덮어씀(서비스 정지 → 복원 → 기동 → doctor). 승인 문구 <code>복원 @@PFX@@ &lt;범위&gt;</code>. 바뀌는 파일은 <code>.bak.&lt;날짜&gt;</code>, DB 는 <code>/srv/@@PFX@@/backups/pre-restore.&lt;날짜&gt;/</code> 에 남음. 복원 전에 <code>backup-run</code> 한 번 더.</p></article>
+  </div>
+  <div class="callout danger">
+    <p class="ttl">꼭 할 일 · 알려진 한계</p>
+    <ul>
+      <li>저장소 암호 파일 <code>/etc/@@PFX@@/secrets/restic-repository-password</code> 를 <strong>서버 밖에도</strong> 보관하세요. 잃으면 복원할 수 없습니다.</li>
+      <li>저장소 복사본을 다른 곳에 두는 것도 권장. 회원 workspace 를 따로 복사하는 방법도 정해야 합니다.</li>
+      <li><strong><code>@@PFX@@-restore</code> · <code>@@PFX@@-migrate</code> 는 킷에서 아직 실제 설치 서버에서 실행해 보지 않았습니다</strong>(docs/RECOVERY.md 미검증). 첫 사용 전 시험 VM 에서 리허설하세요.</li>
+      <li>복원하지 않는 것: 리눅스 계정 · 회원 컨테이너 · Caddy 인증서 · Golden 이미지 · 기본 <code>postgres</code> DB 와 역할 정의.</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 18 이관 ==================== -->
+<section class="sec" id="migrate" aria-labelledby="migrate-h">
+  <h2 id="migrate-h">이관 · 신규 설치 <span class="en">Migrate · Install</span></h2>
+  <h3>다른 서버로 옮기기</h3>
+  <p class="prose">새 서버에 <strong>같은 접두어 · 같은 킷 버전</strong>으로 먼저 설치한 뒤 옮깁니다. 접두어 · 킷 버전 · Golden 태그가 다르면 import 가 멈춥니다.</p>
+  <div class="cmds">
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-migrate export --passfile /root/migrate.pass</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">옛 서버: 비밀이 든 암호 묶음(gpg AES256) 생성. 묶음과 암호 파일은 서로 다른 경로로 옮깁니다. workspace 는 묶음에 없음 → export 가 안내하는 <code>rsync</code> 로 따로.</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-migrate import &lt;묶음.mig&gt; --passfile /root/migrate.pass
+sudo @@PFX@@-migrate import &lt;묶음.mig&gt; --passfile /root/migrate.pass --apply</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
+      <p class="cmd-desc">새 서버: 기본은 점검 + 계획만, <code>--apply</code> 가 덮어씀. 회원 계정은 새 서버에서 <code>member-add</code> 로 만든 뒤 import 를 다시 하면 DB 가 복원됩니다. rsync 뒤에는 폴더 모드를 다시 맞추고 <code>sudo @@PFX@@-access apply --all</code>(docs/RECOVERY.md).</p></article>
+  </div>
+  <h3>맥(Lima)에 새로 세우기 (참고 — 맥 서버일 때만)</h3>
+  <ul class="prose">
+    <li>맥 터미널(sudo 없이): <code>install-mac.sh</code>(킷 저장소 루트의 맥 설치 도우미, 실행 방법은 README · docs/MAC.md) — 명령줄 도구 · Homebrew 는 사람이 먼저 설치. 같은 이름 VM 이 있으면 이어서 진행하고 VM 을 지우지 않습니다. <span class="unv">이 도우미는 실제 맥에서 실행된 적이 없다고 킷이 밝힙니다</span>(docs/MAC.md) — 안 되면 «직접 하기» 순서(3절).</li>
+    <li>arm64 는 «시험 중» 이라 직접 설치 때 <code>DEVMARU_FORCE=1</code> 이 필요합니다. 설치는 crawl4ai 포함 약 38분.</li>
+    <li>DNS 는 <code>@</code> 와 <code>*</code> 두 줄 모두(1회 열람 링크가 <code>@</code> 를 씁니다). 공유기 80/443 → 맥 IP, 맥 IP 고정.</li>
+    <li>설치 직후: <code>sudo @@PFX@@-doctor</code> · <code>sudo @@PFX@@-setup-check</code>.</li>
+  </ul>
+  <h3>도메인 바꾸기</h3>
+  <p class="prose">DNS 먼저 → <code>member-update-all --check</code> → <code>sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/@@PFX@@/site.env --plan</code> 확인 후 <code>--yes</code> → 경고가 나오면 Golden 재빌드 → <code>member-update-all</code> → <code>doctor</code>. 이미 보낸 1회 열람 링크 · 안내 메일은 옛 주소를 담고 있습니다. 전체 절차는 docs/OPERATIONS.md «도메인 바꾸기». <span class="badge b-appr">승인 필요</span></p>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<!-- ==================== 19 긴급 ==================== -->
+<section class="sec" id="emergency" aria-labelledby="emergency-h">
+  <h2 id="emergency-h">긴급 · 롤백 <span class="en">Emergency</span></h2>
+  <p class="prose">먼저 무엇이 돌고 있는지 보고(<code>maintenance status</code> · <code>doctor</code>), 한 번에 하나씩 되돌립니다. 원인을 모르면 추측으로 고치지 말고 <code>support-bundle</code> 을 만들어 둡니다.</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="긴급 상황 표">
+    <table>
+      <thead><tr><th scope="col">증상</th><th scope="col">먼저 볼 것 · 할 것</th></tr></thead>
+      <tbody>
+        <tr><td>모든 주소가 안 열림</td><td>서버가 켜져 있는지 → 공유기 포워딩 · 서버 IP → 서버 안 <code>sudo @@PFX@@-doctor</code>. 맥 Lima 서버라면 맥이 켜져 GUI 로그인됐는지(FileVault · LaunchAgent) → 맥에서 <code>limactl list</code> 도 확인</td></tr>
+        <tr><td>회원이 로그인은 되는데 에이전트가 안 뜸</td><td><code>sudo docker ps -a | grep dev-&lt;ID&gt;</code> → 없으면 <code>sudo @@PFX@@-member-runtime-recreate-all --check</code> 후 실행</td></tr>
+        <tr><td><code>member-update-all</code> 이 BUSY</td><td><code>sudo @@PFX@@-member-tmux-status</code> 로 작업 중인 회원 확인 후 조율</td></tr>
+        <tr><td>회원 DB 접속 실패</td><td><code>sudo @@PFX@@-member-status &lt;ID&gt;</code>, 필요하면 <code>member-db-setup &lt;ID&gt; --rotate</code>(승인)</td></tr>
+        <tr><td>1회 열람 링크가 안 열림 · 중간에 끊김 · 남이 먼저 염</td><td><code>sudo @@PFX@@-member-password reset &lt;ID&gt;</code>(승인). 링크 서비스는 <code>journalctl -u @@PFX@@-link</code></td></tr>
+        <tr><td>웹 관리 화면 잠김 · TOTP 분실</td><td><code>sudo @@PFX@@-admin-setup unlock --restart</code> · <code>totp-reset</code></td></tr>
+        <tr><td>디스크 부족</td><td><code>doctor</code> 의 <code>/srv</code> 여유, <code>docker system df</code>. 롤백 태그 · 서비스 업데이트 백업은 자동 삭제되지 않음. VM 디스크 늘리기는 <span class="unv">확인 못 함</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cmds">
+    <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-maintenance status --json</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
+      <p class="cmd-desc">진행 중 정비 작업 확인. 겹치면 많은 도구가 종료 코드 75 로 거부합니다.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo sed -i 's|^GOLDEN_IMAGE=.*|GOLDEN_IMAGE=@@PFX@@-dev:&lt;이전 버전&gt;|' /opt/@@PFX@@/config/dev-container.env
+sudo @@PFX@@-member-update-all</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">Golden 롤백 = 포인터만 되돌리기(이전 이미지가 남아 있어야 함). 승격 때 남은 <code>dev-container.env.bak.&lt;시각&gt;</code> 참고.</p></article>
+    <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-update &lt;이전 릴리스 주소&gt;</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">킷 전체 업데이트의 롤백은 백업과 이전 릴리스로(서비스 하나는 <code>service-update</code> 가 자동 롤백).</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-firewall rollback
+sudo @@PFX@@-firewall off</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">방화벽 확정 <strong>전</strong>이면 <code>rollback</code>, 확정 <strong>뒤</strong>면 <code>off</code>. <code>ufw disable</code> 을 직접 쓰면 도커 게시 포트(SFTP 2022)가 계속 막힙니다. 상태는 <code>firewall status</code>.</p></article>
+    <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-ssh-port status
+sudo @@PFX@@-ssh-port rollback</code><button type="button" class="copy">복사</button></div>
+      <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
+      <p class="cmd-desc">SSH 포트 변경을 즉시 원래대로(멱등). 확정하지 않으면 제한 시간 뒤 자동 롤백. 맥 Lima 서버라면 «콘솔» 은 맥에서 <code>limactl shell &lt;VM 이름&gt;</code> 이지만, <span class="unv">VM 의 sshd 가 막혔을 때 <code>limactl shell</code> 이 되는지는 확인 못 함</span>(Lima 는 SSH 로 접속). 그 밖의 서버는 콘솔(KVM·IPMI)을 확보해 두세요.</p></article>
+  </div>
+  <div class="callout warn">
+    <p class="ttl">하지 말 것</p>
+    <ul>
+      <li><code>@@PFX@@-geo</code>(접속 지역 제한) — 맥 Lima 서버처럼 모든 접속자가 <code>::1</code> 로 보이면 의미가 없고, 서버 전체(SSH 포함) 제한은 «내 접속 IP» 판정이 어긋나 접속 불가 위험이 있습니다.</li>
+      <li>맥 Lima 서버에서 <code>ADMIN_CIDRS</code> 를 근거로 «관리 화면이 막혀 있다» 고 가정하기.</li>
+      <li>(맥 Lima 서버) VM 을 지우는 명령(<code>limactl delete</code>) · <code>docker rm/prune</code> · <code>rm -rf</code> — 승인 없이 실행 금지(AGENTS.md).</li>
+    </ul>
+  </div>
+  <a class="top-link" href="#top">↑ 맨 위로</a>
+</section>
+
+<p class="foot">@@BRAND@@ 운영 안내 · devmaru 킷 문서(<code>docs/OPERATIONS.md</code> · <code>INSTALL.md</code> · <code>MAC.md</code> · <code>GOLDEN.md</code> · <code>SERVICE-UPDATE.md</code> · <code>RECOVERY.md</code> · <code>ACCESS.md</code> · <code>FIREWALL.md</code> · <code>MAIL.md</code> · <code>ONBOARDING.md</code> · <code>SMALL-COMPANY.md</code> · <code>SUPPORT.md</code> · <code>MEMBER-GUIDE.md</code>) · <code>AGENTS.md</code> · <code>CHANGELOG.md</code> 기준. 서버 상태를 자동 반영하지 않습니다.</p>
+
+</main>
+</div>
+
+<script>
+/* 복사 버튼: 같은 카드의 명령 글자를 클립보드로. */
+document.addEventListener("click", function (e) {
+  var b = e.target.closest(".copy");
+  if (!b) return;
+  var c = b.parentNode.querySelector(".cmd-code");
+  if (!c || !navigator.clipboard) return;
+  navigator.clipboard.writeText(c.textContent).then(function () {
+    b.textContent = "복사됨";
+    setTimeout(function () { b.textContent = "복사"; }, 1500);
+  }, function () {});
+});
+</script>
+</body>
+</html>

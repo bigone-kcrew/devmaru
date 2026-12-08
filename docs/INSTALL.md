@@ -338,6 +338,7 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | 사설 IP | `https://<ADMIN_LAN_ADDR>/` | 사설 대역이 `ADMIN_CIDRS`(방화벽)와 `ADMIN_WEB_CIDRS` 에 모두 있음 · 자체 인증서라 브라우저 경고가 정상이니 지문을 확인한 뒤 수락 |
 | SSH 터널 | `ssh -L <ADMIN_LOCAL_PORT>:127.0.0.1:<ADMIN_LOCAL_PORT> <관리자>@<서버>` 후 `https://localhost:<ADMIN_LOCAL_PORT>/` | SSH 접속만 되면 됨 · 자체 인증서 경고 정상 |
 
+- **`OPS_CIDRS`(선택)**: `/ops` 안내 페이지만 따로 여는 허용 대역입니다. 없으면 `ADMIN_CIDRS` 와 같아 기존 설치는 동작이 그대로입니다(Cockpit·n8n 등 다른 관리 화면은 계속 `ADMIN_CIDRS`).
 - **`ADMIN_CIDRS` 와 `ADMIN_WEB_CIDRS`**: `ADMIN_CIDRS` 는 방화벽·관리 화면 전체가 쓰는 허용 대역이고, `ADMIN_WEB_CIDRS` 는 웹 관리 화면만의 허용 대역입니다(비워 두면 `ADMIN_CIDRS` 와 같음). 사설 IP 로 열려면 두 곳 모두에 사설 대역이 있어야 합니다([방화벽](FIREWALL.md)).
 - **평문 HTTP 는 지원하지 않습니다.** 항상 HTTPS 입니다.
 - **로그인을 여러 번 틀리면 잠깁니다**(IP·계정 기준). `sudo <접두어>-admin-setup unlock --restart` 로 풀면 열려 있던 웹 세션도 모두 끊깁니다.

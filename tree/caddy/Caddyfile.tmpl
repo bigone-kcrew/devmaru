@@ -42,10 +42,10 @@ import /etc/caddy/@@PFX@@-geo.caddy
 @@PORTAL_HOST@@ {
 	import access_log
 	import @@PFX@@_geo
-	# /ops 는 관리자 대역만(site.env 의 ADMIN_CIDRS)
+	# /ops 는 관리자 대역만(site.env 의 OPS_CIDRS — 없으면 ADMIN_CIDRS)
 	@ops_denied {
 		path /ops /ops/*
-		not remote_ip @@ADMIN_CIDRS@@
+		not remote_ip @@OPS_CIDRS@@
 	}
 	handle @ops_denied {
 		respond "Forbidden" 403

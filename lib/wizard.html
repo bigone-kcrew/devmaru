@@ -77,6 +77,7 @@ pre.cmd{background:hsl(var(--term-bg));color:hsl(var(--term-fg));padding:.8rem 1
 <section id="v-form">
   <div class="card"><h2>1. 기본 정보</h2><div id="qs"></div>
     <details style="margin-top:14px"><summary>고급 설정</summary>
+      <label for="OPS_CIDRS">/ops 안내 페이지 허용 대역 (선택)</label><input type="text" id="OPS_CIDRS" placeholder="비우면 위 관리 화면 허용 대역과 같음(공백으로 구분)">
       <label for="TLS_MODE">인증서 방식</label>
       <select id="TLS_MODE"><option value="acme">공인 인증서 자동 발급(기본 — 도메인과 80/443 필요)</option><option value="internal">내부 인증서(내부망·시험용, 브라우저 경고)</option></select>
       <label for="WORKSPACE_OTHERS">다른 회원의 내 workspace 접근</label>
@@ -135,7 +136,7 @@ const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const HINT={SSH_PORT:'회원이 접속할 포트입니다(기본 22). 서버의 sshd 가 실제로 이 포트를 듣고 있어야 하며, 이 킷은 sshd 포트를 바꾸지 않습니다. 설치 뒤 doctor 가 일치 여부를 점검합니다.',PFX:'명령·폴더·이미지 이름에 붙는 짧은 이름(소문자 시작, 소문자·숫자 2~12자). 예: devmaru, myorg',DOMAIN:'예: example.org — A 레코드가 이 서버를 가리켜야 합니다',ADMIN_CIDRS:'관리 화면(/ops·Cockpit) 접속 허용 IP 대역, 공백으로 구분'};
 let init=null,stageIdx={};
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
-function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+q.key).value.trim());values.TLS_MODE=$('#TLS_MODE').value;values.N8N_WORKFLOWS=$('#N8N_WORKFLOWS').value;values.WORKSPACE_OTHERS=$('#WORKSPACE_OTHERS').value;values.SHARED_DEFAULT=$('#SHARED_DEFAULT').value;values.GOLDEN_VOICE=$('#GOLDEN_VOICE').checked?'1':'0';values.GOLDEN_OFFICE=$('#GOLDEN_OFFICE').checked?'1':'0';
+function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+q.key).value.trim());values.TLS_MODE=$('#TLS_MODE').value;if($('#OPS_CIDRS').value.trim())values.OPS_CIDRS=$('#OPS_CIDRS').value.trim();values.N8N_WORKFLOWS=$('#N8N_WORKFLOWS').value;values.WORKSPACE_OTHERS=$('#WORKSPACE_OTHERS').value;values.SHARED_DEFAULT=$('#SHARED_DEFAULT').value;values.GOLDEN_VOICE=$('#GOLDEN_VOICE').checked?'1':'0';values.GOLDEN_OFFICE=$('#GOLDEN_OFFICE').checked?'1':'0';
   const ch=[],mailOn=$('#mods input[value=mail]').checked;if(mailOn)ch.push('smtp');if($('#c-n8n').checked)ch.push('n8n');if($('#c-link').checked)ch.push('link');if($('#c-webhook').checked)ch.push('webhook');if($('#c-print').checked)ch.push('print');ch.push('screen');values.ONBOARD_CHANNELS=ch.join(' ');
   if($('#c-link').checked){values.ONBOARD_LINK_TTL_HOURS=$('#c-ttl').value.trim();if(mailOn&&$('#c-linkonly').checked)values.MAIL_LINK_ONLY='1'}
   if(mailOn&&$('#c-paseo').checked){values.MAIL_PASEO='1';if(!$('#c-showssh').checked)values.MAIL_SHOW_SSH='0'}

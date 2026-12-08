@@ -15,6 +15,8 @@ def values(v):
     """v: dict(PFX BRAND DOMAIN PORTAL_LABEL ADMIN_CIDRS GID ADMIN_USER TZ SERVER_IP SFTP_BIND [<LABEL>_HOST])"""
     o = {"PFX": v["PFX"], "PFX_UP": v["PFX"].upper(), "BRAND": v["BRAND"], "DOMAIN": v["DOMAIN"],
          "PORTAL_HOST": f"{v.get('PORTAL_LABEL', 'portal')}.{v['DOMAIN']}", "ADMIN_CIDRS": v.get("ADMIN_CIDRS", "127.0.0.1/32"),
+         "OPS_CIDRS": v.get("OPS_CIDRS") or v.get("ADMIN_CIDRS", "127.0.0.1/32"),   # 1.9.7: /ops 만 따로 여는 선택 키(없으면 ADMIN_CIDRS)
+        
          "GID": str(v.get("GID", 1001)), "ADMIN_USER": v.get("ADMIN_USER", "admin"), "TZ": v.get("TZ", "UTC"),
          "SERVER_IP": v.get("SERVER_IP", "0.0.0.0"), "SFTP_BIND": v.get("SFTP_BIND", "0.0.0.0"), "SSH_PORT": str(v.get("SSH_PORT", 22))}
     for l in HOST_LABELS: o[l + "_HOST"] = v.get(l + "_HOST") or f"{l.lower()}.{v['DOMAIN']}"

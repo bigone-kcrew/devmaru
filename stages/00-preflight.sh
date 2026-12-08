@@ -40,8 +40,9 @@ else
   hosts="$DOMAIN $PORTAL_HOST"; case " ${DEVMARU_MODULES:-} " in *" admin "*) hosts="$hosts ${ADMIN_HOST:-admin.$DOMAIN}";; esac
   for h in $hosts; do
     ip=$(getent ahostsv4 "$h" 2>/dev/null | awk 'NR==1{print $1}')
-    if [ -z "$ip" ]; then warn "DNS: $h 이름이 아직 풀리지 않습니다 — A 레코드를 만드세요(인증서 발급에 필요)"
-    elif [ -n "$my" ] && [ "$ip" != "$my" ]; then warn "DNS: $h → $ip (이 서버 공인 IP $my 와 다름)"
+    lk=""; case " ${ONBOARD_CHANNELS:-} " in *" link "*) [ "$h" = "$DOMAIN" ] && lk=" · 1회 열람 링크(https://$DOMAIN/start/…)가 도메인 자체(@)를 쓰므로 @ A 레코드가 꼭 필요합니다";; esac
+    if [ -z "$ip" ]; then warn "DNS: $h 이름이 아직 풀리지 않습니다 — A 레코드를 만드세요(인증서 발급에 필요)$lk"
+    elif [ -n "$my" ] && [ "$ip" != "$my" ]; then warn "DNS: $h → $ip (이 서버 공인 IP $my 와 다름)$lk"
     else pass "DNS $h → $ip"; fi
   done
 fi

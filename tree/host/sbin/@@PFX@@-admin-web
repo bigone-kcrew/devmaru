@@ -270,11 +270,14 @@ def members_body(data, life=None, pw=None):
     def idcell(r):
         v = r.get("id")
         return f'<a href="/member/{E(v)}">{E(v)}</a>' if isinstance(v, str) and MID.fullmatch(v) else E(v)      # 형식이 틀린 값은 링크로 만들지 않는다
-    head = "".join(f"<th>{h}</th>" for h in ("ID", "생성일", "상태", "컨테이너", "이미지", "tmux", "한도", "정지 표시", "수명주기", "초기 비밀번호"))
+    def delcell(r):   # 1.9.7: 정지·삭제 구역(회원 상세의 #life)으로 바로 가기. 버튼 자체는 상세에서만(step-up·확인 입력 로직은 그대로)
+        v = r.get("id")
+        return f'<a href="/member/{E(v)}#life">삭제</a>' if isinstance(v, str) and MID.fullmatch(v) else "-"
+    head = "".join(f"<th>{h}</th>" for h in ("ID", "생성일", "상태", "컨테이너", "이미지", "tmux", "한도", "정지 표시", "수명주기", "초기 비밀번호", "바로가기"))
     body = "".join(f'<tr><td>{idcell(r)}</td><td>{E(day(r.get("created")))}</td><td>{state_badge(r)}</td><td>{E(r.get("container") or "-")}</td><td>{image_badge(r)}</td>'
-                   f'<td>{E(num(r.get("tmux")))}</td><td>{E(limits_text(r.get("limits")))}</td><td>{susp_badge(r)}</td><td>{life_badge(r, life_of(life, r.get("id")))}</td><td>{pw_badge(pw, r.get("id"))}</td></tr>' for r in rows)
+                   f'<td>{E(num(r.get("tmux")))}</td><td>{E(limits_text(r.get("limits")))}</td><td>{susp_badge(r)}</td><td>{life_badge(r, life_of(life, r.get("id")))}</td><td>{pw_badge(pw, r.get("id"))}</td><td>{delcell(r)}</td></tr>' for r in rows)
     return (banner(life) + f'<h1>회원 ({len(rows)}명)</h1><div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
-            '<p class="hint">ID 를 누르면 상세 화면(안내 링크·봉인·페어링)으로 갑니다. 목록은 최대 60초 전 값일 수 있습니다.</p>')
+            '<p class="hint">ID 를 누르면 상세 화면(안내 링크·봉인·페어링)으로 갑니다. «삭제» 는 상세 화면의 정지·삭제 구역으로 바로 갑니다. 목록은 최대 60초 전 값일 수 있습니다.</p>')
 
 def act_form(token, mid, act, label, ghost=False):
     cls = ' class="ghost"' if ghost else ""
@@ -352,7 +355,7 @@ def life_section(token, mid, m, rec, archives):
                                '<label for="rs">사유(선택, 200자 이하)</label><input id="rs" name="reason" maxlength="200">', step=False, btn="secondary"))
         if ss in ("suspended", "partial") or state == "suspended": f.append(life_form(token, mid, "resume", "재개", "정지 전 상태로 되돌립니다.", btn="secondary"))
         if state in ("active", "suspended"): f.append(life_form(token, mid, "delete-request", "삭제 요청", "정지 → 아카이브 → 7일 보관 후 관리자가 최종 삭제, 그 전에는 취소 가능", cls=" danger"))
-    return f'<h2>정지·삭제</h2><div class="actions">{"".join(f)}</div>' + extra
+    return f'<h2 id="life">정지·삭제</h2><div class="actions">{"".join(f)}</div>' + extra
 
 def human(b):
     return "-" if type(b) is not int or b < 0 else f"{b / 2**30:.1f} GiB" if b >= 2**30 else f"{b / 2**20:.0f} MiB"
@@ -410,8 +413,8 @@ def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None
     dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
     acts = "".join((life_form(token, mid, "link-issue", "안내 링크 발급", "초기 비밀번호와 페어링 링크가 담긴 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기).", btn="secondary"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
                     act_form(token, mid, "seal", "봉인", True), life_form(token, mid, "pair-refresh", "페어링 갱신", "같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않습니다).", btn="secondary")))
-    lifebox = life_section(token, mid, m, rec, archives) if life is not None else msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류).")
-    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{pw_section(token, mid, pw)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
+    lifebox = life_section(token, mid, m, rec, archives) if life is not None else f'<div id="life">{msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류). 서버에서 sudo @@PFX@@-member-lifecycle status --json 으로 원인을 확인하세요.")}</div>'
+    return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<p><a href="#life">정지·삭제로 이동 ↓</a></p><dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{pw_section(token, mid, pw)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
             '<p class="hint">안내 링크: 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기, 링크는 한 번만 표시). 봉인: 온보딩 폴더의 페어링 파일과 링크를 지웁니다. '
             '페어링 갱신: 같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않으며 이 화면에는 표시하지 않습니다).</p>'
             '<p><a href="/members">회원 목록</a></p>')
