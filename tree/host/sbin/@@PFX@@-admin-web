@@ -195,7 +195,7 @@ def login_body(token, note=""):
             '<button type="submit">로그인</button></form></div>')
 
 def nav_html(token):
-    return ('<a href="/members">회원</a><a href="/members/new">회원 등록</a><a href="/status">상태</a><a href="/publish">웹 공개</a><a href="/golden">Golden</a><a href="/service">서비스</a><a href="/geo">접속 지역</a><a href="/system">시스템 설정</a><a href="/stepup">재확인</a>'
+    return ('<a href="/members">회원</a><a href="/members/new">회원 등록</a><a href="/status">상태</a><a href="/publish">웹 공개</a><a href="/golden">Golden</a><a href="/service">서비스</a><a href="/disk">디스크 정리</a><a href="/geo">접속 지역</a><a href="/system">시스템 설정</a><a href="/stepup">재확인</a>'
             f'<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{E(token)}"><button class="ghost" type="submit">로그아웃</button></form>')
 
 # member.list 의 JSON 은 member-list 도구가 정한다. 목록에는 이메일을 보이지 않는다(상세에서만) — 열을 이름으로 골라 쓰므로 email 은 애초에 읽지 않는다.
@@ -747,6 +747,58 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
         elif res == "READY": out += '<p class="hint">진행 중인 작업이나 정비 락이 있어 지금은 시작할 수 없습니다.</p>'
     return out
 
+DISK_ITEMS = {"images": ("옛 Golden 이미지", True), "canary": ("남은 canary", True), "buildcache": ("빌드 캐시", True), "backups": ("오래된 백업 스냅샷", False), "archives": ("이미지 아카이브·이관 묶음", False)}   # 이름 → (제목, 안전 정리)
+DISK_FP = re.compile(r"[0-9a-f]{16}")
+DISK_REDUCE = "보관 줄이기"      # 도우미의 확인 문구와 같아야 한다(서버가 최종 검사)
+
+def disk_body(token, st, note=""):
+    """디스크 정리 탭: 항상 읽기 전용 현황(항목별 용량·정리 가능량·보호 항목과 이유·지울 목록) → 항목별 정리(안전 항목: 버튼 1개 + 인증 코드, 백업·아카이브: 확인 문구 입력 + 인증 코드) → 보관 설정.
+    진행 중 작업·정비 락이 있으면 정리·설정 폼을 보이지 않는다. 별도 «계획 보기» 단계는 없다 — 화면의 목록이 계획이고, 도우미가 지문으로 같은지 다시 확인한다."""
+    out = f"<h1>디스크 정리</h1>{note}"
+    st = st if isinstance(st, dict) else {}
+    d = st.get("data") if isinstance(st.get("data"), dict) else None
+    jobs = st.get("jobs") if isinstance(st.get("jobs"), list) else []
+    active = [j for j in jobs if isinstance(j, dict) and j.get("state") in ("queued", "running")]
+    lock = not st or bool(active) or st.get("maint_busy") is True or st.get("other_active") is True
+    if jobs:
+        out += "<h2>작업</h2>" + table(("항목", "상태", "종료 코드", ""), [f'<tr><td>{E(DISK_ITEMS.get(j.get("item"), ("?",))[0])}</td><td>{badge("진행 중", "warn") if j.get("state") in ("queued", "running") else badge("완료", "ok") if j.get("state") == "done" else badge("실패", "bad")}</td>'
+                                                                f'<td>{E(num(j.get("rc")))}</td><td>' + (f'<a href="/jobs/{E(j["job"])}">로그 보기</a>' if isinstance(j.get("job"), str) and JOB_ID.fullmatch(j["job"]) else "") + "</td></tr>" for j in jobs], "")
+    if st.get("maint_busy") is True: out += msg("다른 정비 작업(백업·Golden·업데이트 등)이 실행 중입니다. 끝난 뒤 정리하세요(정리 버튼 숨김).")
+    elif lock and st: out += msg("진행 중인 작업이 있습니다. 끝난 뒤 정리하세요(정리 버튼 숨김).")
+    if d is None: return out + msg("디스크 현황을 읽지 못했습니다(도구가 없거나 응답 오류).", True)
+    out += ('<dl class="kv"><dt>이미지 저장소</dt><dd>' + E(disk_text(d.get("disk"))) + f'</dd></dl><p class="hint">지우는 것은 아래 «지울 것» 목록과 정확히 같은 항목뿐입니다. 누른 뒤 상태가 바뀌었으면 아무것도 지우지 않고 거부합니다. '
+            f'보호 항목(현재·직전 stable, 컨테이너가 쓰는 이미지, 승격 전 RC, 최근 백업 3개 등)은 어떤 경우에도 지우지 않습니다. 이 목록은 최대 20초 전 값일 수 있습니다.</p>')
+    for name, (title, safe) in DISK_ITEMS.items():
+        it = (d.get("items") or {}).get(name)
+        out += f'<h2 id="disk-{name}">{E(title)}</h2>'
+        if not isinstance(it, dict) or it.get("error"): out += msg("확인하지 못했습니다" + (": " + it["error"] if isinstance(it, dict) and isinstance(it.get("error"), str) else ""), True); continue
+        dl, pr = it.get("delete") or [], it.get("protect") or []
+        out += f'<p>전체 {E(human(it.get("total_bytes")))} · 정리 가능 {len(dl)}개 · 확보 {E(human(it.get("free_bytes")) if it.get("free_bytes") is not None else "추정 불가")}</p>'
+        if it.get("refuse"): out += msg("지금은 정리하지 않습니다: " + it["refuse"])
+        if it.get("note"): out += f'<p class="hint">{E(it["note"])}</p>'
+        if dl: out += "<h3>지울 것</h3>" + table(("이름", "크기"), [f'<tr><td class="mono">{E(x.get("name"))}</td><td>{E(human(x.get("bytes")) if x.get("bytes") is not None else "-")}</td></tr>' for x in dl[:100]]) + (f'<p class="hint">외 {len(dl) - 100}개</p>' if len(dl) > 100 else "")
+        if pr: out += "<h3>보호(지우지 않음)</h3>" + table(("이름", "이유"), [f'<tr><td class="mono">{E(x.get("name"))}</td><td>{E(x.get("why"))}</td></tr>' for x in pr[:100]])
+        if lock or not dl or it.get("refuse") or not (isinstance(it.get("fp"), str) and DISK_FP.fullmatch(it["fp"])): continue
+        cf = it.get("confirm") if isinstance(it.get("confirm"), str) else ""
+        if not safe and not cf: continue
+        fields = ("" if safe else f'<label for="dc-{name}">확인: «{E(cf)}» 을 그대로 입력</label><input id="dc-{name}" name="confirm" required maxlength="40" autocomplete="off" placeholder="{E(cf)}">'
+                  '<p class="hint">돌이킬 수 없습니다. 위 «지울 것» 목록의 개수와 같은지 확인하세요.</p>')
+        out += (f'<form method="post" action="/disk/clean" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="item" value="{name}"><input type="hidden" name="fp" value="{E(it["fp"])}">'
+                f'{fields}<label for="dk-{name}">인증 코드</label><div class="line"><input id="dk-{name}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code">'
+                f'<button type="submit" class="destructive">{len(dl)}개 정리</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(백그라운드 작업, 정비 락을 잡습니다).</p></form>')
+    se = d.get("settings") or {}; its = d.get("items") or {}
+    cnt = lambda n: len((its.get(n) or {}).get("delete") or []) if isinstance(its.get(n), dict) and not its[n].get("error") else None
+    out += ("<h2>보관 설정</h2><p class=\"hint\">값을 줄이면 다음 정리 때 더 많이 지워집니다(돌이킬 수 없습니다). 줄일 때는 확인 문구 «" + E(DISK_REDUCE) + "» 를 함께 입력합니다. 설정만 바꾸며, 실제 삭제는 위의 정리 버튼(또는 성공한 백업 직후의 자동 보관 정리 — 백업만) 때 일어납니다.</p>")
+    for key, label, unit, lo, hi, item in (("backup_days", "백업 보관 일수", "일", 7, 3650, "backups"), ("archives_keep", "아카이브 보관 개수(종류별)", "개", 1, 100, "archives")):
+        cur = se.get(key); n = cnt(item)
+        out += f'<h3>{E(label)}</h3><p>현재 {E(num(cur))}{unit} · 지금 설정대로면 삭제될 개수 <b>{E(num(n))}개</b></p>'
+        if lock: continue
+        out += (f'<form method="post" action="/disk/settings" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="key" value="{key}">'
+                f'<label for="ds-{key}">새 값({lo}~{hi}{unit})</label><input id="ds-{key}" name="value" required inputmode="numeric" pattern="[0-9]{{1,4}}" maxlength="4" value="{E(num(cur)) if cur is not None else ""}">'
+                f'<label for="dsc-{key}">줄이는 경우 확인 문구 «{E(DISK_REDUCE)}»</label><input id="dsc-{key}" name="confirm" maxlength="20" autocomplete="off" placeholder="{E(DISK_REDUCE)}">'
+                f'<label for="dsk-{key}">인증 코드</label><div class="line"><input id="dsk-{key}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code"><button type="submit">저장</button></div></form>')
+    return out
+
 SVC_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,39}")
 KIT_VER = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:[-+][A-Za-z0-9.]{1,20})?")
 SVC_NOTE_KEYS = ("롤백 완료", "롤백 후에도 올라오지 않음", "컨테이너는 바뀌지 않았습니다", "DB 데이터는 자동으로", "데이터 디렉터리는 자동으로", "실패한 변경 보존", "백업 위치", "마지막 성공 상태 없음", "롤백합니다")
@@ -998,7 +1050,7 @@ JOBS = {"member.suspend": ("일시 정지", "member-suspend suspend <id>"), "mem
         "member.delete.final": ("최종 삭제", "member-lifecycle final-delete <id> --archive <arch>"), "archive.verify": ("아카이브 검증", "member-archive verify <arch>"),
         "golden.rc": ("Golden RC 빌드", "golden rc <버전>"), "golden.promote": ("Golden 승격", "golden promote <버전>"), "golden.update_members": ("회원 컨테이너 갱신", "member-update-all"),
         "golden.update_all": ("Golden 원클릭 업데이트", "golden update-all --yes"), "golden.rollback": ("Golden 되돌리기", "golden rollback --yes"),
-        "service.apply": ("서비스 업데이트", "service-update <서비스> --apply"), "geo.refresh": ("접속 지역 대역 목록 갱신", "geo refresh")}
+        "service.apply": ("서비스 업데이트", "service-update <서비스> --apply"), "disk.clean": ("디스크 정리", "disk-clean run <항목> --yes"), "geo.refresh": ("접속 지역 대역 목록 갱신", "geo refresh")}
 JOB_FAIL = {"member.suspend": "일부 단계가 실패해 «부분 정지» 일 수 있습니다. 같은 작업을 다시 실행하면 실패한 단계만 다시 시도합니다. 상세 화면에서 상태를 확인하세요.",
             "member.resume": "일부 단계가 실패했습니다. 같은 작업을 다시 실행하면 실패한 단계만 다시 시도합니다.",
             "member.delete.request": "삭제 요청이 끝나지 않았습니다. 회원은 정지 상태로 남고 삭제 예정으로 바뀌지 않았을 수 있습니다. 아래 로그와 상세 화면의 오류를 확인하세요.",
@@ -1009,6 +1061,7 @@ JOB_FAIL = {"member.suspend": "일부 단계가 실패해 «부분 정지» 일 
             "golden.rollback": "되돌리기가 끝나지 않았습니다. 로그에서 포인터를 되돌렸는지(«포인터를 되돌렸습니다») 확인하세요.",
             "golden.update_members": "회원 컨테이너 갱신이 중간에 멈췄습니다. 일부 회원만 갱신되었을 수 있습니다. 로그에서 단계를 확인하고, 서버에서 member-update-all --check 로 상태를 보세요.",
             "service.apply": "서비스 업데이트가 실패했습니다. 아래 로그와 롤백 결과를 확인하세요.",
+            "disk.clean": "디스크 정리가 끝나지 않았습니다. 로그의 «거부:»(상태가 바뀜 — 아무것도 지우지 않음) 또는 «실패:»(그 자리에서 멈춤) 줄을 확인하고 디스크 정리 화면에서 현황을 다시 보세요.",
             "geo.refresh": "대역 목록 갱신이 끝나지 않았습니다. 이전 목록은 그대로 유지됩니다. 아래 로그를 확인하세요."}
 def life_job_body(r, prog=None):
     """정지·재개·삭제·검증 job 화면(터미널 로그). 끝나면 상세로 돌아가는 링크."""
@@ -1020,6 +1073,7 @@ def life_job_body(r, prog=None):
     if op.startswith("golden."): back = '<p><a href="/golden">Golden 화면으로</a></p>'
     if op.startswith("service."): back = '<p><a href="/service">서비스 화면으로</a></p>'
     if op.startswith("geo."): back = '<p><a href="/geo">접속 지역 화면으로</a></p>'
+    if op.startswith("disk."): back = '<p><a href="/disk">디스크 정리 화면으로</a></p>'
     logbox = term(cmd.split()[0], f'<pre id="joblog" class="log{" cursor" if st in ("queued", "running") else ""}">{E(r.get("log", ""))}</pre>', "@@PFX@@-" + cmd)
     if st in ("queued", "running"):
         return (f'<h1>{E(title)} 진행 중</h1><div data-job="/jobs/{E(r.get("id", ""))}/status"></div><p class="msg">{"앞선 작업이 끝나기를 기다리는 중입니다." if st == "queued" else "진행 중입니다. 이 화면은 자동으로 갱신됩니다(JavaScript 를 쓸 수 없으면 새로고침하세요)."}</p>'
@@ -1109,7 +1163,7 @@ ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unkno
             "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID).", "no_site": "웹 공개 블록이 없는 ID 입니다.", "no_app": "그런 앱이 없습니다(목록이 바뀌었을 수 있습니다).",
             "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다.", "too_soon": "점검을 방금 실행했습니다. 5분 간격으로만 새로고침할 수 있습니다.",
             "no_plan": "승격 계획이 아직 성공하지 않았거나 30분이 지났습니다. 계획 보기를 먼저 하세요.", "golden_blocked": "회원 갱신을 할 수 없는 상태입니다(작업 중인 회원이 있거나 점검이 필요합니다).",
-            "low_disk": "디스크 여유가 부족해 시작하지 않았습니다.", "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다.",
+            "low_disk": "디스크 여유가 부족해 시작하지 않았습니다.", "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다.", "changed": "화면을 연 뒤 정리 대상이 바뀌었습니다. 아무것도 지우지 않았습니다. 새로고침한 목록을 확인하고 다시 하세요.",
             "geo_pending": GEO_SRV_BLOCKED["geo_pending"], "geo_cli_only": GEO_SRV_BLOCKED["geo_cli_only"], "geo_confirm": "확인 문구를 «" + GEO_SRV_CONFIRM + "» 으로 정확히 입력하세요.",
             "geo_self_blocked": GEO_BLOCKED["geo_self_blocked"], "geo_no_data": GEO_BLOCKED["geo_no_data"], "geo_stale": GEO_BLOCKED["geo_stale"],
             "no_backup": "최근 백업 기록이 없거나 마지막 백업이 성공이 아니어서 시작하지 않았습니다. 백업을 먼저 실행하세요.",
@@ -1240,6 +1294,7 @@ class H(BaseHTTPRequestHandler):
                  "/members": (self.members, None), "/members/new": (self.new_get, self.new_post), "/stepup": (self.stepup_get, self.stepup_post),
                  "/status": (self.status_get, None), "/status/doctor-refresh": (None, self.doctor_refresh), "/publish": (self.publish_get, None), "/publish/shared": (None, self.pub_shared), "/publish/app": (None, self.pub_app),
                  "/golden": (self.golden_get, None), "/golden/plan": (None, self.golden_plan), "/golden/rc": (None, self.golden_rc), "/golden/promote": (None, self.golden_promote), "/golden/update": (None, self.golden_update), "/golden/updateall": (None, self.golden_updateall), "/golden/rollback": (None, self.golden_rollback),
+                 "/disk": (self.disk_get, None), "/disk/clean": (None, self.disk_clean), "/disk/settings": (None, self.disk_settings),
                  "/service": (self.service_get, None), "/service/plan": (None, self.service_plan), "/service/apply": (None, self.service_apply), "/service/kit": (None, self.service_kit),
                  "/geo": (self.geo_get, None), "/geo/plan": (None, self.geo_plan), "/geo/set": (None, self.geo_set), "/geo/list": (None, self.geo_list), "/geo/refresh": (None, self.geo_refresh),
                  "/geo/server-plan": (None, self.geo_srv_plan), "/geo/server-set": (None, self.geo_srv_set), "/geo/server-confirm": (None, self.geo_srv_confirm), "/geo/server-cancel": (None, self.geo_srv_cancel), "/geo/server-rollback": (None, self.geo_srv_rollback),
@@ -1577,6 +1632,53 @@ class H(BaseHTTPRequestHandler):
             sid, bad = self.sys_guard(form)
             return bad if sid is None else self.render_golden(ip, via, sid, msg(f"확인 문구 «{GOLDEN_CONFIRM}» 을 정확히 입력하세요.", True), None, 400)
         self.golden_do(ip, via, form, "update", {"confirm": c})
+
+    # 디스크 정리 탭(1.9.9): 현황·정리·보관 설정. 새 로직 없이 도우미 op 만 부른다
+    def render_disk(self, ip, via, sid, note="", code=200):
+        t = csrf_for(sid); r = helper("disk.status", ip, via, sid)
+        if not r["ok"] and r.get("error") == "no_session": return self.to_login()
+        self.send(code, page("디스크 정리", disk_body(t, r.get("result") if r["ok"] else None, note), nav_html(t)))
+
+    def disk_get(self, ip, via, form):
+        sid = self.cookie(SID_COOKIE, SID_RE)
+        if not sid: return self.to_login()
+        self.render_disk(ip, via, sid)
+
+    def disk_do(self, ip, via, form, op, args):
+        """입력 검사는 호출 쪽 → 같은 폼의 코드로 step-up → op. 사전 검사(지문·확인 문구·락)에서 거부되면 코드는 소비되지 않는다."""
+        sid, bad = self.sys_guard(form)
+        if sid is None: return bad
+        def back(text, code=400): return self.render_disk(ip, via, sid, msg(text, True), code)
+        c = form.get("code", "")
+        if not TOTP_RE.fullmatch(c): return back("인증 코드는 6자리 숫자입니다.")
+        r = helper("stepup", ip, via, sid, {"code": c})
+        if not r["ok"]:
+            if r.get("error") == "no_session" or r.get("session_ended"): return self.to_login()
+            return back(err_text(r), 401 if r.get("error") == "stepup_failed" else 400)
+        r = helper(op, ip, via, sid, args); res = r.get("result") if r["ok"] and isinstance(r.get("result"), dict) else {}
+        if JOB_ID.fullmatch(str(res.get("job", ""))): log("디스크 정리 " + args.get("item", "")); return self.redirect("/jobs/" + res["job"])
+        if r["ok"]: log("디스크 보관 설정"); return self.render_disk(ip, via, sid, msg("저장했습니다. " + str(res.get("text", ""))[:600]))
+        e = r.get("error")
+        if e == "no_session": return self.to_login()
+        text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
+        if e == "busy": text = {"maint": "정비 작업이 실행 중입니다. 끝난 뒤 다시 하세요.", "dup": "진행 중인 디스크 정리·Golden 작업이 있습니다. 끝난 뒤 다시 하세요."}.get(r.get("why"), "다른 작업이 실행 중입니다. 끝난 뒤 다시 하세요.")
+        if e == "confirm_mismatch": text = "확인 문구를 «" + (r["want"] if isinstance(r.get("want"), str) and len(r["want"]) <= 40 else "") + "» 으로 정확히 입력하세요."
+        if e == "rejected": text = "도구가 값을 거부했습니다(범위를 확인하세요). 아무것도 바꾸지 않았습니다."
+        back(text, 409 if e in ("busy", "changed", "wrong_state") else 400 if e in ("bad_request", "confirm_mismatch", "stepup_required", "rejected") else 502)
+
+    def disk_clean(self, ip, via, form):
+        it, fp, cf = form.get("item", ""), form.get("fp", ""), form.get("confirm", "")
+        if it not in DISK_ITEMS or not DISK_FP.fullmatch(fp) or len(cf) > 40:
+            sid, bad = self.sys_guard(form)
+            return bad if sid is None else self.render_disk(ip, via, sid, msg("요청 형식이 올바르지 않습니다. 화면을 새로 열어 다시 하세요.", True), 400)
+        self.disk_do(ip, via, form, "disk.clean", dict({"item": it, "fp": fp}, **({"confirm": cf} if cf else {})))
+
+    def disk_settings(self, ip, via, form):
+        k, v, cf = form.get("key", ""), form.get("value", "").strip(), form.get("confirm", "")
+        if k not in ("backup_days", "archives_keep") or not re.fullmatch(r"[0-9]{1,4}", v) or len(cf) > 20:
+            sid, bad = self.sys_guard(form)
+            return bad if sid is None else self.render_disk(ip, via, sid, msg("값은 숫자로 입력하세요.", True), 400)
+        self.disk_do(ip, via, form, "disk.settings", dict({"key": k, "value": v}, **({"confirm": cf} if cf else {})))
 
     # 서비스 탭: 서비스 표·계획·적용·킷 업데이트 확인. 새 로직 없이 도우미 op 만 부른다
     def render_service(self, ip, via, sid, note="", plan=None, kit=None, code=200):

@@ -71,6 +71,10 @@ GEO_MODE_RE, GEO_CC_RE, GEO_CCS_RE = re.compile(r"world|kr|kr\+"), re.compile(r"
 GEO_DK = "docker_read"      # CLI status·plan 의 «docker 게시 포트를 읽었는가» 키
 GEO_IP_RE, GEO_SRV_CONFIRM, GEO_SRV_TMO = re.compile(r"[0-9A-Fa-f:.]{2,45}"), "서버 전체 제한", "300"      # 서버 전체(B) 접속 지역: «SSH 로 접속할 내 IP» 모양 · 좁힐 때 입력할 확인 문구 · 웹 기본 확정 제한 시간(초, CLI 기본 120 보다 길다 — TOTP 코드 구간)
 GEO_CIDR_RE, GEO_TIMEOUT = re.compile(r"[0-9A-Fa-f:.]{2,45}(?:/[0-9]{1,3})?"), 1800      # 예외 IP·대역 모양(ipaddress 로 한 번 더 검사) · 대역 목록 갱신 job 제한
+DISK_ITEMS = ("images", "canary", "buildcache", "backups", "archives")      # <pfx>-disk-clean 항목(1.9.9)
+DISK_ITEM_RE, DISK_FP_RE, DISK_CONFIRM_RE = re.compile("|".join(DISK_ITEMS)), re.compile(r"[0-9a-f]{16}"), re.compile(r"(?:백업|아카이브) [0-9]{1,6}개 삭제")
+DISK_SET = {"backup_days": "backup-days", "archives_keep": "archives-keep"}       # 화면 설정 키 → CLI set 키
+DISK_REDUCE_CONFIRM, DISK_TTL, DISK_TIMEOUT = "보관 줄이기", 20, 3 * 3600         # 보관 값을 줄일 때 입력할 문구 · 현황 캐시(초) · 정리 job 제한
 KIT_VER_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:[-+][A-Za-z0-9.]{1,20})?")
 SVC_CTR = re.compile(r"  컨테이너 (\S+): (\S+) \(상태 ([a-z]{1,16})\)")       # service-update show_state 의 줄(코드에서 확인한 형식 — 실제 출력은 VM 에서 검증)
 SVC_DRIFT = re.compile(r"  ! compose 가 가리키는 이미지: (\S+)  ← 실행 중인 것과 다름\(적용하면 바뀝니다\)")
@@ -116,7 +120,7 @@ MSGS = {
     "geo_pending": "서버 전체 제한이 확정 대기 중입니다. 확정하거나 되돌린 뒤에 다시 하세요",
     "geo_cli_only": "ADMIN_CIDRS(외부 관리자 대역)가 비어 있어 웹에서는 서버 전체 제한을 켤 수 없습니다. 서버에서 CLI 로 하세요(--console-ok)",
     "geo_confirm": "확인 문구가 맞지 않습니다",
-    "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다", "no_backup": "최근 백업 기록이 없거나 마지막 백업이 성공이 아니어서 시작하지 않았습니다",
+    "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다", "changed": "계획 이후 상태가 바뀌었습니다(아무것도 지우지 않았습니다)", "no_backup": "최근 백업 기록이 없거나 마지막 백업이 성공이 아니어서 시작하지 않았습니다",
 }
 
 def clock():
@@ -629,6 +633,9 @@ class Core:
                 if op.startswith("geo."):         # 접속 지역 대역 목록 갱신도 한 번에 하나, 대기열 없음
                     if any(x["op"].startswith("geo.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
                     if self.running is not None: raise OpError("busy", why="queue")
+                if op.startswith("disk."):        # 디스크 정리도 한 번에 하나, 대기열 없음(Golden·서비스 작업이 돌고 있으면 시작하지 않는다)
+                    if any(x["op"].startswith("disk.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
+                    if self.running is not None: raise OpError("busy", why="queue")
                 if op.startswith("service."):     # 서비스 업데이트도 한 번에 하나, 대기열 없음(다른 job 이 돌고 있어도 줄 세우지 않는다)
                     if any(x["op"].startswith("service.") and x["state"] in ("queued", "running") for x in self.jobs.values()): raise OpError("busy", why="dup")
                     if self.running is not None: raise OpError("busy", why="queue")
@@ -685,7 +692,8 @@ class Core:
             j["argv"] = None        # member.add 의 이메일이 담겨 있다
             if j["cleanup"]: shutil.rmtree(j["cleanup"], ignore_errors=True)       # 정지 사유 임시 파일
             self.mcache = self.lccache = None      # 새 회원·바뀐 상태가 목록에 바로 보이게
-            if j["op"].startswith("golden."): self._rdrop("gcheck", "update")
+            if j["op"].startswith("golden."): self._rdrop("gcheck", "update", "disk")
+            if j["op"].startswith("disk."): self._rdrop("disk", "gcheck")
             if j["op"].startswith("service."):      # 서비스 점검·상태 캐시를 버려 끝난 결과가 바로 보이게
                 with self.rlock: self.rcache = {k: v for k, v in self.rcache.items() if not str(k).startswith(("scheck:", "collect"))}
             self.running = None
@@ -1771,6 +1779,72 @@ class Core:
         self._tool_ok(self.cfg.geo); sv = self._geo_server_status()
         if sv["pending"] or not (sv["mode"] != "world" or sv["table_exists"]): raise OpError("wrong_state")      # 대기 중이면 cancel(step-up 없음), 풀 제한이 없으면 할 일 없음
 
+    # 디스크 정리(1.9.9): 새 로직 없이 <pfx>-disk-clean 을 고정 argv 로 부른다. 화면의 계획 지문(fp)이 도구가 다시 계산한 것과 같을 때만 지운다 ─────────────────
+    def _disk_item(self, d):
+        T, I = self._text, self._int
+        if not isinstance(d, dict): raise ValueError("item")
+        if type(d.get("error")) is str: return {"error": T(d["error"], 300)}
+        if not (type(d.get("fp")) is str and DISK_FP_RE.fullmatch(d["fp"])): raise ValueError("fp")
+        rows = lambda k, f: [f(r) for r in (d.get(k) if isinstance(d.get(k), list) else [])[:300] if isinstance(r, dict) and type(r.get("name")) is str]
+        return {"total_bytes": I(d.get("total_bytes"), 10**16), "free_bytes": I(d.get("free_bytes"), 10**16), "fp": d["fp"],
+                "delete": rows("delete", lambda r: {"name": T(r["name"], 200), "bytes": I(r.get("bytes"), 10**16)}),
+                "protect": rows("protect", lambda r: {"name": T(r["name"], 200), "why": T(r["why"], 120) if type(r.get("why")) is str else ""}),
+                "refuse": T(d["refuse"], 300) if type(d.get("refuse")) is str else None, "note": T(d["note"], 300) if type(d.get("note")) is str else None,
+                "confirm": d["confirm"] if type(d.get("confirm")) is str and DISK_CONFIRM_RE.fullmatch(d["confirm"]) else None}
+
+    def _disk_status(self):
+        def run():
+            d = self._json_tool(self.cfg.disk_clean, ["status", "--json"], 600)
+            if not (isinstance(d, dict) and d.get("version") == 1 and isinstance(d.get("items"), dict)): raise OpError("tool_failed")
+            try: items = {n: self._disk_item(d["items"].get(n)) for n in DISK_ITEMS}
+            except ValueError: raise OpError("tool_failed")
+            st, dk = d.get("settings") if isinstance(d.get("settings"), dict) else {}, d.get("disk") if isinstance(d.get("disk"), dict) else {}
+            return {"items": items, "maint_busy": d.get("maint_busy") is True, "disk": {"free": self._int(dk.get("free"), 10**16), "total": self._int(dk.get("total"), 10**16)} if dk else None,
+                    "min_free_gb": self._int(d.get("min_free_gb"), 10**6), "keep_storage_gb": self._int(d.get("keep_storage_gb"), 10**6), "keep_images": self._int(d.get("keep_images"), 100),
+                    "settings": {k: self._int(st.get(k), 10**4) for k in DISK_SET}}
+        return self._rc("disk", DISK_TTL, run)
+
+    def op_disk_status(self, ctx, a):
+        """현황(읽기 전용) + 최근 디스크 정리 job(최대 6)·진행 중 Golden 작업 여부. 도구가 실패해도 job 목록은 보인다."""
+        try: data = self._disk_status()
+        except OpError: data = None
+        self.jobs_gc()
+        with self.lock:
+            js = [j for j in self.jobs.values() if j["op"].startswith("disk.")][-6:]
+            return {"data": data, "jobs": [{"job": j["id"], "op": j["op"], "item": j.get("item"), "state": j["state"], "rc": j["rc"], "why": j["why"], "finished": self._iso(j["finished"])} for j in reversed(js)],
+                    "maint_busy": self._maint_busy(), "other_active": self.running is not None}
+
+    def gate_disk_clean(self, a):
+        """step-up 소비 앞: 도구·정비 락·진행 중 작업 → 도구가 지금 다시 계산한 계획의 지문이 화면의 것과 같은지 → 거부 사유·지울 것 → (backups·archives) 확인 문구"""
+        self._tool_ok(self.cfg.disk_clean)
+        if self._maint_busy(): raise OpError("busy", why="maint")
+        with self.lock:
+            if any(j["op"].startswith(("disk.", "golden.")) and j["state"] in ("queued", "running") for j in self.jobs.values()): raise OpError("busy", why="dup")
+            if self.running is not None: raise OpError("busy", why="queue")
+        try: p = self._disk_item(self._json_tool(self.cfg.disk_clean, ["plan", a["item"], "--json"], 600))
+        except ValueError: raise OpError("tool_failed")
+        if p.get("error") or p["fp"] != a["fp"]: raise OpError("changed")
+        if p["refuse"] or not p["delete"]: raise OpError("wrong_state")
+        if a["item"] in ("backups", "archives") and (p["confirm"] is None or a.get("confirm") != p["confirm"]): raise OpError("confirm_mismatch", want=p["confirm"])
+
+    def op_disk_clean(self, ctx, a):
+        it = a["item"]; self._rdrop("disk")
+        return self._enqueue(ctx, "disk.clean", "disk", None, [self.cfg.disk_clean, "run", it, "--yes", "--expect", a["fp"]], {"item": it}, extra={"timeout": DISK_TIMEOUT, "item": it})
+
+    def gate_disk_settings(self, a):
+        """값을 줄이면 확인 문구가 필요하다(현재 값은 현황에서). 범위 검사는 도구가 한다(거부되면 rejected)."""
+        self._tool_ok(self.cfg.disk_clean)
+        if self._maint_busy(): raise OpError("busy", why="maint")
+        self._rdrop("disk"); cur = self._disk_status()["settings"].get(a["key"])
+        if (cur is None or int(a["value"]) < cur) and a.get("confirm") != DISK_REDUCE_CONFIRM: raise OpError("confirm_mismatch", want=DISK_REDUCE_CONFIRM)
+
+    def op_disk_settings(self, ctx, a):
+        rc, out, err = self._tool(self.cfg.disk_clean, ["set", DISK_SET[a["key"]], a["value"]], 120)
+        self._rdrop("disk")
+        if rc == 2: raise OpError("rejected", detail=self._text(err, 300))
+        if rc != 0: raise OpError("tool_failed", detail=self._text(out + "\n" + err, 300))
+        return {"text": self._text(out, 600)}
+
     def op_kit_check(self, ctx, a):
         """<pfx>-update --check(읽기 전용). 네트워크 실패·조회 불가는 오류가 아니라 state=unknown(«확인 못 함»)."""
         self._tool_ok(self.cfg.kit_update)
@@ -1914,6 +1988,10 @@ def register_builtin(ops):
     ops["geo.server.confirm"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["confirm", "server"]), {"ssh_ok": Arg(str, re.compile(r"1"))}, stepup=True, heavy=True, check=lambda c, a: c.gate_geo_server_confirm(a))
     ops["geo.server.cancel"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["rollback", "server"]), check=lambda c, a: c.gate_geo_server_cancel(a))
     ops["geo.server.rollback"] = OpSpec(lambda c, x, a: c._geo_srv_simple(["rollback", "server"]), stepup=True, heavy=True, check=lambda c, a: c.gate_geo_server_rollback(a))
+    ops["disk.status"] = OpSpec(lambda c, x, a: c.op_disk_status(x, a), event="view")
+    ops["disk.clean"] = OpSpec(lambda c, x, a: c.op_disk_clean(x, a), {"item": Arg(str, DISK_ITEM_RE), "fp": Arg(str, DISK_FP_RE), "confirm": Arg(str, required=False)}, stepup=True, check=lambda c, a: c.gate_disk_clean(a))
+    ops["disk.settings"] = OpSpec(lambda c, x, a: c.op_disk_settings(x, a), {"key": Arg(str, re.compile("|".join(DISK_SET))), "value": Arg(str, re.compile(r"[0-9]{1,4}")), "confirm": Arg(str, required=False)},
+                                  stepup=True, heavy=True, check=lambda c, a: c.gate_disk_settings(a))
     ops["kit.check"] = OpSpec(lambda c, x, a: c.op_kit_check(x, a), heavy=True, event="view")
     ops["job.status"] = OpSpec(lambda c, x, a: c.op_job_status(x, a), {"job": Arg(str, JOB_RE)}, event="view")
     ops["job.secret"] = OpSpec(lambda c, x, a: c.op_job_secret(x, a), {"job": Arg(str, JOB_RE)}, event=None)
@@ -2038,6 +2116,7 @@ def parse_args(argv):
     ap.add_argument("--service-update", default="/usr/local/sbin/@@PFX@@-service-update", help="compose 서비스 업데이트 도구(점검·계획·적용)")
     ap.add_argument("--geo", default="/usr/local/sbin/@@PFX@@-geo", help="접속 지역(웹/Caddy) 도구 — 웹은 status·plan·set·allow·unallow·exempt·unexempt·refresh 만 부른다")
     ap.add_argument("--geo-server-state", default="/var/lib/@@PFX@@/geo-server/pending.json", help="서버 전체 접속 지역의 확정 대기 상태 파일(geo 도구가 쓴다) — 남은 시간(deadline)을 읽기 전용으로만 읽는다")
+    ap.add_argument("--disk-clean", default="/usr/local/sbin/@@PFX@@-disk-clean", help="디스크 정리 도구(1.9.9) — 웹은 status --json · plan <항목> --json · run <항목> --yes --expect <지문> · set 만 부른다")
     ap.add_argument("--kit-update", default="/usr/local/sbin/@@PFX@@-update", help="킷 업데이트 도구 — 웹은 --check 만 부른다")
     ap.add_argument("--service-backup-path", default="/var/backups", help="서비스 적용 전 디스크 여유를 재는 두 번째 경로(백업이 쌓이는 곳)")
     ap.add_argument("--service-min-free-gb", type=int, default=10, help="서비스 적용에 필요한 최소 여유(GiB) — 이미지 저장소와 백업 경로 각각")

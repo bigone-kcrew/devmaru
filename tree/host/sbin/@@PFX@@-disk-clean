@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+# @@PFX@@-disk-clean (root) — 디스크 정리(1.9.9). 파이썬 표준 라이브러리만. 자세한 내용: docs/OPERATIONS.md «디스크 정리»
+#   @@PFX@@-disk-clean status [--json]                    항목별 용량·정리 가능량·보호 항목과 이유(읽기 전용)
+#   @@PFX@@-disk-clean plan <항목> [--days N|--keep N] [--json]   지울 목록·확보 용량·계획 지문(읽기 전용)
+#   @@PFX@@-disk-clean run <항목> [--yes] [--expect <지문>]       정비 락을 잡고 계획과 «정확히 같은» 항목만 지운다
+#   @@PFX@@-disk-clean set backup-days|archives-keep <N> [--plan]   보관 설정(site.env) — 줄이면 다음 정리 때 더 많이 지워진다
+# 항목: images(구 Golden 이미지·dangling) · canary(남은 canary 컨테이너·데이터) · buildcache(빌드 캐시) · backups(보관 초과 DR 스냅샷) · archives(이미지 아카이브·이관 묶음)
+# 보호(우회 옵션 없음): 현재 stable · 직전 stable(last-promote.json 의 이전 포인터와 바로 아래 버전) · 컨테이너(멈춘 것 포함)가 쓰는 이미지 · 승격 전 RC ·
+#   진행 중·승격 대기 canary · RC 빌드 중/승격 대기면 빌드 캐시 거부 · 최신 DR 스냅샷 3개 · 최신 아카이브 N개. 일괄 prune 명령은 쓰지 않는다(이미지는 태그·ID 를 지정한 docker image rm).
+# run 은 계획을 다시 계산해 --expect(또는 확인 직전에 보여 준 계획)와 지문이 다르면 아무것도 지우지 않는다. 하나라도 실패하면 그 자리에서 멈춘다.
+# 출력: run 은 집계만 낸다. 지운 이름·결과는 /var/lib/@@PFX@@/disk-clean/run-*.log(root 0600)에 남는다. 이관 묶음은 이름·크기만 보고 열지 않는다.
+# 종료 코드: 0 성공(할 일 없음 포함) · 1 실패(도중 실패 포함) · 2 사용법·검증 거부 · 3 상태가 바뀌었거나 보호 조건으로 거부(아무것도 지우지 않음) · 75 다른 정비 작업 실행 중
+import sys; sys.dont_write_bytecode = True
+import fcntl, glob, hashlib, importlib.machinery, importlib.util, json, os, re, shutil, subprocess, time
+
+PFX, PFX_UP = "@@PFX@@", "@@PFX_UP@@"
+ITEMS = ("images", "canary", "buildcache", "backups", "archives")
+GOLDEN_REPO = f"{PFX}-dev"
+POINTER = f"/opt/{PFX}/config/dev-container.env"
+GU = f"/var/lib/{PFX}/golden-update"                       # golden-update-all 의 state.json(이어서 할 RC) · last-promote.json(되돌리기 기록)
+CANARY = f"/srv/{PFX}/canary"
+IMG_ARCH = f"/srv/{PFX}/backups/docker-images"            # <접두어>-image-archive-create 출력
+MIG_DIR = f"/srv/{PFX}/backups"                           # <접두어>-migrate export 기본 출력(migrate-<접두어>-<호스트>-<날짜>.mig)
+SITE_ENV = f"/etc/{PFX}/site.env"
+LOGDIR = f"/var/lib/{PFX}/disk-clean"
+BR = f"/usr/local/sbin/{PFX}-backup-retention"           # 보관 일수·최소 3개 규칙은 이 도구의 것을 그대로 쓴다
+MAINT_LOCK = os.environ.get(f"{PFX_UP}_MAINT_LOCK") or f"/run/{PFX}-maintenance.lock"
+HELD = f"{PFX_UP}_MAINT_HELD"
+DOCKER_ROOT = "/var/lib/docker"
+MIN_FREE_GB = 60          # 빌드 캐시 정리가 필요한 기준 — Golden RC·원클릭 업데이트의 디스크 기준(docs/GOLDEN.md)과 같다
+KEEP_STORAGE_GB = 10      # 빌드 캐시 보관량(docker builder prune --keep-storage) — 킷에 기존 값이 없어 정한 기본값
+KEEP_IMAGES = 2           # 현재·직전 stable 말고 더 남길 Golden 버전 수
+CANARY_KEEP = 2           # canary 데이터 보존 버전 수 — @@PFX@@-golden-canary 의 AI_CANARY_KEEP 기본값과 같다
+ARCH_KEY, ARCH_DEFAULT, ARCH_MIN, ARCH_MAX = "DISK_ARCHIVES_KEEP", 2, 1, 100
+KEEP_LAST = 3             # backup-retention 의 KEEP_LAST 와 같다(모듈에서 다시 읽는다)
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+VER = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
+_LK = None
+
+
+class Fail(Exception): pass      # rc 1
+class Reject(Exception): pass    # rc 2
+class Changed(Exception): pass   # rc 3
+
+
+def out(s=""): print(s, flush=True)
+def vkey(v): return tuple(int(x) for x in v.split("."))
+def gib(b): return "-" if b is None else "%.1f GiB" % (b / 2 ** 30)
+
+
+def sh(*a, timeout=600):
+    try: r = subprocess.run(list(a), env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/", timeout=timeout)
+    except OSError: raise Fail(f"{a[0]} 을 실행할 수 없습니다")
+    except subprocess.TimeoutExpired: raise Fail(f"{a[0]} {a[1] if len(a) > 1 else ''} 이 시간 안에 끝나지 않았습니다")
+    if r.returncode != 0:
+        last = (r.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1][-200:]
+        raise Fail(f"{a[0]} {a[1] if len(a) > 1 else ''} 실패(rc={r.returncode}){': ' + last if last else ''}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def docker(*a, timeout=600): return sh("docker", *a, timeout=timeout)
+
+
+def human_bytes(s):
+    """docker 의 사람용 크기(12.3GB · 512kB · 0B) → 바이트. 모르면 None"""
+    m = re.match(r"\s*([0-9.]+)\s*([kKMGTP]?i?B)", s or "")
+    if not m: return None
+    u = {"B": 0, "kB": 1, "KB": 1, "KiB": 1, "MB": 2, "MiB": 2, "GB": 3, "GiB": 3, "TB": 4, "TiB": 4, "PB": 5}.get(m[2])
+    return None if u is None else int(float(m[1]) * 1000 ** u) if "i" not in m[2] else int(float(m[1]) * 1024 ** u)
+
+
+def jload(path):
+    try:
+        with open(path, encoding="utf-8") as fh: d = json.load(fh)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError): return None
+
+
+def pointer():
+    try:
+        for ln in open(POINTER, encoding="utf-8"):
+            if ln.startswith("GOLDEN_IMAGE="): return ln.strip().split("=", 1)[1].strip("'\"")
+    except OSError: pass
+    return ""
+
+
+def maint_busy():
+    try: fd = os.open(MAINT_LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError: return False
+    except OSError: return True
+    try: fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB); return False
+    except OSError: return True
+    finally: os.close(fd)
+
+
+def lock():
+    """정비 락 — @@PFX@@-maint-lib.sh 와 같은 파일·규칙(재진입 환경변수 포함). 이미 잡혀 있으면 75"""
+    global _LK
+    if os.environ.get(HELD): return
+    _LK = open(MAINT_LOCK, "a+")
+    try: fcntl.flock(_LK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        _LK.seek(0); h = _LK.read(200).split("\n")[0]
+        print("실패: 다른 정비 작업이 실행 중이라 디스크 정리를 시작하지 않습니다" + (" — 실행 중: " + h if h else ""), file=sys.stderr); sys.exit(75)
+    _LK.seek(0); _LK.truncate(); _LK.write("disk-clean pid=%d since=%s\n" % (os.getpid(), time.strftime("%Y-%m-%dT%H:%M:%S%z"))); _LK.flush()
+    os.environ[HELD] = "disk-clean"
+
+
+def br():
+    """backup-retention 을 모듈로 읽는다(main 은 돌지 않는다)"""
+    ld = importlib.machinery.SourceFileLoader("backup_retention", BR)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("backup_retention", ld)); ld.exec_module(m)
+    return m
+
+
+def read_site():
+    d = {}
+    try:
+        for line in open(SITE_ENV, encoding="utf-8"):
+            k, s, v = line.strip().partition("=")
+            if s and re.fullmatch(r"[A-Z_][A-Z0-9_]*", k): d[k] = v.strip().strip("'\"")
+    except OSError: pass
+    return d
+
+
+def parse_keep(v):
+    if not re.fullmatch(r"[0-9]{1,3}", v or "") or not ARCH_MIN <= int(v) <= ARCH_MAX:
+        raise Reject(f"아카이브 보관 개수는 {ARCH_MIN}~{ARCH_MAX} 의 숫자여야 합니다(입력: {(v or '')[:20]!r})")
+    return int(v)
+
+
+def arch_keep():
+    v = read_site().get(ARCH_KEY)
+    return (parse_keep(v), "site.env") if v else (ARCH_DEFAULT, "기본값")
+
+
+def item(name, total=None, delete=(), protect=(), refuse=None, note=None, confirm=False):
+    """계획 한 개. 지문 = 거부 사유 + 지울 항목의 키(이름·ID·크기 등)를 정렬해 sha256 앞 16자 — run 은 이것이 같을 때만 지운다"""
+    keys = sorted(d["key"] for d in delete)
+    fp = hashlib.sha256(json.dumps([name, refuse, keys], ensure_ascii=False).encode()).hexdigest()[:16]
+    free = sum(d["bytes"] or 0 for d in delete) if delete else 0
+    unit = {"backups": "백업", "archives": "아카이브"}.get(name)
+    return {"item": name, "total_bytes": total, "free_bytes": None if name == "backups" else free, "delete": list(delete), "protect": list(protect), "refuse": refuse, "note": note, "fp": fp,
+            "confirm": f"{unit} {len(delete)}개 삭제" if unit and delete and not refuse else None}
+
+
+# ---------- images ----------
+def golden_state():
+    """-> (stable 태그, stable 버전 or None, 이어서 할 원클릭 상태 or None, 되돌리기 이전 포인터 or None)"""
+    ptr = pointer(); ver = ptr.split(":", 1)[1] if ptr.startswith(GOLDEN_REPO + ":") else ""
+    sv = ver if VER.fullmatch(ver) else None
+    st = jload(os.path.join(GU, "state.json")); rec = jload(os.path.join(GU, "last-promote.json"))
+    pend = st if st and sv and st.get("stable") == sv else None
+    prev = rec.get("from") if rec and isinstance(rec.get("from"), str) else None
+    return ptr, sv, pend, prev
+
+
+def container_images():
+    ids = docker("ps", "-aq", "--no-trunc").split()
+    return set(docker("inspect", "--format", "{{.Image}}", *ids).split()) if ids else set()
+
+
+def plan_images():
+    ptr, sv, pend, prev = golden_state()
+    rows = [l.split("\t") for l in docker("image", "ls", "--no-trunc", "--format", "{{.ID}}\t{{.Repository}}\t{{.Tag}}").splitlines() if l.count("\t") == 2]
+    ids = sorted({r[0] for r in rows})
+    size = {}
+    if ids:
+        for l in docker("image", "inspect", "--format", "{{.Id}} {{.Size}}", *ids).splitlines():
+            p = l.split()
+            if len(p) == 2 and p[1].isdigit(): size[p[0]] = int(p[1])
+    used = container_images()
+    tags_of = {}
+    for i, repo, tag in rows:
+        if tag != "<none>": tags_of.setdefault(i, set()).add(f"{repo}:{tag}")
+    golden = [(i, tag) for i, repo, tag in rows if repo == GOLDEN_REPO and tag != "<none>"]
+    prot, keep_ids, cand = {}, set(), []          # prot: 태그 → 이유
+    def pr(tag, why): prot.setdefault(tag, why)
+    stables = sorted((t for _, t in golden if VER.fullmatch(t)), key=vkey, reverse=True)
+    for i, t in golden:
+        ref = f"{GOLDEN_REPO}:{t}"; m = re.fullmatch(r"([0-9.]+)-rc([0-9]+)", t)
+        if ref == ptr: pr(t, "현재 stable(포인터)")
+        elif ref == prev: pr(t, "직전 stable(되돌리기 기록)")
+        elif m and VER.fullmatch(m[1]) and (not sv or vkey(m[1]) > vkey(sv)): pr(t, "승격 전 RC(진행 중이거나 승격 대기)")
+        elif pend and ref == pend.get("rc"): pr(t, "원클릭 업데이트가 이어서 쓸 RC")
+        elif not VER.fullmatch(t) and not m: pr(t, "형식 밖 태그(손대지 않음)")
+    if sv:
+        below = [t for t in stables if vkey(t) < vkey(sv)]
+        if below: pr(below[0], "직전 stable(바로 아래 버전)")
+    n = 0
+    for t in stables:
+        if t in prot: continue
+        if n < KEEP_IMAGES: pr(t, f"보관(현재·직전 말고 최근 {KEEP_IMAGES}개)"); n += 1
+    for i, t in golden:
+        if t in prot: keep_ids.add(i)
+    for i, t in golden:
+        if t in prot: continue
+        if i in used: pr(t, "컨테이너가 쓰는 이미지")
+        elif i in keep_ids: pr(t, "보호 이미지와 같은 이미지(태그만 다름)")
+        else: cand.append((i, f"{GOLDEN_REPO}:{t}"))
+    dangling = [i for i, repo, tag in rows if tag == "<none>" and i not in tags_of]
+    protect = [{"name": f"{GOLDEN_REPO}:{t}", "why": w} for t, w in sorted(prot.items())]
+    delete, gone = [], {}
+    for i, ref in cand: gone.setdefault(i, set()).add(ref)
+    for i, ref in cand:      # 같은 ID 의 태그가 모두 지워질 때만 용량이 나온다 — 마지막 태그에 크기를 붙인다
+        last = sorted(gone[i])[-1] == ref and gone[i] >= tags_of.get(i, set())
+        delete.append({"kind": "tag", "name": ref, "id": i, "bytes": size.get(i) if last else 0, "key": f"tag|{ref}|{i}"})
+    nd = 0
+    for i in sorted(set(dangling)):
+        if i in used: nd += 1; continue
+        delete.append({"kind": "dangling", "name": "<none> " + i[7:19], "id": i, "bytes": size.get(i), "key": f"dangling|{i}"})
+    if nd: protect.append({"name": f"dangling {nd}개", "why": "컨테이너가 쓰는 이미지"})
+    total = sum(size.get(i, 0) for i in {i for i, _ in golden} | set(dangling))
+    note = None if ptr else "포인터(dev-container.env)를 읽지 못했습니다"
+    if not sv: return item("images", total, (), protect, "현재 stable 버전을 알 수 없어 정리하지 않습니다(포인터 확인)", note)
+    return item("images", total, delete, protect, note=note)
+
+
+# ---------- canary ----------
+def plan_canary():
+    _, sv, pend, _ = golden_state()
+    if not sv: return item("canary", None, (), (), "현재 stable 버전을 알 수 없어 정리하지 않습니다(포인터 확인)")
+    held = {sv}
+    if pend and isinstance(pend.get("ver"), str): held.add(pend["ver"])
+    def guard(v):
+        if v in held and v != sv: return "원클릭 업데이트가 이어서 쓸 RC 의 canary"
+        if vkey(v) > vkey(sv): return "승격 전 RC 의 canary(진행 중이거나 승격 대기)"
+    ctr = []
+    for l in docker("ps", "-a", "--size", "--format", "{{.Names}}\t{{.Size}}").splitlines():
+        nm, _, sz = l.partition("\t"); m = re.fullmatch(r"canary-([0-9.]+)-[ab]", nm)
+        if m and VER.fullmatch(m[1]): ctr.append((nm, m[1], human_bytes(sz)))
+    vers = []
+    for d in sorted(glob.glob(os.path.join(CANARY, "*"))):
+        v = os.path.basename(d)
+        if VER.fullmatch(v) and os.path.isdir(d) and not os.path.islink(d): vers.append(v)
+    keep = set(sorted(vers, key=vkey, reverse=True)[:CANARY_KEEP]) | {sv}
+    delete, protect, total = [], [], 0
+    for nm, v, b in ctr:
+        total += b or 0; g = guard(v)
+        if g: protect.append({"name": nm, "why": g})
+        else: delete.append({"kind": "container", "name": nm, "bytes": b, "key": f"container|{nm}"})
+    for v in vers:
+        d = os.path.join(CANARY, v); b = du(d); total += b; g = guard(v)
+        if g: protect.append({"name": f"canary/{v}", "why": g})
+        elif v in keep: protect.append({"name": f"canary/{v}", "why": f"최근 {CANARY_KEEP}개 버전 데이터 보존(golden-canary 규칙)"})
+        else: delete.append({"kind": "data", "name": f"canary/{v}", "path": d, "bytes": b, "key": f"data|{v}"})
+    return item("canary", total, delete, protect)
+
+
+def du(path):
+    """심볼릭 링크를 따라가지 않고, 다른 파일 시스템으로 넘어가지 않는 크기 합"""
+    tot, dev = 0, os.lstat(path).st_dev
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [x for x in dirs if os.lstat(os.path.join(root, x)).st_dev == dev]
+        for f in files:
+            try: tot += os.lstat(os.path.join(root, f)).st_size
+            except OSError: pass
+    return tot
+
+
+# ---------- buildcache ----------
+def plan_buildcache(held=False):
+    _, sv, pend, _ = golden_state()
+    size = None
+    for l in docker("system", "df", "--format", "{{.Type}}\t{{.Size}}\t{{.Reclaimable}}").splitlines():
+        p = l.split("\t")
+        if p[0] == "Build Cache" and len(p) == 3: size = human_bytes(p[1])
+    rc_up = []
+    if sv:
+        for t in docker("image", "ls", GOLDEN_REPO, "--format", "{{.Tag}}").split():
+            m = re.fullmatch(r"([0-9.]+)-rc[0-9]+", t)
+            if m and VER.fullmatch(m[1]) and vkey(m[1]) > vkey(sv): rc_up.append(t)
+    refuse = (None if held or not maint_busy() else "정비 작업이 실행 중입니다(RC 빌드 중일 수 있음) — 끝난 뒤 정리합니다")
+    refuse = refuse or ("현재 stable 버전을 알 수 없어 정리하지 않습니다(포인터 확인)" if not sv else None)
+    refuse = refuse or ("RC 검증은 끝났고 승격 전입니다(원클릭 업데이트가 이어서 할 RC %s) — 승격한 뒤 정리합니다" % (pend.get("rc") or pend.get("ver")) if pend else None)
+    refuse = refuse or ("승격 전 RC 가 있습니다(%s) — 승격하거나 RC 를 정리한 뒤 정리합니다" % ", ".join(rc_up[:3]) if rc_up else None)
+    try: free = shutil.disk_usage(DOCKER_ROOT).free
+    except OSError: free = None
+    keep = KEEP_STORAGE_GB * 10 ** 9
+    if refuse: return item("buildcache", size, (), (), refuse)
+    if free is not None and free >= MIN_FREE_GB * 2 ** 30:
+        return item("buildcache", size, (), (), note=f"디스크 여유 {gib(free)} ≥ 기준 {MIN_FREE_GB} GiB — 정리할 필요가 없습니다(릴리스 사이에 빌드 캐시를 비우면 다음 RC 빌드가 느려집니다)")
+    if size is None or size <= keep:
+        return item("buildcache", size, (), (), note=f"빌드 캐시가 보관량 {KEEP_STORAGE_GB} GB 이하입니다")
+    return item("buildcache", size, [{"kind": "buildcache", "name": f"빌드 캐시 중 {KEEP_STORAGE_GB} GB 를 넘는 오래된 부분", "bytes": size - keep, "key": f"buildcache|keep={KEEP_STORAGE_GB}GB"}], (),
+                note=f"디스크 여유 {gib(free)} < 기준 {MIN_FREE_GB} GiB")
+
+
+# ---------- backups ----------
+def plan_backups(days=None):
+    b = br(); d = days if days is not None else b.current_days()[0]
+    try: b.need_repo(); snaps = b.snapshots(); text = b.restic(b.forget_args(d, ["--dry-run", "--json"]))
+    except b.Fail as e: raise Fail(str(e))
+    try: groups = json.loads(text[text.index("["):])
+    except ValueError: raise Fail("restic forget --dry-run 결과를 해석하지 못했습니다")
+    rm = {s.get("id") for g in groups for s in (g.get("remove") or [])}
+    snaps = sorted(snaps, key=lambda s: str(s.get("time", "")), reverse=True)
+    newest = {s.get("id") for s in snaps[:b.KEEP_LAST]}
+    sid = lambda s: (s.get("short_id") or str(s.get("id", ""))[:8]) + " " + str(s.get("time", ""))[:10]
+    delete, protect = [], []
+    for i, s in enumerate(snaps):
+        if i == 0: protect.append({"name": sid(s), "why": "가장 최근 백업"})
+        elif s.get("id") in newest: protect.append({"name": sid(s), "why": f"최소 {b.KEEP_LAST}개 보존"})
+        elif s.get("id") in rm: delete.append({"kind": "snapshot", "name": sid(s), "id": s["id"], "bytes": None, "key": f"snapshot|{s['id']}"})
+        else: protect.append({"name": sid(s), "why": f"보관 기간({d}일) 안"})
+    return item("backups", None, delete, protect, note=f"보관 {d}일 · 태그 {b.TAG} 만 · 외부(Drive 등) 복사본은 건드리지 않음 · 확보 용량은 restic 이 미리 알려 주지 않습니다")
+
+
+# ---------- archives ----------
+def files(pattern, by):
+    r = []
+    for p in glob.glob(pattern):
+        st = os.lstat(p)
+        if os.path.isfile(p) and not os.path.islink(p): r.append((p, st))
+    return sorted(r, key=by, reverse=True)
+
+
+def plan_archives(keep=None):
+    n = keep if keep is not None else arch_keep()[0]
+    delete, protect, total = [], [], 0
+    groups = (("이미지 아카이브", files(os.path.join(IMG_ARCH, f"{PFX_UP}-GOLDEN-IMAGES-*.tar.zst"), lambda x: os.path.basename(x[0])), (".sha256", ".images.txt")),
+              ("이관 묶음", files(os.path.join(MIG_DIR, f"migrate-{PFX}-*.mig"), lambda x: (x[1].st_mtime_ns, x[0])), ()))
+    for label, fl, extra in groups:      # 이름·크기·시각만 본다(lstat). 파일을 열지 않는다
+        for k, (p, st) in enumerate(fl):
+            comp = [(p + e, os.lstat(p + e)) for e in extra if os.path.isfile(p + e) and not os.path.islink(p + e)]
+            b = st.st_size + sum(c.st_size for _, c in comp); total += b
+            if k < n: protect.append({"name": os.path.basename(p), "why": f"{label} 최신 {n}개 보존"}); continue
+            key = "file|" + "|".join("%s:%d:%d:%d" % (q, s.st_ino, s.st_size, s.st_mtime_ns) for q, s in [(p, st)] + comp)
+            delete.append({"kind": "file", "name": os.path.basename(p), "paths": [p] + [q for q, _ in comp], "bytes": b, "key": key})
+    return item("archives", total, delete, protect, note=f"보관 {n}개(종류별)")
+
+
+def plan(name, held=False, days=None, keep=None):
+    if name == "images": p = plan_images()
+    elif name == "canary": p = plan_canary()
+    elif name == "buildcache": return plan_buildcache(held)
+    elif name == "backups": p = plan_backups(days)
+    else: p = plan_archives(keep)
+    if not held and maint_busy() and not p["refuse"]:
+        p = item(name, p["total_bytes"], (), p["protect"], "정비 작업이 실행 중입니다 — 끝난 뒤 정리합니다", p["note"])
+    return p
+
+
+def public(p):
+    """출력용: 내부 키(key·path·paths·id)를 뺀다"""
+    q = dict(p); q["delete"] = [{"name": d["name"], "bytes": d["bytes"]} for d in p["delete"]]
+    return q
+
+
+def settings():
+    s = {"archives_keep": None, "archives_keep_source": None, "backup_days": None, "backup_days_source": None}
+    try: s["archives_keep"], s["archives_keep_source"] = arch_keep()
+    except Reject: s["archives_keep_source"] = "잘못된 값"
+    try: s["backup_days"], s["backup_days_source"] = br().current_days()
+    except Exception: s["backup_days_source"] = "읽지 못함"
+    return s
+
+
+# ---------- 명령 ----------
+def cmd_status(js):
+    res = {}
+    for n in ITEMS:
+        try: res[n] = public(plan(n))
+        except Fail as e: res[n] = {"item": n, "error": str(e)[:300]}
+    try: du_ = shutil.disk_usage(DOCKER_ROOT); disk = {"path": DOCKER_ROOT, "free": du_.free, "total": du_.total}
+    except OSError: disk = None
+    d = {"version": 1, "maint_busy": maint_busy(), "disk": disk, "min_free_gb": MIN_FREE_GB, "keep_storage_gb": KEEP_STORAGE_GB, "keep_images": KEEP_IMAGES, "items": res, "settings": settings()}
+    if js: out(json.dumps(d, ensure_ascii=False)); return 0
+    out(f"디스크: {DOCKER_ROOT} 여유 {gib(disk and disk['free'])} / 전체 {gib(disk and disk['total'])}" + (" · 정비 작업 실행 중" if d["maint_busy"] else ""))
+    for n in ITEMS:
+        p = res[n]
+        if "error" in p: out(f"\n[{n}] 확인 못 함 — {p['error']}"); continue
+        out(f"\n[{n}] 전체 {gib(p['total_bytes'])} · 정리 가능 {len(p['delete'])}개 {gib(p['free_bytes'])}" + (f" · 거부: {p['refuse']}" if p["refuse"] else ""))
+        if p["note"]: out(f"  참고: {p['note']}")
+        for x in p["protect"]: out(f"  보호  {x['name']}  — {x['why']}")
+    out("\n자세한 목록: sudo @@PFX@@-disk-clean plan <항목>")
+    return 0
+
+
+def show_plan(p, names=True):
+    out(f"계획 [{p['item']}] 지문 {p['fp']}")
+    if p["refuse"]: out(f"  거부: {p['refuse']}")
+    if p["note"]: out(f"  참고: {p['note']}")
+    for x in p["protect"]: out(f"  보호  {x['name']}  — {x['why']}")
+    if names:
+        for x in p["delete"]: out(f"  삭제  {x['name']}  {gib(x['bytes']) if x['bytes'] is not None else '(크기 모름)'}")
+    out(f"  지울 것 {len(p['delete'])}개 · 확보 {gib(p['free_bytes']) if p['free_bytes'] is not None else '추정 불가'}")
+
+
+def cmd_plan(name, js, days, keep):
+    p = plan(name, days=days, keep=keep)
+    if js: out(json.dumps(public(p), ensure_ascii=False)); return 0
+    show_plan(p); out("아무것도 지우지 않았습니다(계획만).")
+    if p["delete"] and not p["refuse"]: out(f"지우려면: sudo @@PFX@@-disk-clean run {name} --expect {p['fp']}")
+    return 0
+
+
+def confirm(yes):
+    if yes: return
+    try: ok = input("\n위 항목을 지웁니다. 돌이킬 수 없습니다. 진행할까요? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError: raise Reject("확인 입력을 받을 수 없습니다. --yes 를 주거나 대화형으로 실행하세요")
+    if not ok: out("중단했습니다. 아무것도 지우지 않았습니다."); sys.exit(0)
+
+
+def delete_one(name, d):
+    if d["kind"] in ("tag", "dangling"): docker("image", "rm", d["name"] if d["kind"] == "tag" else d["id"])
+    elif d["kind"] == "container": docker("rm", "-f", d["name"])
+    elif d["kind"] == "data":
+        if not (os.path.dirname(d["path"]) == CANARY and VER.fullmatch(os.path.basename(d["path"])) and not os.path.islink(d["path"])): raise Fail("canary 경로 검증 실패")
+        sh("rm", "-rf", "--one-file-system", "--", d["path"])
+    elif d["kind"] == "file":
+        for q in d["paths"]: os.unlink(q)
+    else: raise Fail("알 수 없는 항목 종류")
+
+
+def cmd_run(name, yes, expect):
+    if os.geteuid() != 0: raise Fail("root 로 실행해야 합니다(sudo)")
+    lock()
+    p = plan(name, held=True)
+    if expect and p["fp"] != expect: raise Changed(f"계획 이후 상태가 바뀌었습니다(지문 {expect} → {p['fp']}). 아무것도 지우지 않았습니다 — 현황을 다시 보세요")
+    if p["refuse"]: raise Changed(p["refuse"])
+    if not p["delete"]: out(f"[{name}] 정리할 것이 없습니다." + (f" ({p['note']})" if p["note"] else "")); out("RESULT: NOTHING"); return 0
+    show_plan(p, names=not yes)
+    confirm(yes)
+    if not yes:
+        p2 = plan(name, held=True)
+        if p2["fp"] != p["fp"]: raise Changed("확인하는 동안 상태가 바뀌었습니다. 아무것도 지우지 않았습니다 — 다시 실행하세요")
+    os.makedirs(LOGDIR, mode=0o700, exist_ok=True); os.chmod(LOGDIR, 0o700)
+    log = os.path.join(LOGDIR, "run-%s-%s.log" % (name, time.strftime("%Y%m%d-%H%M%S")))
+    done = 0
+    with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as lf:
+        lf.write(f"disk-clean run {name} fp={p['fp']} at={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n")
+        try:
+            if name == "buildcache":
+                docker("builder", "prune", "-f", "--keep-storage", f"{KEEP_STORAGE_GB}GB", timeout=3600); lf.write(f"OK builder prune --keep-storage {KEEP_STORAGE_GB}GB\n"); done = 1
+            elif name == "backups":
+                b = br(); ids = [d["id"] for d in p["delete"]]
+                b.restic(["forget"] + ids + ["--prune"]); done = len(ids)
+                for d in p["delete"]: lf.write(f"OK snapshot {d['name']}\n")
+                b.save_result(result="OK", days=b.current_days()[0], removed=done, kept=len(p["protect"]))
+            else:
+                for d in p["delete"]:
+                    delete_one(name, d); done += 1; lf.write(f"OK {d['kind']} {d['name']}\n"); lf.flush()
+        except Exception as e:      # 어떤 실패든 그 자리에서 멈추고 보고한다(남은 항목은 지우지 않는다)
+            lf.write(f"FAIL {e}\n")
+            out(f"실패: {len(p['delete'])}개 중 {done}개를 지운 뒤 멈췄습니다 — {str(e)[:200]}")
+            out(f"상세(root 전용): {log}"); out("RESULT: FAILED"); return 1
+    out(f"성공: [{name}] {done}개 정리 · 확보 {gib(p['free_bytes']) if p['free_bytes'] is not None else '추정 불가'}")
+    out(f"상세(root 전용): {log}"); out("RESULT: DONE")
+    return 0
+
+
+def cmd_set(key, val, preview):
+    if os.geteuid() != 0: raise Fail("root 로 실행해야 합니다(sudo)")
+    if key == "backup-days":
+        r = subprocess.run([BR, "set", val] + (["--plan"] if preview else []), env=ENV, stdin=subprocess.DEVNULL)
+        return r.returncode
+    n = parse_keep(val); cur, _ = arch_keep(); p = plan_archives(n)
+    out(f"계획: 아카이브 보관 {cur}개 → {n}개 · 이 값이면 다음 정리 때 지워질 것 {len(p['delete'])}개({gib(p['free_bytes'])})")
+    if n < cur: out("주의: 줄이면 다음 정리 때 더 많이 지워집니다(돌이킬 수 없습니다).")
+    if preview: out("--plan: 설정은 바꾸지 않았습니다."); return 0
+    if not os.path.exists(SITE_ENV): raise Fail(f"{SITE_ENV} 가 없습니다 — 설치되지 않았습니다")
+    b = br(); text = open(SITE_ENV, encoding="utf-8").read()
+    bak = f"{SITE_ENV}.bak.{time.strftime('%Y%m%d-%H%M%S')}"; b.write_atomic(bak, text, 0o600)
+    new, c = re.subn(rf"(?m)^{ARCH_KEY}=.*$", f"{ARCH_KEY}={n}", text)
+    if not c: new = text + ("" if text.endswith("\n") or not text else "\n") + f"{ARCH_KEY}={n}\n"
+    b.write_atomic(SITE_ENV, new)
+    out(f"성공: 아카이브 보관 {cur}개 → {n}개(백업본 {bak}). 실제 삭제는 «sudo @@PFX@@-disk-clean run archives» 때만 일어납니다.")
+    return 0
+
+
+def main(argv):
+    usage = "사용: @@PFX@@-disk-clean status [--json] | plan <항목> [--days N|--keep N] [--json] | run <항목> [--yes] [--expect 지문] | set backup-days|archives-keep <N> [--plan]   (항목: " + " ".join(ITEMS) + ")"
+    a = list(argv); js = "--json" in a; a = [x for x in a if x != "--json"]
+    if not a: raise Reject(usage)
+    c, rest = a[0], a[1:]
+    def opt(n):
+        if n not in rest: return None
+        i = rest.index(n)
+        if i + 1 >= len(rest): raise Reject(usage)
+        v = rest[i + 1]; del rest[i:i + 2]; return v
+    if c == "status" and not rest: return cmd_status(js)
+    if c == "plan" and rest and rest[0] in ITEMS:
+        days, keep = opt("--days"), opt("--keep")
+        if len(rest) != 1 or days and rest[0] != "backups" or keep and rest[0] != "archives": raise Reject(usage)
+        if os.geteuid() != 0: raise Fail("root 로 실행해야 합니다(sudo)")
+        b = br()
+        try: days = b.parse_days(days) if days else None
+        except b.Reject as e: raise Reject(str(e))
+        return cmd_plan(rest[0], js, days, parse_keep(keep) if keep else None)
+    if c == "run" and rest and rest[0] in ITEMS and not js:
+        expect = opt("--expect"); yes = "--yes" in rest; rest = [x for x in rest if x != "--yes"]
+        if len(rest) != 1 or expect is not None and not re.fullmatch(r"[0-9a-f]{16}", expect): raise Reject(usage)
+        return cmd_run(rest[0], yes, expect)
+    if c == "set" and not js and len(rest) in (2, 3) and rest[0] in ("backup-days", "archives-keep") and (len(rest) == 2 or rest[2] == "--plan"):
+        return cmd_set(rest[0], rest[1], len(rest) == 3)
+    raise Reject(usage)
+
+
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except Reject as e: print(f"거부: {e}", file=sys.stderr); sys.exit(2)
+    except Changed as e: print(f"거부: {e}", file=sys.stderr); print("RESULT: CHANGED"); sys.exit(3)
+    except Fail as e: print(f"실패: {e}", file=sys.stderr); sys.exit(1)
