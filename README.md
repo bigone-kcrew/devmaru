@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 | **PostgreSQL 18** | pgvector · pg_bigm 포함, 회원별 DB 발급 |
 | **문서·수집** | Kordoc(HWP) · MarkItDown · Crawl4AI 를 MCP 로 바로 사용 |
 | **자동화·파일** | n8n · SFTPGo(웹/SFTP 파일 서비스) |
-| **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 |
+| **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 — Core 스킬과 켜 둔 도구 목록은 설치가 채웁니다(`<접두어>-portal-sync`). 선택 설치용 Catalog 스킬은 포함하지 않아 비어 있습니다 |
 | **크롤링·스캔 방어** | 선택 모듈 `crawlguard`(기본 꺼짐) — IP 별 연결 한도·자동 차단·AI 학습 크롤러 거절, 켜면 monitor(기록만)로 시작 ([설명](docs/CRAWLGUARD.md)) |
 | **운영 도구** | `doctor` · `update` · restic 백업(선택, 정기 타이머는 기본 꺼짐) · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
 
@@ -172,7 +172,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 #### 맥 미니(Apple Silicon)에 설치하려면
 
-맥 터미널에서 한 줄입니다(`sudo` 없이). Lima VM 을 만들고 그 안에 위 설치를 자동으로 진행합니다. 명령줄 도구와 Homebrew 는 직접 설치해 두어야 합니다. **이 스크립트는 실제 맥에서 아직 첫 시험 전인 새 기능**이며, 실패하면 [MAC.md](docs/MAC.md) 의 «직접 하기» 순서로 이어갈 수 있습니다.
+맥 터미널에서 한 줄입니다(`sudo` 없이). Lima VM 을 만들고 그 안에 위 설치를 자동으로 진행합니다. 명령줄 도구와 Homebrew 는 직접 설치해 두어야 합니다. 이 스크립트로 실제 맥 미니(Apple Silicon)에 설치를 마쳤고(2026-12-08, 공개 도메인·인증서·메일·웹 관리 화면까지 구성), 실패하면 [MAC.md](docs/MAC.md) 의 «직접 하기» 순서로 이어갈 수 있습니다.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install-mac.sh | bash
@@ -279,6 +279,7 @@ ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관
 - 메일 자동 발송과 SMB over QUIC 는 선택 모듈(`mail` · `smb`)이며 설치기가 구성합니다. 메일을 n8n 워크플로로 보내는 방식(`MAIL_MODE=n8n`)은 설치 뒤 n8n 화면에서 SMTP 자격증명을 골라 활성화해야 합니다. → [메일](docs/MAIL.md) · [SMB](docs/SMB.md)
 - SSH 접속 포트는 설치 때 묻습니다(기본 22). 설치 뒤에는 `sudo <접두어>-ssh-port` 로 접속이 끊기지 않게 바꿀 수 있습니다(콘솔 접근을 권장합니다).
 - 웹 관리 화면(선택 모듈 `admin`)은 한 명의 관리자용입니다. 접근 정책·서비스 키(kordoc·Crawl4AI) 화면은 아직 없습니다(OS·킷 업데이트 적용이 웹에 없는 것은 위 «운영자» 절 참고). 접속 지역 제한은 실제 해외 IP 에서의 접속을 시험하지 못했습니다. 화면은 개발 도구의 Chromium 으로 확인했고, 실제 브라우저별 모습·스크린리더는 확인하지 못했습니다.
+- 1회 열람 링크(`https://도메인/start/…`)는 포털이 아닌 **도메인 자체 주소**를 쓰므로 DNS 에 `도메인`(@) A 레코드가 꼭 있어야 합니다(`*` 만 있으면 링크가 열리지 않습니다). 메일을 쓰면 `MAIL_PASEO=1` 로 «Paseo 연결 중심» 메일(연결 버튼·페어링 주소)을 보낼 수 있습니다 → [메일](docs/MAIL.md).
 - 공개 도메인의 인증서(Let's Encrypt) 발급은 맥 미니(Lima VM, arm64)에서 실제로 시험했습니다(LTE 접속 확인). 일반 x86 서버에서의 발급은 시험하지 않았고, 그쪽은 내부 인증서 모드로만 시험했습니다.
 - Paseo 페어링 링크는 재발급해도 같은 값인 **영구 자격증명**처럼 다뤄야 합니다. 회원에게만 전달하세요.
 - 릴리스는 `check-release.sh`(비밀 패턴 · 조직 이름 잔여 · 버전 표기 · 두 접두어 렌더링 · 문법 점검)를 통과한 것만 올립니다. Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft 스캔은 GitLab 에 올리던 1.2.1 까지만 거쳤고, GitHub 로 옮긴 뒤에는 돌리지 않았습니다(그때 억제한 규칙 1건의 근거: [구조 문서](docs/ARCHITECTURE.md#보안-스캔과-예외-투명성)).
