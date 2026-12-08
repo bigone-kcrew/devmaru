@@ -8,6 +8,7 @@
 
   @@PFX@@-golden-check            사람이 읽는 표
   @@PFX@@-golden-check --json     기계용 (타이머·알림에 물릴 때)
+  @@PFX@@-golden-check --refresh  캐시(30분)를 쓰지 않고 새로 조회한다(원클릭 업데이트의 사전 판정)
 
 종료 코드
   0   전부 최신이고 현황도 정상
@@ -17,8 +18,10 @@
 import concurrent.futures as cf
 import json
 import re
+import os
 import subprocess
 import sys
+import time
 import urllib.request
 
 _OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler())   # 조회는 https 주소만(스킴을 확인한 뒤 연다)
@@ -54,8 +57,10 @@ def sh(*cmd):
 def get(url, method="GET"):
     if not url.startswith("https://"):
         raise ValueError("https 주소만 조회한다: " + url)
-    req = urllib.request.Request(url, method=method,
-                                 headers={"User-Agent": "@@PFX@@-golden-check"})
+    hdr = {"User-Agent": "@@PFX@@-golden-check"}
+    if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):   # 있으면 인증(시간당 한도가 늘어난다). 값은 출력하지 않는다
+        hdr["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    req = urllib.request.Request(url, method=method, headers=hdr)
     with _OPENER.open(req, timeout=25) as r:
         return r if method == "HEAD" else json.load(r)
 
@@ -132,18 +137,16 @@ CHECKS = [
 ]
 
 
-def probe(item):
-    name, argname, fn, kind = item
-    pinned = arg(argname)
-    if pinned is None:
-        return dict(name=name, pinned=None, latest=None, kind=kind,
-                    state="error", note="Dockerfile 에 %s 가 없다" % argname)
-    try:
-        latest = fn()
-    except Exception as e:
-        return dict(name=name, pinned=pinned, latest=None, kind=kind,
-                    state="error", note="%s: %s" % (type(e).__name__, e))
+CACHE = "/var/lib/@@PFX@@/golden-check-cache.json"
+CACHE_TTL = 1800
+REFRESH = "--refresh" in sys.argv
 
+
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(t))
+
+
+def judge(name, pinned, latest, kind):
     if kind == "commit":
         same = latest.startswith(pinned[:12]) or pinned.startswith(latest[:12])
         return dict(name=name, pinned=pinned[:12], latest=latest[:12], kind=kind,
@@ -154,6 +157,59 @@ def probe(item):
     return dict(name=name, pinned=pinned, latest=latest, kind=kind,
                 state="major" if major else "new")
 
+
+def probe(item, cached=None):
+    """cached=(최신 값, 시각) 이면 조회하지 않고 그 값으로 판정한다. 새로 조회한 행에는 캐시용 _latest 가 붙는다."""
+    name, argname, fn, kind = item
+    pinned = arg(argname)
+    if pinned is None:
+        return dict(name=name, pinned=None, latest=None, kind=kind,
+                    state="error", note="Dockerfile 에 %s 가 없다" % argname)
+    if cached:
+        return dict(judge(name, pinned, cached[0], kind), cached_at=iso(cached[1]))
+    try:
+        latest = fn()
+    except Exception as e:
+        return dict(name=name, pinned=pinned, latest=None, kind=kind, state="error", note="%s: %s" % (type(e).__name__, e),
+                    rate_limited=getattr(e, "code", None) in (403, 429))
+    return dict(judge(name, pinned, latest, kind), _latest=latest)
+
+
+def upstream():
+    """-> (행 목록, 메타). 캐시를 읽거나 쓰지 못하면 캐시 없이 동작한다."""
+    try:
+        with open(CACHE, encoding="utf-8") as fh:
+            c = json.load(fh)
+        assert isinstance(c.get("latest"), dict) and isinstance(c.get("at"), (int, float))
+    except Exception:
+        c = {"at": 0, "latest": {}}
+    now, lt = time.time(), c["latest"]
+    ok = lambda n: isinstance(lt.get(n), list) and len(lt[n]) == 2
+    if not REFRESH and now - c["at"] < CACHE_TTL and all(ok(it[0]) for it in CHECKS):
+        rows = [probe(it, lt[it[0]]) for it in CHECKS]
+        for r, it in zip(rows, CHECKS):     # 캐시를 만들 때 이미 «직전 성공 값» 이던 행만 cached_at 을 남긴다
+            if r.get("cached_at") and lt[it[0]][1] >= c["at"] - 1:
+                del r["cached_at"]
+        return rows, dict(checked_at=iso(c["at"]), from_cache=True)
+    with cf.ThreadPoolExecutor(max_workers=8) as ex:
+        rows = [r for r in ex.map(probe, CHECKS)]
+    for i, (r, it) in enumerate(zip(rows, CHECKS)):
+        if "_latest" in r:
+            lt[it[0]] = [r.pop("_latest"), now]
+        elif r.get("rate_limited") and not REFRESH and ok(it[0]):
+            rows[i] = probe(it, lt[it[0]])
+    if all(r["state"] != "error" for r in rows):
+        c["at"] = now
+    if os.geteuid() == 0:
+        try:
+            os.makedirs(os.path.dirname(CACHE), mode=0o755, exist_ok=True)
+            tmp = CACHE + ".tmp.%d" % os.getpid()
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as fh:
+                json.dump(c, fh)
+            os.replace(tmp, CACHE)
+        except OSError:
+            pass
+    return rows, dict(checked_at=iso(now), from_cache=False)
 
 def current_state():
     pointer = ""
@@ -192,11 +248,10 @@ def current_state():
 
 def main():
     state = current_state()
-    with cf.ThreadPoolExecutor(max_workers=8) as ex:
-        rows = list(ex.map(probe, CHECKS))
+    rows, meta = upstream()
 
     if JSON:
-        print(json.dumps(dict(current=state, upstream=rows), ensure_ascii=False, indent=1))
+        print(json.dumps(dict(current=state, upstream=rows, **meta), ensure_ascii=False, indent=1))
     else:
         print("Golden 현황")
         print("  포인터        %s" % (state["pointer"] or "(못 읽음)"))
@@ -211,7 +266,10 @@ def main():
         else:
             print("  컨테이너      전부 포인터와 일치 (%d개)" % len(state["running"]))
 
-        print("\n업스트림 대조")
+        print("\n업스트림 대조  (조회 %s%s)" % (meta["checked_at"], " · 30분 캐시 — 새로 보려면 --refresh" if meta["from_cache"] else ""))
+        for r in rows:
+            if r.get("cached_at"):
+                print("  ※ %s: 조회 한도 초과로 직전 성공 값(%s 조회)을 표시한다" % (r["name"], r["cached_at"]))
         order = {"major": 0, "new": 1, "moved": 2, "error": 3, "same": 4}
         for r in sorted(rows, key=lambda x: (order[x["state"]], x["name"])):
             if r["state"] == "same":

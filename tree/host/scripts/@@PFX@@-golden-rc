@@ -7,6 +7,10 @@
   @@PFX@@-golden-rc --with vercel    ★major 를 «근거를 확인하고» 채택에 넣는다
   @@PFX@@-golden-rc --without codex  이번 회차에서 뺀다
   @@PFX@@-golden-rc --plan           계획만 보고 끝낸다 (아무것도 바꾸지 않는다)
+  @@PFX@@-golden-rc --next           인자 없이 고를 다음 버전만 출력한다 (읽기 전용)
+
+버전을 주지 않으면 stable 에서 patch 를 올린다(이미 쓴 번호는 건너뜀). minor·major 는 직접 주고, 그때 경고한다.
+RC 태그는 <버전>-rc1 부터, 같은 버전 RC 가 이미 있으면 rc2·rc3 … 으로 올린다(이전 RC 를 덮어쓰지 않는다).
 
 **여기서 멈춘다.** stable 태그도, 포인터도, rollout 도 하지 않는다 — "RC 검증 전에 stable pointer 를 바꾸지 않는다" 를 명령 경계로 지킨다. 승격은 사람이
 결과를 보고 따로 한다.
@@ -121,6 +125,28 @@ def next_patch(ver):
     return "%s.%s.%d" % (a, b, int(c) + 1)
 
 
+def taken(ver):
+    """이미 쓴 버전 번호: manifest 가 있거나 stable 태그가 있다(되돌린 뒤 같은 번호를 다시 쓰지 않는다)"""
+    return os.path.exists("%s/%s.manifest" % (RELEASES, ver)) or bool(cap("docker", "image", "inspect", "--format", "{{.Id}}", "@@PFX@@-dev:" + ver))
+
+
+def auto_version(stable):
+    """인자 없이 고르는 버전: stable 에서 patch 를 올리고, 이미 쓴 번호는 건너뛴다"""
+    v = next_patch(stable)
+    while taken(v):
+        v = next_patch(v)
+    return v
+
+
+def rc_tag(ver, new=True):
+    """같은 버전의 RC 태그. new=True 면 새로 만들 번호(가장 큰 번호 + 1, 없으면 rc1), 아니면 가장 큰 번호(없으면 None)"""
+    ns = [int(m.group(1)) for t in cap("docker", "images", "@@PFX@@-dev", "--format", "{{.Tag}}").split()
+          for m in [re.fullmatch(re.escape(ver) + r"-rc(\d+)", t)] if m]
+    if new:
+        return "@@PFX@@-dev:%s-rc%d" % (ver, max(ns, default=0) + 1)
+    return "@@PFX@@-dev:%s-rc%d" % (ver, max(ns)) if ns else None
+
+
 def run_check():
     if not os.access(CHECK, os.X_OK):
         die("@@PFX@@-golden-check 가 설치돼 있지 않다: %s" % CHECK)
@@ -149,6 +175,9 @@ def sha256_of(url):
 
 def main():
     argv = sys.argv[1:]
+    if argv == ["--next"]:
+        print(auto_version(current_stable()))
+        return 0
     plan_only = "--plan" in argv
     assume_yes = "--yes" in argv
     with_, without = set(), set()
@@ -169,11 +198,13 @@ def main():
         i += 1
 
     stable = current_stable()
-    ver = ver or next_patch(stable)
-    rc = "@@PFX@@-dev:%s-rc1" % ver
-    print("Golden RC — %s -> %s" % (stable, ver))
-    if ver.split(".")[1] != stable.split(".")[1]:
-        print("  minor 올림이다. 기준에 맞는지 확인했는가 —")
+    ver = ver or auto_version(stable)
+    rc = rc_tag(ver)
+    print("Golden RC — %s -> %s  (RC 태그 %s)" % (stable, ver, rc))
+    if ver.split(".")[0] != stable.split(".")[0]:
+        print("  경고: major 올림이다. 회원이 쓰는 방식이 크게 바뀌는 회차인지 확인했는가.")
+    elif ver.split(".")[1] != stable.split(".")[1]:
+        print("  경고: minor 올림이다. 기준에 맞는지 확인했는가 —")
         print("  «회원이 행동을 바꿔야 하는가» 가 기준이다.")
 
     rows = run_check()
@@ -258,12 +289,13 @@ def main():
                 text = set_arg(text, a, new)
     if adopt:
         backup = DOCKERFILE + ".pre-%s" % ver
-        shutil.copy2(DOCKERFILE, backup)
+        if not os.path.exists(backup):   # 같은 버전 RC 를 다시 만들 때(rc2 …) 올리기 전 원본 백업을 덮어쓰지 않는다
+            shutil.copy2(DOCKERFILE, backup)
         open(DOCKERFILE, "w", encoding="utf-8").write(text)
         print("\n  Dockerfile 갱신 (되돌리려면 %s)" % backup)
 
     # ---- 9단계: RC build --------------------------------------------
-    log = "/tmp/build-%s-rc1.log" % ver
+    log = "/tmp/build-%s.log" % rc.split(":", 1)[1]
     step(2, "RC 빌드 — %s  (로그 %s)" % (rc, log))
     if os.path.exists(DEV + "/fetch-upstream.sh"):
         if sh("bash", "./fetch-upstream.sh", cwd=DEV).returncode != 0:

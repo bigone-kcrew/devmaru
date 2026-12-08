@@ -16,6 +16,22 @@ Golden 은 회원 개발환경 컨테이너가 쓰는 이미지(`<접두어>-dev
 - 단발 빌드가 끝나면 포인터가 이전 킷 이미지를 가리킬 때만 새 이미지로 옮깁니다. 운영자가 `promote` 로 더 높은 버전을 올렸다면 그대로 둡니다.
 - 한 서버에서는 한 방식을 기준으로 삼으세요. `rc` 는 서버의 `Dockerfile` 핀을 직접 고치는데, 다음 `<접두어>-update` 는 킷의 Dockerfile 로 덮어씁니다.
 
+## 원클릭 업데이트 (1.9.8)
+
+```bash
+sudo <접두어>-golden update-all            # 요약을 보여 주고 [y/N] 한 번 → 확인 · RC · 승격 · 회원 갱신
+sudo <접두어>-golden update-all --yes      # 묻지 않음(비대화 실행)
+<접두어>-golden update-all --status        # 다음 후보 버전 · 이어서 할 RC · 되돌리기 기록(읽기 전용)
+sudo <접두어>-golden rollback              # 마지막 원클릭 승격 이전 포인터로 되돌리기 + 작업 중이 아닌 회원 갱신
+```
+
+- 아래 «운영자 흐름» 의 명령을 순서대로 부르는 얇은 도구입니다: `check --json --refresh` → `rc <다음 버전> --yes` → (변경 내용 파일이 없으면 채택 목록으로 작성) → `promote <버전> --from <RC> --plan` → `promote <버전> --from <RC>`(selftest·canary 재실행) → `member-update-all --skip-busy`. 정비 락을 처음부터 끝까지 잡습니다.
+- **멈추는 조건**(어느 것이 어긋났는지 «중단: ①~⑤ — 사유» 로 남김, 종료 코드 3, 승격 전이면 포인터 불변): ① ★major·손으로 vendoring 할 항목이 있음(commit 핀 움직임은 막지 않음) ② `golden check` 조회 실패·조회 한도 초과(판정 불가)·manifest 이상 ③ 디스크 여유 < 60 GiB(`--min-free-gb`, `--disk-path`; 웹은 도우미 설정값을 넘김) ④ 정비 락 사용 중 ⑤ RC 빌드(종료 2)·selftest(3)·canary(4)·회차 검증(5)·승격 계획·승격 실패.
+- 회원 갱신은 **작업 중(tmux)이 아닌 회원만** 다시 만들고 작업 중인 회원은 «대기» 로 둡니다(세션을 끊지 않음). 다시 실행하면 업스트림이 그대로일 때 RC·승격을 건너뛰고 대기 회원만 갱신합니다. 작업 로그는 집계만, 상세(회원 이름 포함)는 `/var/lib/<접두어>/golden-update/members-<시각>.log`(root 0600).
+- 중간에 멈춘 뒤 다시 실행하면 처음부터 다시 확인합니다. 같은 stable 에서 시작한 시도는 같은 버전 번호를 이어 쓰고, RC 는 번호를 올려(rc2 …) 새로 만들되 **이전 시도에서 검증을 통과한 RC 가 있고 Dockerfile 이 그대로면 다시 빌드하지 않고 씁니다**(승격이 selftest·canary 를 다시 돌림).
+- 되돌리기는 `last-promote.json`(승격 직전 포인터) 기준이며, 포인터가 기록과 다르거나 이전 이미지가 지워졌으면 거부합니다. 되돌린 뒤에도 Dockerfile 의 핀은 새 값이라 업스트림이 그대로면 다음 `update-all` 은 같은 핀으로 다시 올리지 않습니다(«새 버전 없음»).
+- 종료 코드: 0 완료(할 일 없음 포함) · 3 멈춤/거부 · 4 승격(되돌리기)은 됐고 회원 갱신 일부 실패 · 1 오류 · 2 사용법.
+
 ## 운영자 흐름
 
 ```bash
@@ -31,7 +47,8 @@ sudo <접두어>-member-update-all
 
 - `check` 종료 코드: 0 최신 · 10 업데이트 있음 · 1 조회 실패/현황 이상. 업스트림 조회는 공개 레지스트리(npm · GitHub · PyPI · NodeSource)이며 인터넷이 필요합니다. 단발 빌드만 한 서버에는 manifest 가 없으므로, manifest 가 하나도 없으면 경고 없이 넘어갑니다.
 - `rc` 는 핀 숫자만 바꾸면 되는 항목(Claude Code · Codex · Paseo · Vercel · pnpm · Playwright · Bun · uv · Antigravity)만 채택합니다. ★major 는 노트를 읽고 `--with <이름>` 으로 명시하고, 서드파티 재료(superpowers · archify · agent-browser · ponytail · 커밋 핀)는 `golden/fetch-upstream.sh` 를 «손으로» 고칩니다. **여기서 멈춥니다** — 포인터·회원 컨테이너는 바뀌지 않습니다. 빌드 전에 `fetch-upstream.sh` 를 실행하고 음성 모델은 기본으로 뺍니다(포함하려면 `sudo GOLDEN_VOICE=1 <접두어>-golden rc …` — `GOLDEN_VOICE=1 sudo …` 는 sudo 가 변수를 지워 전달되지 않습니다).
-- `rc` 가 만드는 것: Dockerfile 백업 `Dockerfile.pre-<버전>` · RC 이미지 `<접두어>-dev:<버전>-rc1` · 로그 `/tmp/build-<버전>-rc1.log`.
+- `rc` 가 만드는 것: Dockerfile 백업 `Dockerfile.pre-<버전>`(처음 한 번만 — 다시 만들어도 원본을 덮어쓰지 않음) · RC 이미지 `<접두어>-dev:<버전>-rcN` · 로그 `/tmp/build-<버전>-rcN.log`. N 은 1부터, 같은 버전 RC 가 이미 있으면 하나씩 올립니다(1.9.7 까지는 언제나 rc1 을 덮어씀). `promote` 의 기본 `--from` 은 가장 큰 N 입니다. 버전을 생략하면 stable 에서 patch 를 올리고 이미 쓴 번호는 건너뜁니다(`rc --next` 로 확인). minor·major 는 직접 주며 경고가 나옵니다.
+- `check` 는 업스트림 최신 버전을 30분 캐시합니다(`/var/lib/<접두어>/golden-check-cache.json`, root 0600). GitHub 조회 한도(403·429)에 걸린 행은 직전 성공 값과 그 시각을 보여 주고, `--refresh` 는 캐시를 쓰지도 채우지도 않습니다. `GITHUB_TOKEN` 환경변수가 있으면 GitHub API 에 인증 헤더를 붙입니다.
 - `canary` 는 회원 데이터를 쓰지 않는 컨테이너 두 대로 기동·스킬·Paseo·MCP 등록을 봅니다. 기본은 임시 사용자 `canary`(호스트 계정 불필요). 특정 회원의 `~/.paseo/config.json` 보존까지 보려면 `sudo CANARY_USER=<회원> <접두어>-golden canary …`(Ubuntu 26.04 의 sudo 는 `-E` 를 무시합니다 — 변수는 sudo 뒤에 적습니다). 데이터는 `/srv/<접두어>/canary/<버전>` 에 만들어지고, 승격 뒤 `docker rm -f canary-<버전>-a canary-<버전>-b` 로 정리합니다.
 - 회차 전용 검증: `releases/<버전>.checks`(실행 권한, 인자로 RC 이미지 태그). 킷이 `releases/1.3.1.checks`(도구 버전 = Dockerfile ARG · Core 개수 · 회귀 방지 · tmux 트루컬러 · agent-browser 스모크 · ping 파일 capability 없음·NET_RAW 없이 ping · Paseo 도구 설정 보존)를 싣습니다. 다음 회차에는 복사해 «이번에 새로 물어야 할 것» 만 고칩니다.
 - `releases/` 는 설치 때 빈 디렉터리로 만들어지고, `promote` 가 `<버전>.manifest` 를 남깁니다. `promote` 는 `releases/<버전>.changes`(이번 회차 변경 내용, 자유 텍스트)를 manifest 에 넣으므로 **`rc` 가 끝난 뒤 사람이 먼저 적어 둡니다** — 없으면 `promote`(`--plan` 제외)가 멈춥니다.
@@ -49,6 +66,8 @@ CLI 가 정본이고, 웹은 같은 명령(`<접두어>-golden`, `<접두어>-me
 | 승격 계획 | `golden promote <버전> --plan` | 읽기. 성공(변경 내용 파일 포함)하면 30분간 승격 허용 |
 | 승격 | `golden promote <버전>` 백그라운드 | 재확인 · 버전 재입력 · 직전 계획 성공 · 정비 락 idle |
 | 회원 갱신 | `member-update-all` 백그라운드 | 재확인 · 확인 문구 «회원 갱신» · `--json` 이 READY(작업 중인 tmux 0)일 때만 |
+| 원클릭 업데이트 | `golden update-all --yes` 백그라운드 | 버튼 한 번 + 재확인(TOTP) 한 번 · 정비 락 idle · 디스크 여유 · 진행 중 Golden 작업 없음(나머지 조건은 도구가 확인하고 멈춤) |
+| 되돌리기 | `golden rollback --yes` 백그라운드 | 재확인 · 되돌릴 기록이 있고 포인터가 그 승격 결과일 때만 |
 
 - 버전은 `X.Y.Z` 숫자만 받습니다. BLOCKED·REVIEW 이면 거부하며 강제 옵션은 없습니다.
 - RC·승격·갱신은 백그라운드 작업이라 **브라우저를 닫아도 계속 돕니다.** 다시 열면 Golden 탭의 작업 표에서 로그로 들어갑니다. 같은 종류 작업을 동시에 시작할 수 없습니다. 도우미(서비스)를 다시 시작하면 진행 중 작업과 기록이 사라집니다.

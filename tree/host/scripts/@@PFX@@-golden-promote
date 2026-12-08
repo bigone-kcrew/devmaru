@@ -20,7 +20,7 @@ Promote a verified Golden RC to stable. This command never rolls out
 member containers.
 
 Options:
-  --from <image>          RC image (default: @@PFX@@-dev:<version>-rc1)
+  --from <image>          RC image (default: highest @@PFX@@-dev:<version>-rcN)
   --changes-file <file>   Release changes text (default: releases/<version>.changes)
   --plan                  Show checks and writes without changing anything
   --no-tests              Do not rerun self-test/canary (explicit only)
@@ -46,7 +46,10 @@ done
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z"
 [[ $EUID -eq 0 ]] || die "run as root: sudo @@PFX@@-golden-promote $VERSION"
 
-RC_IMAGE="${RC_IMAGE:-@@PFX@@-dev:${VERSION}-rc1}"
+if [[ -z "$RC_IMAGE" ]]; then   # 1.9.8: 같은 버전 RC 가 여럿이면(rc2·rc3 …) 가장 큰 번호. 없으면 rc1(아래에서 «RC image not found»)
+  RC_N="$(docker images @@PFX@@-dev --format '{{.Tag}}' 2>/dev/null | awk -F'-rc' -v v="$VERSION" '$1 == v && $2 ~ /^[0-9]+$/ {print $2}' | sort -n | tail -1 || true)"
+  RC_IMAGE="@@PFX@@-dev:${VERSION}-rc${RC_N:-1}"
+fi
 STABLE_IMAGE="@@PFX@@-dev:${VERSION}"
 CHANGES_FILE="${CHANGES_FILE:-${RELEASES}/${VERSION}.changes}"
 MANIFEST="${RELEASES}/${VERSION}.manifest"
@@ -83,6 +86,8 @@ if [[ "$PLAN" -eq 1 ]]; then
   [[ -f "$CHANGES_FILE" ]] || echo "WARNING: changes file is not present yet"
   exit 0
 fi
+# 1.9.8: 정비 락 — 승격도 상태를 바꾸는 정비 작업이다(--plan 은 위에서 끝났다)
+[ -r /opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh ] && { . /opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh; maint_lock golden-promote; }
 
 if [[ "$RUN_TESTS" -eq 1 ]]; then
   [[ -x "$SELFTEST" ]] || die "self-test missing or not executable: $SELFTEST"

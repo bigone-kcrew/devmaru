@@ -36,7 +36,7 @@ GOLDEN IMAGE
       - dev-* 컨테이너만 재생성
       - active tmux가 있으면 전체 중단
 
-  Golden 점검·RC·승격: @@PFX@@-golden check|rc|selftest|canary|promote|progress (docs/GOLDEN.md)
+  Golden 점검·RC·승격: @@PFX@@-golden check|rc|selftest|canary|promote|progress|update-all|rollback (docs/GOLDEN.md)
   Golden 이미지 새로 받기: sudo @@PFX@@-update (새 릴리스) 다음 sudo @@PFX@@-member-update-all
 
   sudo @@PFX@@-service-update <서비스>|--all [--plan|--check|--apply]

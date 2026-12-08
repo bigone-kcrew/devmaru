@@ -65,7 +65,7 @@
 |---|---|
 | `<접두어>-member-remove` | 계정·컨테이너·DB 보관 처리 — **되돌릴 수 없음** |
 | `<접두어>-update` · `<접두어>-member-update-all` | 서비스 재적용 · 회원 컨테이너 재생성(작업 중 세션 영향) |
-| `<접두어>-golden rc\|promote` (웹 «Golden» 탭의 RC 시작·승격·회원 컨테이너 갱신 포함) | RC 는 수십 분·디스크 다량 사용, 승격은 stable 포인터 이동, 회원 갱신은 컨테이너 재생성. 웹에서는 TOTP step-up + 정비 락 idle·진행 중 Golden 작업 없음·(승격) 직전 `--plan` 성공·(갱신) `member-update-all --json` READY 일 때만, 강제 옵션 없음 |
+| `<접두어>-golden rc\|promote\|update-all\|rollback` (웹 «Golden» 탭의 RC 시작·승격·회원 컨테이너 갱신·원클릭 업데이트·되돌리기 포함) | RC 는 수십 분·디스크 다량 사용, 승격은 stable 포인터 이동, 회원 갱신은 컨테이너 재생성. 웹에서는 TOTP step-up + 정비 락 idle·진행 중 Golden 작업 없음·(승격) 직전 `--plan` 성공·(갱신) `member-update-all --json` READY 일 때만, 강제 옵션 없음. `update-all` 은 RC→승격→회원 갱신(작업 중 회원은 대기)을 한 번에 하며 조건이 어긋나면 멈춤, `rollback` 은 포인터를 되돌리고 회원 컨테이너를 다시 만듦 |
 | `<접두어>-member-tmux-kill-all` | 회원의 실행 중 작업 강제 종료 |
 | `<접두어>-member-suspend suspend\|resume` | 회원의 SSH·컨테이너·파일·DB·공개를 막거나 되살림(열린 세션 종료) |
 | `<접두어>-member-lifecycle request-delete\|final-delete` | 삭제 요청(정지 + 아카이브) · **최종 삭제는 되돌릴 수 없음** |

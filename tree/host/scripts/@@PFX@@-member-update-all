@@ -57,17 +57,21 @@ sys.exit({"READY": 0, "BLOCKED": 2, "REVIEW": 3}.get(res["result"], 1))
 fi
 
 MODE="update"
+SKIP_BUSY=0   # 1.9.8 --skip-busy: 작업 중인 회원은 대기(건드리지 않음), 나머지만 갱신
+WAITING=0
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: @@PFX@@-member-update-all [--check]"
+  echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy]"
   exit 1
 fi
 
 if [[ $# -eq 1 ]]; then
   if [[ "$1" == "--check" ]]; then
     MODE="check"
+  elif [[ "$1" == "--skip-busy" ]]; then
+    SKIP_BUSY=1
   else
-    echo "Usage: @@PFX@@-member-update-all [--check]"
+    echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy]"
     exit 1
   fi
 fi
@@ -129,6 +133,7 @@ is_excluded_user() {
 
 declare -a MEMBERS=()
 declare -a OUTDATED_USERS=()
+declare -a BUSY_USERS=()
 SUSPENDED=0   # 정지 회원(건너뜀) 수
 
 TOTAL=0
@@ -243,6 +248,7 @@ for user_path in "$USER_ROOT_BASE"/*; do
   if (( TMUX_COUNT > 0 )); then
     RESULT="BUSY"
     BUSY=$((BUSY + 1))
+    BUSY_USERS+=("$USERNAME")
   else
     RESULT="READY"
     READY=$((READY + 1))
@@ -268,7 +274,7 @@ echo "  outdated:  $OUTDATED"
 echo "  suspended: $SUSPENDED"
 echo
 
-if (( BUSY > 0 )); then
+if (( BUSY > 0 && ! SKIP_BUSY )); then
   echo "RESULT: BLOCKED"
   echo "One or more members have active tmux sessions."
   echo "No containers will be changed."
@@ -280,7 +286,7 @@ if (( BUSY > 0 )); then
   exit 0
 fi
 
-if (( MISSING > 0 )); then
+if (( MISSING > 0 && ! SKIP_BUSY )); then
   echo "RESULT: REVIEW"
   echo "One or more members are missing dev containers."
   echo "No containers will be changed."
@@ -292,8 +298,13 @@ if (( MISSING > 0 )); then
   exit 0
 fi
 
+if (( SKIP_BUSY && (BUSY > 0 || MISSING > 0) )); then
+  echo "RESULT: PARTIAL"
+  echo "Busy members wait (not touched): $BUSY · members without a dev container (not touched): $MISSING"
+else
 echo "RESULT: READY"
 echo "All member containers are safe for Golden Image update."
+fi
 
 if [[ "$MODE" == "check" ]]; then
   exit 0
@@ -329,8 +340,20 @@ echo
 UPDATED=0
 FAILED_MEMBERS=()   # 준비 단계에서 건너뛴 회원
 
+tmux_now() {   # 1.9.8 --skip-busy: 컨테이너를 지우기 직전의 tmux 세션 수(점검 뒤 작업을 시작한 회원을 끊지 않는다)
+  local u="$1"
+  [[ "$(docker inspect "dev-$u" --format '{{.State.Status}}' 2>/dev/null)" == running ]] || { echo 0; return 0; }
+  { docker exec "dev-$u" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- env HOME="/home/$u" USER="$u" LOGNAME="$u" tmux list-sessions 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | wc -l
+}
+
 for USERNAME in "${OUTDATED_USERS[@]}"; do
   CONTAINER_NAME="dev-${USERNAME}"
+
+  if (( SKIP_BUSY )) && { [[ " ${BUSY_USERS[*]} " == *" $USERNAME "* ]] || (( $(tmux_now "$USERNAME") > 0 )); }; then
+    WAITING=$((WAITING + 1))
+    echo "Waiting (busy, not touched): $USERNAME"
+    continue
+  fi
 
   echo "----------------------------------------------"
   echo "Updating: $USERNAME"
@@ -515,6 +538,7 @@ echo "=============================================="
 echo
 echo "Target:  $GOLDEN_IMAGE"
 echo "Updated: $UPDATED"
+(( SKIP_BUSY )) && echo "Waiting: $WAITING (busy — not touched; run again later)"
 echo "Members: $TOTAL"
 echo
 echo "Linux accounts: preserved"

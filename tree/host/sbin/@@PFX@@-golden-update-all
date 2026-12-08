@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""@@PFX@@-golden-update-all — Golden 원클릭 업데이트(1.9.8). 기존 명령을 순서대로 부르는 얇은 오케스트레이터다(빌드·검증 로직은 새로 만들지 않는다).
+
+  sudo @@PFX@@-golden update-all [--yes]            버전 확인 → RC(빌드·selftest·canary) → 승격 → 회원 컨테이너 갱신
+  @@PFX@@-golden update-all --status [--json]       다음 후보 버전·이어서 할 RC·되돌리기 기록(읽기 전용)
+  sudo @@PFX@@-golden rollback [--yes]              마지막 원클릭 승격 이전 포인터로 되돌리고 회원 컨테이너를 다시 만든다
+
+--yes 가 없으면 시작 전에 요약을 보여 주고 [y/N] 을 한 번 묻는다. 웹(관리 화면)은 --yes 로 부른다(TOTP 재확인이 확인이다).
+진행 조건 — 하나라도 어긋나면 그 자리에서 멈추고 어느 조건인지 출력한다. 승격 전에 멈추면 stable 포인터는 그대로다:
+  ① 새 항목이 핀 숫자만 바꾸면 되는 것뿐(★major·손으로 vendoring 할 항목이 없다). commit 핀이 움직인 것은 원래 따라가지 않으므로 막지 않는다
+  ② golden check 이상 없음(캐시가 아닌 새 조회 --refresh. 조회 실패·조회 한도 초과·포인터 버전 manifest 이상이 없다). 포인터와 다른 컨테이너(지난번 대기 회원)는 막지 않는다
+  ③ 디스크 여유 ≥ --min-free-gb(기본 60 GiB, 웹 도우미의 RC 기준과 같다 — docs/GOLDEN.md)
+  ④ 정비 락 idle(update·service-update·restore·golden rc/promote·회원 갱신·백업이 돌지 않는다). 시작부터 끝까지 이 명령이 잡는다
+  ⑤ RC 빌드·selftest·canary(·회차 검증) PASS → 승격 계획(--plan) 성공 → 승격(selftest·canary 를 다시 돌린다) PASS
+회원 컨테이너는 작업 중(tmux 세션)이 아닌 회원만 다시 만든다. 작업 중인 회원은 «대기» 로 남기고 세션을 끊지 않는다 — 다시 실행하면 그 회원만 갱신한다.
+다시 실행하면 처음부터 다시 확인한다. 이전 시도에서 검증까지 통과한 RC 는 Dockerfile 이 그대로이면 다시 빌드하지 않고 쓴다.
+종료 코드: 0 완료(할 일 없음 포함) · 3 조건 불충족·거부로 멈춤(포인터 불변) · 4 승격(또는 되돌리기)은 됐고 회원 갱신 일부 실패 · 1 오류 · 2 사용법
+"""
+import sys; sys.dont_write_bytecode = True
+import fcntl, hashlib, importlib.machinery, importlib.util, json, os, re, shutil, subprocess, time
+
+GOLDEN = "/usr/local/sbin/@@PFX@@-golden"
+RC_SRC = "/opt/@@PFX@@/scripts/@@PFX@@-golden-rc"          # AUTO 목록·버전·RC 번호 규칙은 golden-rc 의 것을 그대로 쓴다
+MUA = "/opt/@@PFX@@/scripts/@@PFX@@-member-update-all"
+DEV = "/opt/@@PFX@@/images/dev"
+DOCKERFILE, RELEASES = DEV + "/Dockerfile", DEV + "/releases"
+POINTER = "/opt/@@PFX@@/config/dev-container.env"
+STATE = "/var/lib/@@PFX@@/golden-update"                      # state.json(진행 중 시도) · last-promote.json(되돌리기 기록) · members-<시각>.log
+LOCK = os.environ.get("@@PFX_UP@@_MAINT_LOCK") or "/run/@@PFX@@-maintenance.lock"   # @@PFX@@-maint-lib.sh 와 같은 파일·같은 규칙
+HELD = "@@PFX_UP@@_MAINT_HELD"
+IMG_RE = re.compile(r"[A-Za-z0-9._/-]{1,150}:[A-Za-z0-9._-]{1,80}")
+COND = {"①": "새 항목이 핀 숫자만 바꾸면 되는 것뿐", "②": "golden check 이상 없음", "③": "디스크 여유", "④": "정비 락 idle", "⑤": "RC·selftest·canary·승격 PASS", "-": "되돌리기 조건"}
+STEPS = 5
+_LK = None
+
+
+def say(s=""):
+    print(s, flush=True)
+
+
+def stop(cond, why, promoted=False):
+    say("\n중단: %s %s — %s" % (cond, COND[cond], why))
+    if not promoted:
+        say("stable 포인터는 바꾸지 않았습니다.")
+    say("RESULT: STOPPED %s" % cond)
+    sys.exit(3)
+
+
+def step(n, title):
+    say("\n[%d/%d] %s" % (n, STEPS, title))
+
+
+def grc():
+    """golden-rc 를 모듈로 읽는다(main 은 돌지 않는다)"""
+    ld = importlib.machinery.SourceFileLoader("golden_rc", RC_SRC)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("golden_rc", ld))
+    ld.exec_module(m)
+    return m
+
+
+def image_id(img):
+    r = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", img], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def pointer():
+    with open(POINTER, encoding="utf-8") as fh:
+        for ln in fh:
+            if ln.startswith("GOLDEN_IMAGE="):
+                return ln.strip().split("=", 1)[1]
+    return ""
+
+
+def sha(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def jload(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def jsave(name, d):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    p = os.path.join(STATE, name)
+    with open(p + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=1)
+    os.replace(p + ".tmp", p)
+
+
+def confirm(yes):
+    if yes:
+        return
+    try:
+        ok = input("\n이대로 진행할까요? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        say("ERROR: 확인 입력을 받을 수 없습니다. --yes 를 주거나 대화형으로 실행하세요"); sys.exit(2)
+    if not ok:
+        say("중단했습니다. 아무것도 바꾸지 않았습니다."); sys.exit(0)
+
+
+def lock(name):
+    """정비 락을 이 프로세스가 끝날 때까지 잡는다. 하위 명령(golden rc·promote·member-update-all)은 HELD 를 보고 다시 잡지 않는다"""
+    global _LK
+    if os.environ.get(HELD):
+        return
+    _LK = open(LOCK, "a+")
+    try:
+        fcntl.flock(_LK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        _LK.seek(0)
+        h = _LK.read(200).split("\n")[0]
+        stop("④", "다른 정비 작업이 실행 중입니다" + (" — " + h if h else "") + " (상태: sudo @@PFX@@-maintenance status)")
+    _LK.seek(0); _LK.truncate()
+    _LK.write("%s pid=%d since=%s\n" % (name, os.getpid(), time.strftime("%Y-%m-%dT%H:%M:%S%z"))); _LK.flush()
+    os.environ[HELD] = name
+
+
+def members():
+    """작업 중이 아닌 회원만 갱신(member-update-all --skip-busy). 회원 이름이 든 원본 출력은 root 전용 파일에 두고 집계만 출력한다. -> 종료 코드"""
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    log = os.path.join(STATE, "members-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
+    with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        rc = subprocess.run([MUA, "--skip-busy"], stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+    text = open(log, encoding="utf-8", errors="replace").read()
+    n = {k: int(v) for k, v in re.findall(r"(?m)^\s+(members|ready|busy|missing|current|outdated|suspended):\s+(\d+)\s*$", text)}
+    num = lambda rx: int((re.search(rx, text, re.M) or [None, "0"])[1])
+    upd, wait = num(r"^Updated: (\d+)"), num(r"^Waiting: (\d+)")
+    say("  회원 %d · 갱신 %d · 대기(작업 중) %d · 컨테이너 없음 %d · 정지 %d · 이미 최신 %d" % (n.get("members", 0), upd, wait, n.get("missing", 0), n.get("suspended", 0), n.get("current", 0)))
+    errs = len(re.findall(r"(?m)^(ERROR|WARNING|FAILED)\b", text))
+    if errs:
+        say("  오류·경고 줄 %d개(회원 이름이 들어 있어 여기에는 싣지 않습니다)" % errs)
+    say("  상세 로그(root 전용): %s" % log)
+    if wait:
+        say("  작업 중인 회원은 세션을 끊지 않고 대기로 남겼습니다. 작업이 끝난 뒤 «sudo @@PFX@@-golden update-all» 을 다시 실행하면")
+        say("  그 회원만 갱신합니다(업스트림이 그대로면 RC·승격은 건너뜁니다).")
+    return rc
+
+
+def status(as_json):
+    g = grc(); stable = g.current_stable()
+    st = jload("state.json"); rec = jload("last-promote.json")
+    d = {"version": 1, "stable": stable, "next": g.auto_version(stable),
+         "pending": {"ver": st.get("ver"), "rc": st.get("rc"), "rc_ok": st.get("rc_ok") is True} if st and st.get("stable") == stable else None,
+         "rollback": {"from": rec.get("from"), "to": rec.get("to"), "at": rec.get("at")} if rec and rec.get("to") == pointer() else None}
+    if d["pending"]:
+        d["next"] = d["pending"]["ver"]
+    if as_json:
+        print(json.dumps(d, ensure_ascii=False)); return 0
+    say("stable          %s" % stable)
+    say("다음 후보 버전  %s%s" % (d["next"], "  (지난 시도 이어서 — RC %s)" % (d["pending"]["rc"] or "없음") if d["pending"] else ""))
+    say("되돌리기        %s" % ("%s -> %s 로 되돌릴 수 있음(%s 승격)" % (d["rollback"]["to"], d["rollback"]["from"], d["rollback"]["at"]) if d["rollback"] else "기록 없음"))
+    return 0
+
+
+def update_all(yes, min_gb, disk_path):
+    t0 = time.time()
+    step(1, "사전 확인 — 정비 락 · golden check · 핀 분류 · 디스크")
+    lock("golden-update-all")
+    say("  ④ 정비 락: 잡음(끝날 때까지 다른 정비 작업은 시작되지 않습니다)")
+    r = subprocess.run([GOLDEN, "check", "--json", "--refresh"], capture_output=True, text=True, stdin=subprocess.DEVNULL)   # 캐시가 아니라 새 조회로 판정한다
+    try:
+        d = json.loads(r.stdout); cur, up = d["current"], d["upstream"]
+        assert isinstance(cur, dict) and isinstance(up, list)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        stop("②", "golden check --json 결과를 읽지 못했습니다(종료 코드 %d)" % r.returncode)
+    lim = [x.get("name") for x in up if x.get("state") == "error" and x.get("rate_limited") or x.get("cached_at")]
+    if lim:
+        stop("②", "판정 불가 — 업스트림 조회 한도 초과(GitHub API 403/429): %s. 한도가 풀린 뒤(최대 1시간) 다시 실행하세요"
+                  "(GITHUB_TOKEN 을 설정하면 한도가 늘어납니다 — CLI 에서 sudo GITHUB_TOKEN=… @@PFX@@-golden update-all)" % ", ".join(map(str, lim)))
+    bad = [x.get("name") for x in up if x.get("state") == "error"]
+    if bad:
+        stop("②", "업스트림 조회 실패: " + ", ".join(map(str, bad)))
+    if cur.get("manifest_ok") is not True:
+        stop("②", "포인터 버전의 릴리스 기록(manifest)이 없습니다 — @@PFX@@-golden check 로 확인하세요")
+    if cur.get("stale"):
+        say("  참고: 포인터와 다른 회원 컨테이너 %d개(지난번에 대기한 회원 등 — 이번 회원 갱신 단계에서 다시 시도)" % len(cur["stale"]))
+    say("  ② golden check: 이상 없음")
+    g = grc()
+    adopt = [x for x in up if x.get("state") == "new" and x.get("name") in g.AUTO]
+    manual = [x["name"] for x in up if x.get("state") == "new" and x.get("name") not in g.AUTO]
+    major = ["%s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")) for x in up if x.get("state") == "major"]
+    moved = [x["name"] for x in up if x.get("state") == "moved"]
+    if major:
+        stop("①", "★major: %s — 노트를 읽고 CLI 로 직접 하세요(sudo @@PFX@@-golden rc --with <이름>)" % ", ".join(major))
+    if manual:
+        stop("①", "손으로 vendoring 할 항목: %s — docs/GOLDEN.md «운영자 흐름»" % ", ".join(manual))
+    say("  ① 핀 분류: 자동 채택 %d개%s" % (len(adopt), " · commit 핀 움직임 %d개(따라가지 않음)" % len(moved) if moved else ""))
+    try:
+        free = shutil.disk_usage(disk_path).free
+    except OSError as e:
+        stop("③", "디스크 여유를 잴 수 없습니다(%s: %s)" % (disk_path, e))
+    if free < min_gb * 2 ** 30:
+        stop("③", "%s 여유 %d GiB < 기준 %d GiB" % (disk_path, free // 2 ** 30, min_gb))
+    say("  ③ 디스크: %s 여유 %d GiB(기준 %d GiB)" % (disk_path, free // 2 ** 30, min_gb))
+
+    stable = g.current_stable()
+    st = jload("state.json")
+    pending = st if st and st.get("stable") == stable and isinstance(st.get("ver"), str) else None
+    ver = reuse = None
+    if adopt or pending:
+        ver = pending["ver"] if pending else g.auto_version(stable)
+        if pending and pending.get("rc_ok") is True and not adopt and pending.get("dockerfile") == sha(DOCKERFILE):
+            tag = pending.get("rc")
+            if isinstance(tag, str) and image_id(tag) and image_id(tag) == pending.get("rc_id"):
+                reuse = tag
+    say("\n요약")
+    say("  stable %s%s" % (stable, " -> %s" % ver if ver else " (업스트림 새 버전 없음 — RC·승격은 건너뜀)"))
+    for x in adopt:
+        say("  채택  %-14s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")))
+    if pending and ver:
+        say("  지난 시도 이어서: %s" % ("검증된 RC %s 를 다시 씁니다" % reuse if reuse else "RC 를 새로 만듭니다(번호는 자동으로 올라갑니다)"))
+    say("  회원 컨테이너: 작업 중이 아닌 회원만 다시 만듭니다(작업 중인 회원은 대기)")
+    confirm(yes)
+
+    if ver:
+        changes = list(dict.fromkeys((pending or {}).get("adopt", []) + ["%s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")) for x in adopt]))
+        st = {"stable": stable, "ver": ver, "adopt": changes, "rc_ok": False, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if reuse:
+            st.update(rc=reuse, rc_id=pending["rc_id"], rc_ok=True, dockerfile=pending["dockerfile"])
+            step(2, "RC — 지난 시도에서 검증을 통과한 %s 를 다시 씁니다(승격 단계에서 selftest·canary 를 다시 돌립니다)" % reuse)
+        else:
+            jsave("state.json", st)
+            step(2, "RC 빌드 · selftest · canary — sudo @@PFX@@-golden rc %s --yes (수십 분)" % ver)
+            rc = subprocess.run([GOLDEN, "rc", ver, "--yes"], stdin=subprocess.DEVNULL).returncode
+            if rc != 0:
+                stop("⑤", {2: "RC 빌드 실패", 3: "selftest 실패", 4: "canary 실패", 5: "회차 전용 검증 실패", 75: "정비 락"}.get(rc, "golden rc 실패") + "(종료 코드 %d) — 위 로그" % rc)
+            tag = g.rc_tag(ver, new=False)
+            if not tag or not image_id(tag):
+                stop("⑤", "RC 이미지를 찾지 못했습니다")
+            st.update(rc=tag, rc_id=image_id(tag), rc_ok=True, dockerfile=sha(DOCKERFILE))
+        jsave("state.json", st)
+        say("  ⑤ RC: %s PASS" % st["rc"])
+
+        step(3, "승격 계획 — @@PFX@@-golden promote %s --from %s --plan" % (ver, st["rc"]))
+        cf = "%s/%s.changes" % (RELEASES, ver)
+        if not os.path.exists(cf):        # promote 는 변경 내용 파일이 없으면 멈춘다 — 채택 목록으로 적는다(사람이 먼저 적어 두었으면 그대로 쓴다)
+            with open(cf, "w", encoding="utf-8") as fh:
+                fh.write("원클릭 업데이트(@@PFX@@-golden update-all) 자동 기록 %s\n\n" % time.strftime("%Y-%m-%d")
+                         + ("".join("- %s\n" % c for c in changes) if changes else "- 업스트림 새 버전 없음(지난 시도에서 올린 Dockerfile 로 다시 만든 RC)\n"))
+            os.chmod(cf, 0o644)
+            say("  변경 내용 파일을 만들었습니다: %s" % cf)
+        r = subprocess.run([GOLDEN, "promote", ver, "--from", st["rc"], "--plan"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        say(r.stdout.rstrip()); r.stderr.strip() and say(r.stderr.rstrip())
+        if r.returncode != 0 or "changes file is not present" in r.stdout:
+            stop("⑤", "승격 계획(--plan)이 성공하지 않았습니다")
+
+        step(4, "승격 — @@PFX@@-golden promote %s --from %s (selftest·canary 를 다시 돌립니다)" % (ver, st["rc"]))
+        prev = pointer()
+        if not IMG_RE.fullmatch(prev):
+            stop("⑤", "현재 포인터를 읽지 못했습니다: %r" % prev)
+        jsave("last-promote.json", {"from": prev, "to": "@@PFX@@-dev:" + ver, "ver": ver, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+        say("  되돌리기 기록: %s (이전 포인터 %s)" % (os.path.join(STATE, "last-promote.json"), prev))
+        rc = subprocess.run([GOLDEN, "promote", ver, "--from", st["rc"]], stdin=subprocess.DEVNULL).returncode
+        now = pointer()
+        if rc != 0 or now != "@@PFX@@-dev:" + ver:
+            if now == prev:
+                stop("⑤", "승격 실패(종료 코드 %d) — 위 로그" % rc)
+            say("ERROR: 승격이 끝나지 않았는데 포인터가 %s 입니다. «sudo @@PFX@@-golden rollback» 으로 %s 로 되돌릴 수 있습니다." % (now, prev))
+            return 1
+        os.remove(os.path.join(STATE, "state.json"))
+        say("  ⑤ 승격 PASS — 포인터 %s -> %s" % (prev, now))
+    else:
+        say("\n[2-4/%d] RC·승격 건너뜀 — 업스트림 새 버전이 없습니다" % STEPS)
+
+    step(5, "회원 컨테이너 갱신 — 작업 중이 아닌 회원만(@@PFX@@-member-update-all --skip-busy)")
+    rc = members()
+    say("\n%s(%d분 %02d초)" % ("완료했습니다. " if rc == 0 else "", *divmod(int(time.time() - t0), 60)))
+    if ver:
+        say("되돌리려면: sudo @@PFX@@-golden rollback")
+    if rc != 0:
+        say("회원 갱신 일부가 실패했습니다(위 상세 로그). %s" % ("승격은 끝났습니다." if ver else ""))
+        say("RESULT: MEMBERS_FAILED"); return 4
+    say("RESULT: DONE"); return 0
+
+
+def rollback(yes):
+    lock("golden-rollback")
+    rec = jload("last-promote.json")
+    if not rec:
+        stop("-", "되돌릴 원클릭 승격 기록이 없습니다(%s/last-promote.json)" % STATE)
+    frm, to, cur = rec.get("from"), rec.get("to"), pointer()
+    if not (isinstance(frm, str) and IMG_RE.fullmatch(frm) and isinstance(to, str)):
+        stop("-", "되돌리기 기록 형식이 올바르지 않습니다")
+    if cur != to:
+        stop("-", "포인터(%s)가 기록된 승격 결과(%s)와 다릅니다 — 이미 되돌렸거나 그 뒤에 다른 승격이 있었습니다" % (cur, to))
+    if not image_id(frm):
+        stop("-", "이전 이미지 %s 가 없습니다(지웠다면 되돌릴 수 없습니다)" % frm)
+    say("되돌리기: 포인터 %s -> %s, 그다음 작업 중이 아닌 회원 컨테이너를 다시 만듭니다(작업 중인 회원은 대기)" % (to, frm))
+    confirm(yes)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    text = open(POINTER, encoding="utf-8").read()
+    shutil.copy2(POINTER, "%s.bak.%s" % (POINTER, ts))
+    tmp = POINTER + ".tmp-rollback"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(re.sub(r"(?m)^GOLDEN_IMAGE=.*$", lambda m: "GOLDEN_IMAGE=" + frm, text, count=1))
+    shutil.copymode(POINTER, tmp); os.replace(tmp, POINTER)
+    os.replace(os.path.join(STATE, "last-promote.json"), os.path.join(STATE, "last-promote.rolled-back-%s.json" % ts))
+    say("  포인터를 되돌렸습니다: %s (백업 %s.bak.%s)" % (pointer(), POINTER, ts))
+    say("\n회원 컨테이너 갱신 — 작업 중이 아닌 회원만")
+    rc = members()
+    say("업스트림이 그대로면 다음 «update-all» 은 같은 핀으로 다시 올리지 않습니다(Dockerfile 핀이 이미 최신이라 «새 버전 없음»). 되돌린 이유를 고친 뒤 CLI 흐름(docs/GOLDEN.md)으로 올리세요.")
+    if rc != 0:
+        say("RESULT: MEMBERS_FAILED"); return 4
+    say("RESULT: ROLLED_BACK"); return 0
+
+
+def main(argv):
+    usage = "사용: sudo @@PFX@@-golden update-all [--yes] [--min-free-gb N] [--disk-path 경로] | update-all --status [--json] | rollback [--yes]"
+    if "--status" in argv:
+        if set(argv) - {"--status", "--json"}:
+            say(usage); return 2
+        return status("--json" in argv)
+    yes, min_gb, disk, mode, i = False, 60, "/var/lib/docker", "update", 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--yes": yes = True
+        elif a == "--rollback": mode = "rollback"
+        elif a == "--min-free-gb" and i + 1 < len(argv) and argv[i + 1].isdigit(): i += 1; min_gb = int(argv[i])
+        elif a == "--disk-path" and i + 1 < len(argv) and argv[i + 1].startswith("/"): i += 1; disk = argv[i]
+        else:
+            say(usage); return 2
+        i += 1
+    if os.geteuid() != 0:
+        say("ERROR: root 로 실행하세요: sudo @@PFX@@-golden %s" % ("rollback" if mode == "rollback" else "update-all")); return 1
+    return rollback(yes) if mode == "rollback" else update_all(yes, min_gb, disk)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

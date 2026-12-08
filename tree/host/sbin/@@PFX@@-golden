@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # @@PFX@@-golden — Golden(회원 개발환경 이미지) 운영 도구 모음. 자세한 흐름: docs/GOLDEN.md
 #   @@PFX@@-golden check               현황 + 업스트림 신버전 대조(읽기 전용, sudo 불필요)
+#   sudo @@PFX@@-golden update-all [--yes]   원클릭: 확인 → RC → 승격 → 회원 갱신(조건이 하나라도 어긋나면 멈춤, 작업 중 회원은 대기)
+#   sudo @@PFX@@-golden rollback [--yes]     마지막 원클릭 승격 이전 포인터로 되돌리기(+ 작업 중이 아닌 회원 갱신)
 #   sudo @@PFX@@-golden rc [버전] [--plan]  RC 이미지를 만들고 selftest·canary 로 검증(여기서 멈춤 — 포인터·회원 컨테이너 불변)
 #   @@PFX@@-golden progress <버전>     RC 빌드 진행 표시(읽기 전용)
 #   sudo @@PFX@@-golden selftest <이미지> / canary <이미지> <버전>   단독 실행
@@ -8,6 +10,7 @@
 set -u
 sub="${1:-}"
 case "$sub" in
-  check|rc|selftest|canary|promote|progress) shift; exec "/usr/local/sbin/@@PFX@@-golden-$sub" "$@";;
-  *) sed -n 2,7p "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = -h ] || [ "$sub" = --help ] || exit 2;;
+  check|rc|selftest|canary|promote|progress|update-all) shift; exec "/usr/local/sbin/@@PFX@@-golden-$sub" "$@";;
+  rollback) shift; exec "/usr/local/sbin/@@PFX@@-golden-update-all" --rollback "$@";;
+  *) sed -n 2,9p "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = -h ] || [ "$sub" = --help ] || exit 2;;
 esac
