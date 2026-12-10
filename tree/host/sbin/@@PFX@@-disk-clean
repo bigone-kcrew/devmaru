@@ -296,7 +296,10 @@ def plan_buildcache(held=False):
 # ---------- backups ----------
 def plan_backups(days=None):
     b = br(); d = days if days is not None else b.current_days()[0]
-    try: b.need_repo(); snaps = b.snapshots(); text = b.restic(b.forget_args(d, ["--dry-run", "--json"]))
+    try: b.need_repo(); snaps = b.snapshots()
+    except b.Fail as e: raise Fail(str(e))
+    if not snaps: return item("backups", None, [], [], note="아직 백업 없음 — 첫 백업이 만들어지면 보관 정책(%d일)이 적용됩니다" % d)   # 빈 저장소의 forget --dry-run 출력은 해석할 수 없어 «확인 못 함» 이 되던 것
+    try: text = b.restic(b.forget_args(d, ["--dry-run", "--json"]))
     except b.Fail as e: raise Fail(str(e))
     try: groups = json.loads(text[text.index("["):])
     except ValueError: raise Fail("restic forget --dry-run 결과를 해석하지 못했습니다")
