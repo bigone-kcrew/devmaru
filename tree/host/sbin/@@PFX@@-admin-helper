@@ -795,16 +795,16 @@ class Core:
 
     # 초기 비밀번호 만료·재발급(member-password): 상태는 도구가 정하고 도우미는 형식만 검증해 돌려준다. 재발급은 job — 새 비밀번호는 도구가 만들어 fd 3 으로만 내보내고(도우미는 만들지 않는다) job.secret 으로 «한 번만» 보인다 ─────────
     def _pw_status(self):
-        """member-password status --json → {days, members:{id:{state, days_left}}}. 알려진 필드만, 값은 형식 검증(어긋나면 tool_failed)."""
+        """member-password status --json → {days, members:{id:{state, days_left, hours_left}}}. 알려진 필드만, 값은 형식 검증(어긋나면 tool_failed)."""
         rc, out, _ = self._tool(self.cfg.member_password, ["status", "--json"], 30)
         if rc != 0: raise OpError("tool_failed")
         try:
             d = json.loads(out); days, rows, res = d["days"], d["members"], {}
             if not (type(days) is int and 0 <= days <= 90 and isinstance(rows, dict)): raise ValueError("pw")
             for k, m in rows.items():
-                st, dl = m.get("state"), m.get("days_left")
-                if not (type(k) is str and self.common.valid_user_id(k) and type(st) is str and st in PW_STATES and (dl is None or (type(dl) is int and 0 <= dl <= 90))): raise ValueError("pw")
-                res[k] = {"state": st, "days_left": dl}
+                st, dl, hl = m.get("state"), m.get("days_left"), m.get("hours_left")      # hours_left: 재발급 임시 비밀번호(시간 단위 기한)만 — 없으면 None
+                if not (type(k) is str and self.common.valid_user_id(k) and type(st) is str and st in PW_STATES and (dl is None or (type(dl) is int and 0 <= dl <= 90)) and (hl is None or (type(hl) is int and 0 <= hl <= 168))): raise ValueError("pw")
+                res[k] = {"state": st, "days_left": dl, "hours_left": hl}
         except (ValueError, KeyError, TypeError, AttributeError): raise OpError("tool_failed")
         return {"days": days, "members": res}
 

@@ -520,7 +520,7 @@ sudo @@PFX@@-notify-mail --check</code><button type="button" class="copy">복사
       <p class="cmd-desc">회원 계정 · DB 상태.</p></article>
     <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-password status</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
-      <p class="cmd-desc">회원별 초기 비밀번호 기한(사용 전 N일 남음 / 만료됨(잠금) / 변경됨 / 제외). 기본 7일(<code>INITIAL_PASSWORD_DAYS</code>) 안에 안 바꾸면 «비밀번호 로그인만» 잠깁니다. Paseo 는 영향 없음.</p></article>
+      <p class="cmd-desc">회원별 초기 비밀번호 기한(사용 전 N일 남음 / 만료됨(잠금) / 변경됨 / 제외). 기본 7일(<code>INITIAL_PASSWORD_DAYS</code>) 안에 안 바꾸면 «비밀번호 로그인만» 잠깁니다. <b>재발급한 임시 비밀번호는 기본 6시간</b>(<code>RESET_PASSWORD_HOURS</code>, 1~168·0=일 단위). Paseo 는 영향 없음.</p></article>
     <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-password reset &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
       <p class="cmd-desc">새 임시 비밀번호와 새 1회 열람 링크를 만들고 기한을 새로 시작합니다. 새 값은 터미널에 <strong>한 번만</strong> 표시되고 로그에 남지 않습니다. 정지 · 삭제 중 회원과 관리자 계정은 거부.</p></article>
