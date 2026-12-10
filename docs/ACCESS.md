@@ -43,7 +43,7 @@
 | `apply [회원\|--all]` | 기존 회원·공유 공간에 정책을 적용합니다. 인자를 생략하면 `--all` |
 | `apply … --plan` | **아무것도 바꾸지 않고** 무엇을 바꿀지만 보여 줍니다 |
 | `apply … --full` | 폴더 안쪽 전체까지 바꿉니다 (무겁습니다 — 아래 참고) |
-| `verify [회원]` | 실제 회원 계정으로 접근 가능 여부를 확인합니다 |
+| `verify [회원]` | 회원별 접근 가능 여부를 ACL 메타데이터(소유자·이름 항목·그룹·other·마스크)로 계산해 확인합니다(계정 신원을 바꿔 시험하지 않으며 읽기 전용 마운트·root 우회는 반영하지 않음) |
 
 관련 명령: 복구는 `<접두어>-restore`, 서버 이관은 `<접두어>-migrate`, 서비스 개별 갱신은 `<접두어>-service-update`, 방화벽은 `<접두어>-firewall`, AI 에이전트 계정은 `<접두어>-agent-key`·`agent-setup`·`agent-audit` (`sudo <접두어>-help` 에 한 줄씩 있습니다).
 
@@ -73,7 +73,7 @@ sudo <접두어>-access set workspace-others none      # 1) 정책 값 바꾸기
 sudo <접두어>-access apply --all --plan             # 2) 무엇이 바뀔지 미리 보기 (아무것도 바뀌지 않음)
 sudo <접두어>-access apply --all                    # 3) 최상위·기본 권한 적용
 sudo <접두어>-access apply alice --full             # 4) 기존 프로젝트 안쪽까지 (부하가 낮을 때, 회원 한 명씩)
-sudo <접두어>-access verify                         # 5) 실제 계정으로 확인
+sudo <접두어>-access verify                         # 5) ACL 로 계산해 확인
 ```
 
 반대로 읽기를 열려면 1)번을 `set workspace-others read` 로 바꾸면 됩니다.
