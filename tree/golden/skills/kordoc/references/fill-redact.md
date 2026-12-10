@@ -119,4 +119,6 @@ kordoc-api redact input.hwpx \
 
 Validate and re-parse HWPX redaction output.
 
+`--use-model` also detects bare person names, masked names (홍○동) and addresses with a learned model (API 1.13.0+). It needs a one-time 151 MB model download from Hugging Face, so the server refuses it by default: the request fails with `MODEL_DOWNLOAD_DISABLED` unless the server sets `KORDOC_ALLOW_MODEL_DOWNLOAD=1`. Do not retry or look for a workaround when it is refused — use the default rules (add `name` and `address` to `--rules` for the dictionary-based detection) and tell the user.
+
 Treat redaction as a security-sensitive operation. Do not expose original sensitive values in conversational output, logs, or shell arguments.

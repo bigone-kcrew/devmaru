@@ -1,6 +1,6 @@
 ---
 name: kordoc
-description: Use this skill whenever the user wants to read, create, fill, edit, compare, validate, render, redact, or preview Korean Hangul/official documents, including .hwp, .hwpx, .hml, PDF, DOCX, XLS/XLSX, PPTX, or Korean public-office forms. Trigger on mentions such as hwp, hwpx, hml, 한글 문서, 아래한글, 한컴, 공문서, 기안문, HWPX 보고서 생성, 서식 채우기, 양식 자동 작성, 신청서 채우기, 신구대조표, 문서 비교, 문서 검증, 파워포인트, pptx, 표기법 검수, 문체 검수, 개인정보 마스킹, or HWPX preview. Use the @@BRAND@@ central Kordoc service through the preinstalled kordoc-api helper; do not launch a per-user Kordoc CLI or MCP runtime.
+description: Use this skill whenever the user wants to read, create, fill, edit, compare, validate, render, redact, or preview Korean Hangul/official documents, including .hwp, .hwpx, .hml, PDF, DOCX, XLS/XLSX, PPTX, or Korean public-office forms. Trigger on mentions such as hwp, hwpx, hml, 한글 문서, 아래한글, 한컴, 공문서, 기안문, HWPX 보고서 생성, 서식 채우기, 양식 자동 작성, 신청서 채우기, 신구대조표, 문서 비교, 문서 검증, 파워포인트, pptx, 표기법 검수, 문체 검수, 개인정보 마스킹, 메모 달기, 기관팩, HWP 저장, HEIC, or HWPX preview. Use the @@BRAND@@ central Kordoc service through the preinstalled kordoc-api helper; do not launch a per-user Kordoc CLI or MCP runtime.
 ---
 
 # Kordoc
@@ -48,9 +48,10 @@ This file has the rules that always apply. The details live in `references/`; op
 | Task | Read first |
 |---|---|
 | Parse with page ranges, OCR models, table options, a password; read a PPTX | `references/parse-options.md` |
-| Create HWPX from Markdown (presets, agency, department template, profile, images, approval gate) | `references/generate.md` |
+| Convert or render Office files (PPTX/DOCX → PDF or image, .doc/.ppt/.odt → OOXML, recalculate an xlsx), check Korean fonts | `references/office-convert.md` |
+| Create HWPX or HWP 5 from Markdown (presets, agency, department template, agency pack, layout PDF, profile, images, approval gate) | `references/generate.md` |
 | Fill a form, built-in 기안문 templates, redact personal data | `references/fill-redact.md` |
-| Edit an existing HWP/HWPX, or write new content in a sample document's form | `references/patch.md` |
+| Edit an existing HWP/HWPX, add a memo, convert HWP to HWPX, or write new content in a sample document's form | `references/patch.md` |
 | Compare, lint (notation, style, gate), validate, render preview or region images, place a seal | `references/review.md` |
 
 ## Primary helper commands
@@ -73,9 +74,9 @@ kordoc-api fill --template <gian|gian-simple|일반기안문|간이기안문> --
 kordoc-api profile-extract <reference.hwpx> -o <profile.json>
 
 kordoc-api generate-hwpx <input.md> -o <output.hwpx> [--options <options.json>]
-kordoc-api generate-hwpx-advanced <input.md> -o <output.hwpx>   [--options <options.json>]   [--profile <profile.json>]   [--template <template.hwpx>]   [--image <image>]...
+kordoc-api generate-hwpx-advanced <input.md> -o <output.hwpx|output.hwp>   [--options <options.json>]   [--profile <profile.json>]   [--template <template.hwpx>]   [--layout <report.pdf>]   [--pack <agency.kpack>]   [--image <image>]...
 
-kordoc-api redact <file> [--rules <rules.json>] [--dry-run] [-o <output>]
+kordoc-api redact <file> [--rules <rules.json>] [--use-model] [--dry-run] [-o <output>]
 
 kordoc-api parse-pages <file> [--ocr <false|true|force>] [--table-format gfm] [common parse options]
 kordoc-api parse-chunks <file> [--ocr <false|true|force>] [--granularity <section|block>] [--include-table-cells] [common parse options]
@@ -88,8 +89,13 @@ kordoc-api crop-regions <file> [--target <table|image|paragraph|shape>]... [--fo
 
 kordoc-api patch <file> --markdown <markdown-file> -o <output.hwp|output.hwpx> [--options <options.json>]
 kordoc-api patch-native <file> --markdown <markdown-file> -o <output.hwp|output.hwpx> [--no-structure]
+kordoc-api memo <file.hwpx|hwp> --anchor <text> --text <memo> -o <output.hwpx> [--author <name>] [--occurrence <n>]
+kordoc-api convert-hwpx <file.hwp|hml> -o <output.hwpx> [--engine <kordoc|hancom|auto>] [--password-env <VAR> | --password-file <path>]
 
-kordoc-api render-native <file> -o <output> [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>]
+kordoc-api pack-build <sample.hwpx>... --name <agency> -o <output.kpack> [--kind <kind>] [--into <existing.kpack>]
+kordoc-api pack-info <pack.kpack>
+
+kordoc-api render-native <file> -o <output> [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>] [--password-env <VAR> | --password-file <path>]
 
 kordoc-api seal <file> --image <seal-image> --ops <ops.json> -o <output.hwpx>
 kordoc-api seal-native <file> --image <seal-image> -o <output.hwpx> [--anchor <text>] [--occurrence <n>] [--size-mm <n>] [--mode <auto|overlap|right>] [--dx-mm <n>] [--dy-mm <n>]
@@ -99,7 +105,7 @@ Never overwrite an existing output. Choose a new output path.
 
 ## Read and parse documents
 
-Use Kordoc for HWP, HWPX, HWPML, PDF, DOCX, XLS/XLSX, PPTX, PNG, JPG, and WebP extraction.
+Use Kordoc for HWP, HWPX, HWPML, PDF, DOCX, XLS/XLSX, PPTX, PNG, JPG, WebP, and HEIC/HEIF (API 1.12.0+) extraction.
 
 Prefer:
 

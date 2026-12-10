@@ -462,7 +462,7 @@ sudo <접두어>-disk-clean set backup-days 45       # 백업 보관 일수 — 
 |---|---|---|
 | `images` | `<접두어>-dev` 의 옛 버전 태그(현재·직전 말고 최근 2개 초과분)·승격된 버전 이하의 옛 RC 태그·dangling 이미지 — 태그·ID 를 지정한 `docker image rm` 만(일괄 prune 없음) | 현재 stable(포인터) · 직전 stable(`last-promote.json` 의 이전 포인터와 바로 아래 버전) · 컨테이너(멈춘 것 포함)가 쓰는 이미지 · 승격 전 RC · 이들과 같은 이미지의 다른 태그 · 형식 밖 태그 |
 | `canary` | 승격된 버전 이하의 `canary-<버전>-a/b` 컨테이너 · 최근 2개 버전 밖의 canary 데이터 | 승격 전 RC 의 canary(진행 중·승격 대기) · 원클릭 업데이트가 이어서 쓸 버전 |
-| `buildcache` | `docker builder prune -f --keep-storage 10GB`(10 GB 넘는 오래된 캐시) | RC 빌드 중(정비 락) · «RC 검증은 끝났고 승격 전» · 승격 전 RC 가 있으면 **거부**. 디스크 여유가 60 GiB(Golden RC 기준) 이상이면 «필요 없음» |
+| `buildcache` | `docker builder prune -f --reserved-space 10GB`(10 GB 넘는 오래된 캐시. 옛 docker 는 `--keep-storage`, 둘 다 없으면 거부) | RC 빌드 중(정비 락) · «RC 검증은 끝났고 승격 전» · 승격 전 RC 가 있으면 **거부**. 디스크 여유가 60 GiB(Golden RC 기준) 이상이면 «필요 없음» |
 | `backups` | 보관 일수(`BACKUP_RETENTION_DAYS`)를 넘긴 DR 스냅샷(`<접두어>-dr` 태그만, ID 를 지정한 `restic forget … --prune`) | 가장 최근 백업과 최신 3개 · 다른 태그 · 외부(Drive 등) 복사본 |
 | `archives` | 종류별(이미지 아카이브 `<접두어 대문자>-GOLDEN-IMAGES-*.tar.zst` + `.sha256`·`.images.txt` / 이관 묶음 `migrate-<접두어>-*.mig`) 최신 N개 밖 | 최신 N개(기본 2) · 심볼릭 링크. 이관 묶음은 이름·크기만 보고 **열지 않습니다** |
 

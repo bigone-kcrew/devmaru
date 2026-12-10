@@ -19,11 +19,11 @@ import {
   rm
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, extname } from "node:path";
 
 
 // API 표면 버전. 종전에는 네 곳에 문자열로 박혀 있어 갈리기 쉬웠다 (2026-09-27).
-const API_VERSION = "1.11.0";
+const API_VERSION = "1.14.0";
 const PORT = Number(process.env.PORT || 3400);
 const API_KEY = process.env.KORDOC_API_KEY || "";
 // 인증 모드: proxy(기본) = 공개 프록시(Caddy)를 거친 요청만 키를 검사한다. 내부 직접 접속은 무인증이다(@@BRAND@@).
@@ -33,6 +33,8 @@ if (AUTH_MODE !== "proxy" && AUTH_MODE !== "always") {
   throw new Error('KORDOC_AUTH_MODE must be "proxy" or "always"');
 }
 const MAX_FILE_MB = Number(process.env.KORDOC_MAX_FILE_MB || 250);
+// API 1.13.0: redact 의 학습 모델(useModel)은 Hugging Face 에서 모델(151MB)을 내려받는다. 기본 거부 — 서버 환경변수 =1 일 때만 허용.
+const ALLOW_MODEL_DOWNLOAD = process.env.KORDOC_ALLOW_MODEL_DOWNLOAD === "1";
 const TIMEOUT_MS = Number(process.env.KORDOC_TIMEOUT_MS || 600000);
 const CONCURRENCY = Math.max(
   1,
@@ -87,6 +89,9 @@ async function runKordocMcpTool(
         : {}),
       ...(process.env.KORDOC_CHROMIUM_NO_SANDBOX
         ? { KORDOC_CHROMIUM_NO_SANDBOX: process.env.KORDOC_CHROMIUM_NO_SANDBOX }
+        : {}),
+      ...(process.env.KORDOC_NO_HANCOM
+        ? { KORDOC_NO_HANCOM: process.env.KORDOC_NO_HANCOM }
         : {})
     },
     stderr: "pipe"
@@ -164,7 +169,7 @@ await app.register(swagger, {
       title: "@@BRAND@@ Kordoc API",
       version: API_VERSION,
       description:
-        "Kordoc document processing API for HWP/HWPX/PDF/DOCX/XLSX/PPTX/images, OCR, RAG chunks, forms, document generation, patching, rendering, validation, seals and redaction."
+        "Kordoc document processing API for HWP/HWPX/PDF/DOCX/XLSX/PPTX/ODT/images, OCR, RAG chunks, forms, document generation, patching, rendering, validation, seals and redaction."
     },
     ...(process.env.KORDOC_PUBLIC_URL
       ? {
@@ -322,7 +327,7 @@ const extraParseProperties = {
       + "ocrRecDict (a server-local model file) is not accepted."
   },
   memos: optionalBoolProperty(
-    "API 1.11.0+. HWPX/HWP5: also append the document's memos (Hancom \"insert memo\") to the end of the Markdown as a \"메모\" section. "
+    "API 1.11.0+. HWPX/HWP5 (per upstream 4.25.32 also DOCX/XLSX; passed through to Kordoc): also append the document's memos (Hancom \"insert memo\") to the end of the Markdown as a \"메모\" section. "
     + "Default false: body only. The memos are returned in the response field memos[] (HWPX/HWP5 documents that have memos) regardless of this option."
   ),
   qrCodes: optionalBoolProperty(
@@ -352,6 +357,31 @@ const extraParseProperties = {
     + "table cells are clickable in Markdown viewers (GFM does not parse Markdown inside HTML blocks). Only http, https, mailto, tel and # links. "
     + "Default false: output unchanged (the address is written twice, which is usually unwanted for LLM/RAG input)."
   ),
+  charts: optionalBoolProperty(
+    "API 1.13.0+ (Kordoc 4.25.28+). Write chart values as tables (\"차트: title (kind)\" caption), SmartArt as lists, and Excel objects embedded in "
+    + "HWP/HWPX as sheet tables (HWP, HWPX, DOCX, PPTX, XLSX). Default false: output unchanged. Not applied with layoutTables=keep."
+  ),
+  imageAlt: optionalBoolProperty(
+    "API 1.14.0+ (Kordoc 4.25.58+). Write the picture description (alt text) people wrote as the image block's alt and as a "
+    + "line \"*그림: …*\" after the image placeholder. PPTX only for now. Auto-generated descriptions, paths, file names and "
+    + "number-only values are skipped. Default false: output unchanged. Works even with images=false."
+  ),
+  maxImages: {
+    type: "integer",
+    minimum: 1,
+    maximum: 1000,
+    description:
+      "API 1.14.0+ (Kordoc 4.25.53+). PDF only: maximum number of images extracted per document. Omit for the default (200). "
+      + "Images over the limit are dropped with a SKIPPED_IMAGE warning that names the skipped page range. The service caps it at 1000."
+  },
+  maxImageBytes: {
+    type: "integer",
+    minimum: 1,
+    maximum: 268435456,
+    description:
+      "API 1.14.0+ (Kordoc 4.25.53+). PDF only: maximum total bytes of extracted images per document. Omit for the default "
+      + "(134217728 = 128 MB). The service caps it at 268435456 (256 MB)."
+  },
   password: {
     type: "string",
     format: "password",
@@ -360,6 +390,9 @@ const extraParseProperties = {
       + "different mechanism and is not supported. The value is never logged."
   }
 };
+
+// 공식 lint_document·writing_guide 의 doc_type enum (kordoc 4.25.42+)
+const WRITING_DOC_TYPES = ["원페이퍼", "계획", "검토", "결과", "착수", "기본계획", "사업별쪽"];
 
 function decorateOpenApi(original) {
   const spec = structuredClone(original);
@@ -573,6 +606,11 @@ function decorateOpenApi(original) {
     },
     dryRun: boolStringProperty(
       "Detect and report redactions without changing document bytes."
+    ),
+    useModel: optionalBoolProperty(
+      "API 1.13.0+. Also detect person names and addresses with the learned model (name and address rules are switched on). "
+      + "The model (151 MB) is downloaded from Hugging Face on first use, so the server refuses it (403, code MODEL_DOWNLOAD_DISABLED) "
+      + "unless the environment variable KORDOC_ALLOW_MODEL_DOWNLOAD=1 is set. Default false."
     )
   }));
 
@@ -581,7 +619,17 @@ function decorateOpenApi(original) {
     markdown: { type: "string", description: "Edited Markdown content" },
     structure: optionalBoolProperty(
       "API 1.9.0+. false = apply text edits only, do not add or delete paragraphs (HWPX). Default: structure edits applied."
-    )
+    ),
+    image: {
+      type: "array",
+      maxItems: 7,
+      items: { type: "string", format: "binary" },
+      description:
+        "API 1.14.0+ (Kordoc 4.25.42+). Optional new pictures, as repeated multipart fields named image (at most 7). "
+        + "In markdown, change only the path of a picture line to the uploaded file name: the picture object keeps its size and "
+        + "position and only the picture data is replaced (PNG, JPG, GIF, BMP; body and table-cell pictures). A picture used in "
+        + "several places is not replaced (skipped). File names: letters, digits, . _ - only. Server paths are not accepted."
+    }
   }, ["file", "markdown"]));
 
   setBody("/v1/document/patch", multipartBody({
@@ -691,7 +739,40 @@ function decorateOpenApi(original) {
     numbers: optionalBoolProperty("Body numbers vs table numbers"),
     budget: optionalBoolProperty("Budget document check"),
     gate: optionalBoolProperty("Pre-approval gate (notation and style errors block)"),
-    preset: { type: "string", description: "Preset that scopes the gate (e.g. 보고서, 개조식)" }
+    preset: { type: "string", description: "Preset that scopes the gate (e.g. 보고서, 개조식)" },
+    pack: {
+      type: "string",
+      format: "binary",
+      description:
+        "API 1.14.0+ (Kordoc 4.25.42+). Agency pack (.kpack, from /v1/document/pack/build): compare the draft with the writing "
+        + "profile of the pack samples (section order, missing sections, □·ㅇ counts, endings, notation, AI-style words). "
+        + "Result list writing; advisory, outside the gate. Upload only — server paths are not accepted."
+    },
+    packKind: { type: "string", description: "API 1.14.0+. Document kind inside the pack (omit when the pack has one kind)." },
+    writing: {
+      type: "string",
+      description: "API 1.14.0+. Built-in writing profile name instead of pack (e.g. 광진구 = 서울 광진구)."
+    },
+    docType: {
+      type: "string",
+      enum: WRITING_DOC_TYPES,
+      description: "API 1.14.0+. Document type for the pack/writing comparison. Omit: decided from title, pages and □ count."
+    }
+  }, []));
+
+  setBody("/v1/document/writing-guide", multipartBody({
+    pack: {
+      type: "string",
+      format: "binary",
+      description: "Agency pack (.kpack) whose sample writing profile to show. Give pack or agency."
+    },
+    packKind: { type: "string", description: "Document kind inside the pack (omit when the pack has one kind)." },
+    agency: { type: "string", description: "Built-in writing profile: 서울 광진구 (alias 광진구)." },
+    docType: {
+      type: "string",
+      enum: WRITING_DOC_TYPES,
+      description: "Show the structure for this document type when the profile has 2+ samples of it."
+    }
   }, []));
 
   setBody("/v1/document/validate", multipartBody({
@@ -751,7 +832,8 @@ function decorateOpenApi(original) {
               "기안문", "시행문", "공문", "공문서", "보고서", "계획서", "계획", "통지",
               "알림", "안내", "회의록", "개조식", "개조식보고서", "정부보고서",
               "정부표준개조식보고서", "보도자료", "업무보고", "부처업무보고",
-              "중앙부처보고서", "서울방침", "방침서", "방침"
+              "중앙부처보고서", "서울방침", "방침서", "방침",
+              "bangchim", "gwangjin", "광진구", "광진구보고서", "광진"
                   ],
                   description:
                     "Document-type preset. 개조식 and 업무보고 turn the cover page on "
@@ -793,6 +875,12 @@ function decorateOpenApi(original) {
                   type: "string",
                   enum: ["ㅇ", "○", "◦", "❍"],
                   description: "2단계 항목부호. 미지정이면 통지·보도자료 ㅇ, 그 외 ○."
+                },
+                summaryFill: {
+                  type: "string",
+                  description:
+                    "API 1.14.0+ (Kordoc 4.25.42+). 요약 박스 바탕: \"#RRGGBB\" 또는 \"none\"(바탕 없음). "
+                    + "미지정이면 프리셋 값(광진구 프리셋 gwangjin 은 none)."
                 }
               }
             }
@@ -818,7 +906,9 @@ function decorateOpenApi(original) {
         "Optional JSON object using official Kordoc generate_document options. " +
         "Server-controlled markdown, output_path, profile_path and image_dir values are ignored. " +
         "Options are FLAT here (unlike generate/hwpx, which nests them under gongmun): " +
-        "e.g. {\"preset\":\"보고서\",\"agency\":\"국세청\"}. An unknown agency name returns 400 with the supported list."
+        "e.g. {\"preset\":\"보고서\",\"agency\":\"국세청\"}. An unknown agency name returns 400 with the supported list. " +
+        "API 1.14.0+: preset 광진구 (gwangjin) and summary_fill (\"#RRGGBB\" or \"none\"). Server path keys " +
+        "(template_path, layout_path, pack_path, ...) are refused — upload template, layout or pack instead."
     },
     profile: {
       type: "string",
@@ -1188,6 +1278,8 @@ async function readAdvancedGenerateParts(request) {
   const fields = {};
   let profile = null;
   let template = null;
+  let layout = null;
+  let pack = null;
   const images = [];
 
   for await (const part of request.parts()) {
@@ -1217,6 +1309,17 @@ async function readAdvancedGenerateParts(request) {
       continue;
     }
 
+    if (part.fieldname === "layout" || part.fieldname === "pack") {
+      const isLayout = part.fieldname === "layout";
+      if (isLayout ? layout : pack) {
+        const e = new Error(`only one ${part.fieldname} file is allowed`);
+        e.statusCode = 400;
+        throw e;
+      }
+      if (isLayout) layout = item; else pack = item;
+      continue;
+    }
+
     if (part.fieldname === "template") {
       if (template) {
         const e = new Error("only one template file is allowed");
@@ -1234,7 +1337,7 @@ async function readAdvancedGenerateParts(request) {
     throw e;
   }
 
-  return { fields, profile, template, images };
+  return { fields, profile, template, layout, pack, images };
 }
 
 function requireFile(files, name = "file") {
@@ -1318,6 +1421,9 @@ function binaryFromResult(result) {
 }
 
 // kordoc ParseOptions 중 불리언으로 «그대로 통과» 시키는 것들 (4.18.2). 필드를 안 주면 kordoc 기본값이다.
+const MAX_IMAGES_CAP = 1000;
+const MAX_IMAGE_BYTES_CAP = 256 * 1024 * 1024;
+
 const PASS_THROUGH_BOOLEANS = [
   "scriptTags",
   "keepTrailingEmptyCols",
@@ -1330,7 +1436,9 @@ const PASS_THROUGH_BOOLEANS = [
   "memos",
   "qrCodes",
   "dropBlankImages",
-  "htmlCellLinks"
+  "htmlCellLinks",
+  "charts",
+  "imageAlt"
 ];
 
 async function parseInput(file, fields = {}) {
@@ -1448,6 +1556,19 @@ async function parseInput(file, fields = {}) {
     }
     opts.ocrDetLongSide = n;
   }
+  // API 1.14.0 (kordoc 4.25.53+): PDF 그림 추출 상한. 안 주면 엔진 기본(200개·128MB) 그대로. 서버 메모리 보호로 올리는 폭은 막는다(1000개·256MB).
+  for (const [name, max] of [["maxImages", MAX_IMAGES_CAP], ["maxImageBytes", MAX_IMAGE_BYTES_CAP]]) {
+    if (fields[name] !== undefined && fields[name] !== "") {
+      const raw = String(fields[name]);
+      const n = Number(raw);
+      if (!/^\d+$/.test(raw) || n < 1 || n > max) {
+        const e = new Error(`${name} must be an integer between 1 and ${max} (or omitted)`);
+        e.statusCode = 400;
+        throw e;
+      }
+      opts[name] = n;
+    }
+  }
   // ocrLines (kordoc 4.24.x, API 1.10.0): 켜면 결과에 ocrLines 가 붙고 cleanResult 가 그대로 내보낸다.
   // 끄면(안 주거나 false) 엔진에 아무것도 넘기지 않아 종전과 산출이 같다. ocrRecDict(서버 로컬 모델 파일)는 열지 않는다.
   if (fields.ocrLines !== undefined && fields.ocrLines !== "") {
@@ -1484,6 +1605,15 @@ app.get("/", async () => ({
 
 // 2026-09-27: /v1/ 별칭을 더한다. parse URL 에서 base 를 유도하는 프로브가
 // /v1/health 를 찔러 404 를 받던 것을 막는다. 루트 경로는 그대로 둔다.
+// API 1.13.0: 소비자가 «이 서버가 무엇을 아는가» 를 /health 로 확인하는 목록. 새 기능을 더하면 여기에도 적는다.
+const CAPABILITIES = [
+  "parse.ocrLines", "parse.memos", "parse.qrCodes", "parse.htmlCellLinks", "parse.charts",
+  "document.addMemo", "document.convertHwpx", "document.agencyPack", "document.redact.useModel",
+  // API 1.14.0 (kordoc 4.25.58)
+  "parse.odt", "parse.imageAlt", "parse.maxImages",
+  "document.writingGuide", "document.lint.writing", "document.patch.images", "document.generate.summaryFill"
+];
+
 const healthPayload = async () => ({
   // ok 와 status 를 «둘 다» 낸다 — 두 대의 응답을 맞추되 어느 쪽 키를 읽던
   // 기존 소비자도 깨지지 않게 한다 (2026-09-27).
@@ -1494,7 +1624,10 @@ const healthPayload = async () => ({
   api: API_VERSION,
   activeJobs,
   queuedJobs: jobQueue.length,
-  concurrency: CONCURRENCY
+  concurrency: CONCURRENCY,
+  // API 1.13.0: 지원 기능 목록(필드 추가만 — 위 필드는 그대로).
+  capabilities: CAPABILITIES,
+  redactModelAllowed: ALLOW_MODEL_DOWNLOAD
 });
 app.get("/health", healthPayload);
 app.get("/v1/health", healthPayload);
@@ -2269,8 +2402,13 @@ app.post(
       fields,
       profile,
       template,
+      layout,
+      pack,
       images
     } = await readAdvancedGenerateParts(request);
+
+    const asHwp =
+      String(fields.outputFormat ?? "hwpx").toLowerCase() === "hwp";
 
     const markdown =
       fields.markdown !== undefined
@@ -2303,10 +2441,19 @@ app.post(
       ...mcpOptions
     } = options;
 
+    // API 1.14.0 보안: 남은 옵션에 서버 경로 키(*_path·*_dir: template_path·layout_path·pack_path 등)가 있으면 거부한다.
+    // 종전에도 공식 MCP 의 KORDOC_ROOT(요청마다 새 임시 폴더) 검사가 막았다 — 래퍼에서 한 번 더, 명시적으로 막는다.
+    const pathKey = Object.keys(mcpOptions).find((k) => /_(path|dir)$/i.test(k));
+    if (pathKey) {
+      return reply.code(400).send({
+        error: `options.${pathKey}: server paths are not accepted — upload template, layout or pack instead`
+      });
+    }
+
     const buffer = await withSlot(() =>
       withTempWorkspace(async (root) => {
         const outputPath =
-          join(root, "generated.hwpx");
+          join(root, asHwp ? "generated.hwp" : "generated.hwpx");
 
         let profilePath;
 
@@ -2392,8 +2539,22 @@ app.post(
           await writeFile(templatePath, template.buffer);
         }
 
+        let layoutPath;
+        if (layout) {
+          layoutPath = join(root, "layout.pdf");
+          await writeFile(layoutPath, layout.buffer);
+        }
+
+        let packPath;
+        if (pack) {
+          packPath = join(root, "pack.kpack");
+          await writeFile(packPath, pack.buffer);
+        }
+
         const toolArguments = {
           ...mcpOptions,
+          ...(layoutPath ? { layout_path: layoutPath } : {}),
+          ...(packPath ? { pack_path: packPath } : {}),
           markdown,
           output_path: outputPath,
           ...(templatePath
@@ -2440,6 +2601,20 @@ app.post(
       buffer.byteOffset,
       buffer.byteOffset + buffer.byteLength
     );
+
+    if (asHwp) {
+      if (buffer.subarray(0, 4).toString("hex") !== "d0cf11e0") {
+        return reply.code(500).send({
+          error: "generated output is not an HWP 5 (OLE) file"
+        });
+      }
+      return setDownload(
+        reply,
+        "generated.hwp",
+        "application/x-hwp",
+        buffer
+      );
+    }
 
     if (kordoc.detectFormat(ab) !== "hwpx") {
       return reply.code(500).send({
@@ -2627,6 +2802,9 @@ app.post(
             format: fileFormat || format,
             ...(outputBase ? { output_path: outputBase } : {}),
             ...(highlights ? { highlights } : {}),
+            ...(fields.password
+              ? { password: String(fields.password) }
+              : {}),
             ...(fields.reflowMode
               ? { reflow_mode: String(fields.reflowMode) }
               : {}),
@@ -3010,12 +3188,15 @@ app.post(
       "Document",
       "Patch HWP/HWPX via native Kordoc MCP",
       "Patch an existing HWP or HWPX using Kordoc native patch_document. " +
-      "The edited Markdown should preserve the original block order and structure."
+      "The edited Markdown should preserve the original block order and structure. " +
+      "API 1.14.0+: repeated image parts replace pictures (official image_dir)."
     )
   },
   async (request, reply) => {
-    const { files, fields } = await readParts(request);
-    const file = requireFile(files);
+    // API 1.14.0: image 파트를 여러 개 받으려고 readMultiParts. file 은 종전(readParts)처럼 마지막 것이 이긴다.
+    const { files, fields } = await readMultiParts(request);
+    const file = requireFile({ file: files.file?.at(-1) });
+    const images = files.image ?? [];
 
     if (
       fields.markdown === undefined ||
@@ -3047,6 +3228,9 @@ app.post(
 
         await writeFile(inputPath, file.buffer);
 
+        // 보안: 클라이언트는 서버 경로를 줄 수 없다. 올린 그림만 요청마다 새로 만든 임시 폴더(root/images)에 두고 그 폴더를 넘긴다.
+        const imageDir = images.length > 0 ? await saveUploadedImages(root, images) : undefined;
+
         const result = await runKordocMcpTool(
           root,
           "patch_document",
@@ -3056,7 +3240,8 @@ app.post(
             output_path: outputPath,
             ...(fields.structure !== undefined
               ? { structure: booleanValue(fields.structure, true) }
-              : {})
+              : {}),
+            ...(imageDir ? { image_dir: imageDir } : {})
           }
         );
 
@@ -3087,6 +3272,251 @@ app.post(
             : "application/hwp+zip",
           buffer
         );
+      })
+    );
+  }
+);
+
+/* ── API 1.12.0: 공식 kordoc-mcp 상위집합 보강(메모·HWP→HWPX·기관팩) ──
+   공식 MCP 도구를 그대로 실행하고, 결과 텍스트와 출력 파일(base64)을 {ok,text,files[]} 로 돌려준다. */
+async function readMultiParts(request) {
+  const files = {};
+  const fields = {};
+  for await (const part of request.parts()) {
+    if (part.type === "file") {
+      (files[part.fieldname] ||= []).push({
+        filename: part.filename,
+        mimetype: part.mimetype,
+        buffer: await part.toBuffer()
+      });
+    } else {
+      fields[part.fieldname] = part.value;
+    }
+  }
+  return { files, fields };
+}
+
+// API 1.14.0: 올린 기관팩을 root/_pack/pack.kpack 에 쓴다(문서 파일 이름과 겹치지 않게 하위 폴더).
+async function savePack(root, pack) {
+  const dir = join(root, "_pack");
+  await mkdir(dir, { recursive: true });
+  const p = join(dir, "pack.kpack");
+  await writeFile(p, pack.buffer);
+  return p;
+}
+
+// API 1.14.0: 올린 그림을 root/images 에 쓴다. 파일 이름은 영숫자·._- 만(경로·숨김 파일 불가), 중복 불가.
+async function saveUploadedImages(root, images) {
+  const dir = join(root, "images");
+  await mkdir(dir, { recursive: true });
+  const seen = new Set();
+  for (const image of images) {
+    const name = safeUploadFilename(image.filename);
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.[A-Za-z0-9]+$/.test(name) || name.includes("..")) {
+      throw badRequest(`invalid image filename: ${name}`);
+    }
+    if (seen.has(name)) throw badRequest(`duplicate image filename: ${name}`);
+    seen.add(name);
+    await writeFile(join(dir, name), image.buffer);
+  }
+  return dir;
+}
+
+function badRequest(message) {
+  const e = new Error(message);
+  e.statusCode = 400;
+  return e;
+}
+
+function oneFile(files, name) {
+  const f = files[name]?.[0];
+  if (!f) throw badRequest(`${name} is required`);
+  return f;
+}
+
+const DOC_TOOL_MIME = {
+  ".hwpx": "application/hwp+zip",
+  ".hwp": "application/x-hwp",
+  ".kpack": "application/octet-stream"
+};
+
+async function runDocumentTool(root, tool, args, outputPath) {
+  const result = await runKordocMcpTool(root, tool, args);
+  const text = (result?.content ?? [])
+    .filter((i) => i?.type === "text")
+    .map((i) => i.text)
+    .join("\n")
+    .trim();
+  if (result?.isError) throw badRequest(text || `Kordoc ${tool} failed`);
+  const files = [];
+  if (outputPath) {
+    files.push({
+      name: basename(outputPath),
+      mimeType: DOC_TOOL_MIME[extname(outputPath).toLowerCase()] || "application/octet-stream",
+      data: (await readFile(outputPath)).toString("base64")
+    });
+  }
+  return { ok: true, text, files };
+}
+
+app.post(
+  "/v1/document/memo",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "Document",
+      "Add a memo to HWPX/HWP",
+      "API 1.12.0+. Official Kordoc add_memo: attach a Hancom-style memo to an anchor text. " +
+        "Multipart: file (HWPX or HWP 5), anchor, text, author (default kordoc), occurrence (0-based). " +
+        "Returns {ok,text,files:[memo.hwpx base64]}."
+    )
+  },
+  async (request) => {
+    const { files, fields } = await readMultiParts(request);
+    const file = oneFile(files, "file");
+    if (!fields.anchor) throw badRequest("anchor is required");
+    if (!fields.text) throw badRequest("text is required");
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        const name = safeUploadFilename(file.filename || "document.hwpx");
+        if (!/\.(hwpx|hwp)$/i.test(name)) throw badRequest("memo supports HWPX/HWP only");
+        const input = join(root, name);
+        const out = join(root, "memo.hwpx");
+        await writeFile(input, file.buffer);
+        return runDocumentTool(root, "add_memo", {
+          file_path: input,
+          anchor: String(fields.anchor),
+          text: String(fields.text),
+          ...(fields.author ? { author: String(fields.author) } : {}),
+          ...(fields.occurrence !== undefined ? { occurrence: Number(fields.occurrence) } : {}),
+          output_path: out
+        }, out);
+      })
+    );
+  }
+);
+
+app.post(
+  "/v1/document/convert/hwpx",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "Document",
+      "Convert HWP to HWPX",
+      "API 1.12.0+. Official Kordoc convert_to_hwpx. Multipart: file (HWP/HML), password (optional), " +
+        "engine (kordoc|hancom|auto, default kordoc). Returns {ok,text,files:[converted.hwpx base64]}."
+    )
+  },
+  async (request) => {
+    const { files, fields } = await readMultiParts(request);
+    const file = oneFile(files, "file");
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        const name = safeUploadFilename(file.filename || "document.hwp");
+        if (!/\.(hwp|hml)$/i.test(name)) throw badRequest("convert supports HWP/HML only");
+        const input = join(root, name);
+        const out = join(root, "converted.hwpx");
+        await writeFile(input, file.buffer);
+        return runDocumentTool(root, "convert_to_hwpx", {
+          file_path: input,
+          output_path: out,
+          ...(fields.password ? { password: String(fields.password) } : {}),
+          ...(fields.engine ? { engine: String(fields.engine) } : {})
+        }, out);
+      })
+    );
+  }
+);
+
+app.post(
+  "/v1/document/pack/build",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "Document",
+      "Build an agency pack (.kpack)",
+      "API 1.12.0+. Official Kordoc build_agency_pack. Multipart: sample (1-50 HWPX, repeat the field), " +
+        "name, kind (default report), into (optional existing .kpack). Returns {ok,text,files:[pack.kpack base64]}."
+    )
+  },
+  async (request) => {
+    const { files, fields } = await readMultiParts(request);
+    const samples = files.sample ?? [];
+    if (samples.length < 1 || samples.length > 50) throw badRequest("sample: 1-50 HWPX files are required");
+    if (!fields.name) throw badRequest("name is required");
+    const into = files.into?.[0];
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        const paths = [];
+        for (const [i, f] of samples.entries()) {
+          const p = join(root, `sample_${String(i + 1).padStart(3, "0")}.hwpx`);
+          await writeFile(p, f.buffer);
+          paths.push(p);
+        }
+        let intoPath;
+        if (into) {
+          intoPath = join(root, "into.kpack");
+          await writeFile(intoPath, into.buffer);
+        }
+        const out = join(root, "pack.kpack");
+        return runDocumentTool(root, "build_agency_pack", {
+          sample_paths: paths,
+          name: String(fields.name),
+          ...(fields.kind ? { kind: String(fields.kind) } : {}),
+          ...(intoPath ? { into_path: intoPath } : {}),
+          output_path: out
+        }, out);
+      })
+    );
+  }
+);
+
+app.post(
+  "/v1/document/pack/info",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "Document",
+      "Show an agency pack summary",
+      "API 1.12.0+. Official Kordoc agency_pack_info. Multipart: pack (.kpack). Returns {ok,text,files:[]}."
+    )
+  },
+  async (request) => {
+    const { files } = await readMultiParts(request);
+    const pack = oneFile(files, "pack");
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        const p = join(root, "pack.kpack");
+        await writeFile(p, pack.buffer);
+        return runDocumentTool(root, "agency_pack_info", { pack_path: p });
+      })
+    );
+  }
+);
+
+app.post(
+  "/v1/document/writing-guide",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "Document",
+      "Show writing rules from an agency pack or a built-in profile",
+      "API 1.14.0+ (Kordoc 4.25.42+). Official Kordoc writing_guide: section order, amount (□·ㅇ·- counts), endings, "
+        + "heads, notation habits and frequent/avoided words. Multipart: pack (.kpack upload) or agency (built-in, e.g. 광진구), "
+        + "optional packKind, docType. Server paths are not accepted. Returns {ok,text,files:[]}."
+    )
+  },
+  async (request) => {
+    const { files, fields } = await readMultiParts(request);
+    const args = {};
+    if (fields.agency) args.agency = String(fields.agency);
+    if (fields.packKind) args.pack_kind = String(fields.packKind);
+    if (fields.docType) args.doc_type = String(fields.docType);
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        if (files.pack?.[0]) args.pack_path = await savePack(root, files.pack[0]);
+        if (!args.pack_path && !args.agency) throw badRequest("give pack or agency");
+        return runDocumentTool(root, "writing_guide", args);
       })
     );
   }
@@ -3195,6 +3625,20 @@ app.post(
       fields.dryRun,
       false
     );
+    const useModel = booleanValue(
+      fields.useModel,
+      false
+    );
+
+    // 학습 모델은 외부(Hugging Face)에서 모델을 내려받는다 — 서버가 허용(KORDOC_ALLOW_MODEL_DOWNLOAD=1)했을 때만.
+    if (useModel && !ALLOW_MODEL_DOWNLOAD) {
+      return reply.code(403).send({
+        error:
+          "이 서버는 인명·주소 학습 모델(useModel)을 쓸 수 없습니다. 모델을 외부(Hugging Face)에서 내려받아야 해서 "
+          + "서버 환경변수 KORDOC_ALLOW_MODEL_DOWNLOAD=1 이 있을 때만 허용합니다. useModel 없이 다시 요청하세요.",
+        code: "MODEL_DOWNLOAD_DISABLED"
+      });
+    }
 
     if (
       rules !== undefined &&
@@ -3235,6 +3679,22 @@ app.post(
         ? { maskChar }
         : {})
     };
+
+    // ponytail: 모델 입력은 마크다운 전체 한 번(문서 한 건 수백 ms). 공식 redact-doc 은 data:image 줄을 공백으로 가린 채 넣는다.
+    if (useModel) {
+      options.rules = [...new Set([...(rules ?? kordoc.DEFAULT_REDACT_RULES), "name", "address"])];
+      const model = await kordoc.loadPiiModel();
+      try {
+        options.modelSpans = await model.detect(
+          parsed.markdown
+            .split("\n")
+            .map((l) => (l.includes("data:image/") ? " ".repeat(l.length) : l))
+            .join("\n")
+        );
+      } finally {
+        await model.release();
+      }
+    }
 
     const redacted = kordoc.redactMarkdown(
       parsed.markdown,
@@ -3425,6 +3885,10 @@ app.post(
       }
     }
     if (fields.preset) toolArguments.preset = String(fields.preset);
+    // API 1.14.0 (kordoc 4.25.42+): 견본 글쓰기 프로필과 견주기. 기관팩은 «올린 파일» 만 받는다(서버 경로 pack_path 는 열지 않는다).
+    if (fields.writing) toolArguments.writing = String(fields.writing);
+    if (fields.docType) toolArguments.doc_type = String(fields.docType);
+    if (fields.packKind) toolArguments.pack_kind = String(fields.packKind);
     if (fields.text !== undefined) toolArguments.text = String(fields.text);
     if (fields.blocks !== undefined) {
       const blocks = jsonValue(fields.blocks);
@@ -3450,6 +3914,7 @@ app.post(
           await writeFile(inputPath, file.buffer);
           toolArguments.file_path = inputPath;
         }
+        if (files.pack) toolArguments.pack_path = await savePack(root, files.pack);
         const result = await runKordocMcpTool(root, "lint_document", toolArguments);
         const text = (result.content ?? [])
           .filter((item) => item && item.type === "text" && typeof item.text === "string")

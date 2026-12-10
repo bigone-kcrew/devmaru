@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.9.9 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.10.0 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.9.9](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.9.9) |
+| **릴리스** | [v1.10.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.10.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |

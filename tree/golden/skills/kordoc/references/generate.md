@@ -59,7 +59,7 @@ The template's page setup, fonts, title table, contact line, summary box (`>`), 
 
 If the user hands over a sample HWPX and asks to keep it exactly ("the same form", edit its lines and cells in place, keep logos, approval box and tables as they are), do not use `--template`: follow "Copy a sample's form" in `references/patch.md`.
 
-More generation options accepted in the options file (same names as the official `generate_document` tool): `paper` (A4, A3, B4, B5, Letter), `landscape`, `columns` (1-8), `header`, `footer`, `inline_math` (render `$...$` as Hancom equations), and `gate: true` (approval gate: when the draft has notation or style errors, or prose or structure findings, the call returns the list of findings instead of a file; fix the text and call again).
+More generation options accepted in the options file (same names as the official `generate_document` tool): `paper` (A4, A3, B4, B5, Letter), `landscape`, `columns` (1-8), `column_gap_mm` (gap between columns, mm), `column_line` (rule between columns), `header`, `footer`, `inline_math` (render `$...$` as Hancom equations), and `gate: true` (approval gate: when the draft has notation or style errors, or prose or structure findings, the call returns the list of findings instead of a file; fix the text and call again).
 
 The lower-level generator remains available:
 
@@ -68,6 +68,38 @@ kordoc-api generate-hwpx input.md   --options options.json   -o output.hwpx
 ```
 
 Use the lower-level command only when the advanced generator is not appropriate for the requested workflow or compatibility requires it.
+
+### Save as HWP 5 (API 1.12.0+)
+
+Give the output a `.hwp` name and the document is saved as an HWP 5 binary instead of HWPX:
+
+```bash
+kordoc-api generate-hwpx-advanced input.md   -o output.hwp
+```
+
+Only the output name changes; the options are the same. The helper checks that the result is an HWP 5 file (OLE header `D0CF11E0`). `kordoc-api validate` checks HWPX only, so for a `.hwp` re-read it to verify: `kordoc-api parse output.hwp`. Prefer HWPX when the reader can open it; use `.hwp` only when an HWP 5 file is required.
+
+### Agency pack and layout from a report PDF (API 1.12.0+)
+
+Agency pack: bundle the form of a few of an agency's HWPX documents once, then write new documents in that form.
+
+```bash
+kordoc-api pack-build sample1.hwpx sample2.hwpx --name "OO시" --kind report -o agency.kpack
+kordoc-api pack-info agency.kpack                                          # summary and how to write for that form
+kordoc-api generate-hwpx-advanced input.md   --pack agency.kpack   -o output.hwpx
+```
+
+- `pack-build` takes 1 to 50 HWPX samples of the same kind of document (convert an HWP sample with `kordoc-api convert-hwpx` first). `--kind` names the document kind (default `report`); `--into` adds a kind to an existing pack.
+- `--pack` is used instead of `--template`. To choose a kind inside a pack with several, put `"pack_kind"` in the options file.
+- Read the `pack-info` text: it lists the roles the samples lacked, and Kordoc substitutes the nearest form for them.
+
+Layout from a report PDF: `--layout report.pdf` makes the new document follow that PDF's measured page margins, line spacing and numbered levels. It must be used together with `preset` in the options file; without a preset the call stops with an error before generating.
+
+```bash
+kordoc-api generate-hwpx-advanced input.md   --options options.json   --layout report.pdf   -o output.hwpx
+```
+
+The pack file and the layout PDF each count toward the 8-file upload limit.
 
 ### Generate with images
 

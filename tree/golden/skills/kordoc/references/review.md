@@ -64,7 +64,7 @@ Validation checks package/XML consistency. Treat validation success as structura
 Use the helper. It renders HWP/HWPX in the actual typeset layout:
 
 ```text
-kordoc-api render-native <file> -o <output> [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>]
+kordoc-api render-native <file> -o <output> [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>] [--password-env <VAR> | --password-file <path>]
 ```
 
 - `png` / `jpeg` (default png): raster image. Without `--pages` an HWPX is stacked into one tall image; with `--pages` each page is its own file. `svg`: one file for the whole HWPX without `--pages`. `html`: one self-contained layout HTML file. `pdf`: PDF printed by the central service's Chromium.

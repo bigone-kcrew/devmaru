@@ -2,7 +2,7 @@ services:
   kordoc:
     build:
       context: .
-    image: kordoc:4.24.68-api1.11.0-20261112r1
+    image: kordoc:4.25.58-api1.14.0-20261209r1
     container_name: kordoc
     restart: unless-stopped
 

@@ -8,6 +8,62 @@
 
 ---
 
+## 1.10.0 — 2026-12-10 — Golden 1.3.2(원본 운영 0.6.6 동기화) · Kordoc 4.25.58 / API 1.14.0 · 관리형 MCP 0.5.0 · 빌드 캐시 정리 플래그 감지
+
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.3.1 → 1.3.2, 회원 컨테이너 재생성 필요). `update` 는 Golden 새 이미지 빌드(수십 분, 인터넷 필요)와 Kordoc 이미지 재빌드·재시작(40 단계 `compose up -d --build`)을 함께 합니다 — Kordoc 은 재빌드·재기동 동안 잠시 응답하지 않습니다.
+
+### ✨ 바뀐 것 — Golden 이미지 1.3.1 → 1.3.2
+원본 운영 환경의 Golden 0.6.6(2026-12-10 승격) 핀을 그대로 가져왔습니다. 킷 전용 차이(`openssh-sftp-server`·ping 파일 capability 제거·arm64 핀·`INSTALL_OFFICE`)는 그대로입니다.
+
+| 도구 | 1.3.1 | 1.3.2 |
+|---|---|---|
+| Claude Code | 2.1.336 | 2.1.337 |
+| Codex | 0.173.0 | 0.175.0 |
+| Paseo | 0.19.1 | **0.20.3** |
+| Vercel CLI | 68.6.0 | 68.9.0 |
+| Antigravity(`agy`) | 1.5.23 | 1.5.27 |
+| gh · glab | 2.106.0 · 1.135.0 | 2.106.1 · 1.138.0 |
+| pnpm · uv | 12.26.0 · 0.13.12 | 12.28.0 · 0.13.13 |
+| Node.js(deb) | 24.23.0 | 24.24.0 |
+| archify 스킬 | 3.3.4 | 3.3.5 |
+
+- x86_64 sha256 은 원본 운영 Dockerfile 의 값이고, 공식 체크섬 파일(gh·glab)과 직접 내려받은 파일(Antigravity·archify)로 같은 값임을 다시 확인했습니다. arm64 값(gh·glab)은 공식 체크섬 파일에서, Antigravity arm64 는 직접 내려받아 계산했습니다(파일이 aarch64 실행 파일이고 버전 문자열 1.5.27 을 담고 있음을 확인).
+- 이미지 안 `kordoc-api` 헬퍼와 `kordoc` Core 스킬을 원본 운영본으로 맞췄습니다(1.9.0 에서는 킷 Kordoc 서비스가 API 1.11 이라 일부러 두었던 것). 새로 안내하는 명령: `memo` · `convert-hwpx` · `pack-build` · `pack-info` · HWP 5 저장(`-o *.hwp`) · `redact --use-model` · 사무 문서 변환 참고(`references/office-convert.md`).
+- 회차 검사는 `releases/1.3.2.checks` 입니다(검사 항목은 1.3.1 과 같고, 기대값은 Dockerfile ARG 에서 읽습니다). 옛 `1.3.1.checks` 는 뺐습니다. Core 스킬 개수(킷 22개)는 바뀌지 않았습니다.
+
+### ✨ 바뀐 것 — Kordoc 서비스 4.24.68 / API 1.11.0 → 4.25.58 / API 1.14.0
+- 이미지 태그 `kordoc:4.25.58-api1.14.0-20261209r1`. 빌드 입력(Dockerfile·`package.json`·`package-lock.json`·`src/server.mjs`)은 원본 운영에서 2026-12-09 교체에 쓴 것과 같습니다. Dockerfile 에 `KORDOC_NO_HANCOM=1`(리눅스에는 한/글 자체 저장 엔진이 없음)과 선택 의존성(`@rhwp/core`·`libheif-js`) 빌드 확인이 들어갑니다.
+- API 1.12.0~1.14.0 에서 늘어난 것: 메모 달기 · HWP→HWPX 변환 · 기관팩(`.kpack`) 만들기·정보 · HWP 5 저장 · HEIC/HEIF 입력(1.12) / 개인정보 가리기의 학습 모델(이름·주소, 151 MB 모델을 내려받아야 해서 **기본 거부** — 서버에 `KORDOC_ALLOW_MODEL_DOWNLOAD=1` 일 때만) · `/health` 지원 기능 목록(1.13) / 글쓰기 규칙(`writing-guide`) · 견본과 견주는 검수 · 고치기의 그림 교체 · PDF 그림 추출 상한 · 그림 설명(alt) · 요청 옵션의 서버 경로 키 거부(1.14). 기존 API 는 그대로입니다.
+- **관리형 MCP(`managed-mcp/kordoc`) 0.5.0** — 원본 운영본 그대로. 새 기능(`writing_guide`·`lint_document` 의 견본 비교·`patch_document` 의 그림 교체)만 중앙 REST 를 직접 부르고(주소·토큰·제한 시간은 헬퍼와 같은 환경변수 `KORDOC_API_BASE`·`KORDOC_API_TOKEN`·`KORDOC_API_TIMEOUT`), 종전 도구는 종전처럼 헬퍼를 탑니다. 이미 열린 세션은 MCP 를 다시 띄울 때 반영됩니다.
+
+### 🐛 고친 것
+- **`<접두어>-disk-clean run buildcache` 가 docker 29 에서 실패하던 결함** — docker 29 의 `builder prune` 에는 `--keep-storage` 가 없습니다(`--reserved-space` 로 바뀜). 이제 실행 직전 `docker builder prune --help` 를 보고 `--reserved-space` 가 있으면 그것을, 없고 `--keep-storage` 가 있으면 그것을 씁니다. **둘 다 없으면 거부합니다**(종료 코드 2, 아무것도 지우지 않음 — `prune -a`·`system prune` 같은 일괄 정리로 대신하지 않습니다). 보관량은 그대로 10 GB 입니다. 두 플래그의 의미(보관량 / 항상 남길 공간)가 달라 실제로 남는 양은 다를 수 있습니다.
+- 포털 Guide 의 «ssh 별칭» 예시가 원본 운영 서버 이름이던 것을 이 서버의 접두어로 바꿨습니다(`Host <접두어>` · `ssh <접두어>`).
+- 릴리스 tarball 에 시험이 만든 파이썬 캐시(`tree/host/scripts/__pycache__/*.pyc`)가 들어가던 것을 뺐습니다.
+
+### ⚠️ 알아 둘 것
+- **Paseo 0.20** — MCP 서버가 붙은 Claude 세션은 Claude Code 2.1.326 이상을 요구합니다(이미지는 2.1.337). 데몬 암호를 재시작 없이 바꾸고(`set-password --remove` 추가) 바꾸면 다른 원격 세션이 끊깁니다. 릴레이 트래픽 형식이 바뀌어 **오래된 Paseo 앱은 접속이 안 될 수 있습니다** — 회원에게 앱 업데이트를 안내하세요. `config.json` 형식은 0.19.1 과 같습니다.
+- **Codex 0.175** — `-c`/`--config` 는 옛 키만 받습니다(폐기 예고). 이미지와 Paseo 는 이 옵션을 쓰지 않습니다.
+- **Antigravity 1.5.26+** — `agy acp` 의 클라이언트 MCP 가 기본 «지연 로드» 로 바뀌어 Antigravity 에이전트에서 MCP 도구가 보이는 방식이 달라질 수 있습니다. 1.5.27 부터 `hooks.json` PreToolUse 의 ask/deny 가 실제로 적용됩니다.
+- Kordoc 서비스의 npm 의존성은 원본 운영과 같게 두었습니다. `npm audit --omit=dev` 는 1.9.9 의 잠금 파일과 같은 권고(cross-spawn · glob · minimatch)에 `ws` 1건이 더해진 5건을 보고합니다(운영과 같은 상태, 이번 범위에서 고치지 않음).
+
+### 🔜 다음 후보(이번 버전에서 뺀 것과 사유)
+- **`.private` 접근 규약**(`workspace-create` 가 관리자 ACL 을 `.private` 까지 재귀 적용 ↔ 문서 «어떤 정책에서도 안 열림») — 닫을지 여는지 결정(D1)이 먼저입니다. 결정 전에는 바꾸지 않습니다.
+- **정비 락 보정**(잡기 3초 재시도 · 락 파일 0600 · root 아닐 때 확인 · `golden-rc` 의 락 경로 · canary·DR 백업의 재진입 락) — canary 에 락을 넣으면 RC 밖 호출 경로가 영향을 받는데 그 경로를 전부 확인하지 못했습니다.
+- **Golden 원클릭 GitHub 한도**(시작 전 남은 횟수 확인 · 토큰 파일 · `GOLDEN.md` 의 `--refresh` 설명 정정) — 토큰 파일은 새 비밀이라 백업·이관 제외 목록까지 함께 설계해야 합니다.
+- **DR 운영자 홈 제외 목록 · 비정상 종료 뒤 평문 스테이징 점검**, **하이픈 접두어용 토큰 분리**(`PFX_ENV`), **`age` 포함·에이전트 지침의 `.private` 한계 문구·회원 workspace 백업** — 결정 대기이거나 템플릿 여러 곳을 건드려 따로 시험이 필요합니다.
+- 원클릭 «진행 표시» 는 검토만 했습니다: 킷의 `golden rc` 는 이미 하위 단계 `[n/5]`·경과 시간·빌드 단계 진행을 터미널에 내므로 고칠 것이 없었습니다(멈춘 듯 보인 것은 원본 운영의 별도 RC 도구가 로그로만 보낸 경우).
+
+### 🧪 확인한 것 · 못 한 것
+- 확인: 로컬 시험 전체(가짜 docker·가짜 도구), 빌드 캐시 정리의 새 시험(docker 29 help → `--reserved-space` · 옛 help → `--keep-storage` · 둘 다 없음 → 거부·prune 0), 릴리스 점검(`check-release.sh`), 접두어 `devmaru`·`myorg` 렌더링, 공개본의 운영 고유 문자열·비밀 패턴 0, 바뀐 셸 파일의 `bash -n`.
+- 못 한 것: **실제 Golden 1.3.2 빌드·selftest·canary**(원본 운영 0.6.6 은 같은 핀으로 RC·승격·회원 재생성까지 끝났지만, 킷 이미지는 시험 VM 이 없어 빌드하지 않았습니다) · arm64 빌드 · **킷 서버에서 Kordoc 4.25.58 이미지 빌드·OCR·새 API 호출**(원본 운영에서는 교체·verify·첫 실제 변환 86건 정상) · 실제 docker 29 에서 `builder prune --reserved-space` 실행 · 1.9.9 → 1.10.0 `update` 경로 · Paseo 0.20 과 옛 휴대폰 앱의 릴레이 접속 · ShellCheck(이번 작업 환경에 없음).
+
+---
+
+### ⚠️ 이번 릴리스의 시험 범위
+- 전체 시험(`ran=70 fails=0`)·`check-release.sh`·접두어 렌더(devmaru·myorg)·비밀 검사는 통과했습니다. 원본 운영 환경에서는 같은 핀과 빌드 입력으로 RC 빌드·승격·회원 컨테이너 교체·검증까지 끝났습니다(2026-12-10).
+- **LXD 시험 VM 에서의 전체 설치·`update` 경로 회귀, 킷 Golden 1.3.2 와 Kordoc 4.25.58 이미지의 새 빌드, arm64 빌드, ShellCheck 는 이번 릴리스에서 수행하지 못했습니다.** 업데이트 중 문제가 생기면 이슈로 알려 주세요.
+
 ## 1.9.9 — 2026-12-09 — 디스크 정리(CLI·웹) · 보관 기간 화면 설정
 
 - 🧹 **`sudo <접두어>-disk-clean`** — `status [--json]`(항목별 용량·정리 가능량·보호 항목과 이유, 읽기 전용) · `plan <항목>`(지울 목록·확보 용량·계획 지문, 변경 없음) · `run <항목> [--yes] [--expect <지문>]`(정비 락을 잡고 지움). 항목은 `images`(옛 Golden 이미지·dangling) · `canary`(남은 canary 컨테이너·데이터) · `buildcache`(빌드 캐시) · `backups`(보관 기간을 넘긴 DR 스냅샷) · `archives`(이미지 아카이브·`<접두어>-migrate export` 이관 묶음). Golden 포인터·`last-promote.json`·원클릭 업데이트 상태 파일·canary 보존 규칙·`backup-retention` 의 보관 일수·최소 3개 규칙을 그대로 씁니다.

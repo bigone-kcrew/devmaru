@@ -1,4 +1,4 @@
-ARG UV_VERSION=0.13.12
+ARG UV_VERSION=0.13.13
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uvbin
 
@@ -126,7 +126,7 @@ WORKDIR /workspace
 # setup_24.x only configures the NodeSource 24.x repository; apt must not
 # silently advance the runtime during a later rebuild.
 # [0.6.1-struct] B7: Node 버전은 아래 deb 버전에서 파생한다(ARG NODE_VERSION 없음). 확인은 ${NODEJS_DEB_VERSION%%-*}.
-ARG NODEJS_DEB_VERSION=24.23.0-1nodesource1
+ARG NODEJS_DEB_VERSION=24.24.0-1nodesource1
 
 RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends "nodejs=${NODEJS_DEB_VERSION}" \
@@ -140,7 +140,7 @@ ENV COREPACK_HOME=/opt/corepack \
     COREPACK_DEFAULT_TO_LATEST=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-ARG PNPM_VERSION=12.26.0
+ARG PNPM_VERSION=12.28.0
 RUN mkdir -p "${COREPACK_HOME}" \
 && corepack enable \
 && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
@@ -156,9 +156,9 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
 
 # GitLab CLI (glab) — gitlab.aigov.go.kr 등 회원이 쓰는 GitLab 용. 릴리스 tarball 을 핀·체크섬으로 받는다.
 # 인증은 회원이 직접 한다(HTTPS + 개인 액세스 토큰: glab auth login --stdin). 토큰은 회원 홈에 저장된다.
-ARG GLAB_VERSION=1.135.0
-ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
-ARG GLAB_SHA256_ARM64=00420e2354523f5e587e45ee3b396a545d4cca3ab9f1c04b35b2ef5117c271e9
+ARG GLAB_VERSION=1.138.0
+ARG GLAB_SHA256=e05114f037d4d93a80003c410473c271421808c2939163d490fc30d4107d9971
+ARG GLAB_SHA256_ARM64=568c4b073c3d5c3740e03652e54fdd879424108571c5d4b91313ad1ca2143f93
 RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S="${GLAB_SHA256_ARM64}"; \
     curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${A}.tar.gz" -o /tmp/glab.tgz \
     && echo "${S}  /tmp/glab.tgz" | sha256sum -c - \
@@ -168,9 +168,9 @@ RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S
     && test "$(glab --version | head -1 | awk '{print $2}')" = "${GLAB_VERSION}"
 
 # GitHub CLI (gh) — Ubuntu 패키지(2.46.0)는 보안 권고가 다수 지난 낡은 버전이라 상류 릴리스 tarball 을 핀·체크섬으로 받는다(0.5.0).
-ARG GH_VERSION=2.106.0
-ARG GH_SHA256=a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
-ARG GH_SHA256_ARM64=5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
+ARG GH_VERSION=2.106.1
+ARG GH_SHA256=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
+ARG GH_SHA256_ARM64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
 RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="${GH_SHA256_ARM64}"; \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${A}.tar.gz" -o /tmp/gh.tgz \
     && echo "${S}  /tmp/gh.tgz" | sha256sum -c - \
@@ -219,34 +219,34 @@ RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
 
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
-ARG CLAUDE_CODE_VERSION=2.1.336
+ARG CLAUDE_CODE_VERSION=2.1.337
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
-ARG CODEX_VERSION=0.173.0
+ARG CODEX_VERSION=0.175.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
-ARG PASEO_VERSION=0.19.1
+ARG PASEO_VERSION=0.20.3
 RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
 
-ARG VERCEL_VERSION=68.6.0
+ARG VERCEL_VERSION=68.9.0
 RUN npm install -g vercel@${VERCEL_VERSION} \
     && rm -rf /root/.npm
 
 # Google Antigravity CLI
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-ARG ANTIGRAVITY_VERSION=1.5.23
-ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.23/agy_cli_linux_x64.tar.gz
-ARG ANTIGRAVITY_SHA256=c393f8dbcfc97c1b240b7475500ae18779e84036169b388fabd13f19e29f955c
+ARG ANTIGRAVITY_VERSION=1.5.27
+ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.27/agy_cli_linux_x64.tar.gz
+ARG ANTIGRAVITY_SHA256=7265b9b1ce68fce4e5b29e12bcfbb2c67a04c675d5b1f7698ed6d693e93422d2
 # arm64 는 아래 두 ARG 를 쓴다. @@PFX@@-golden-rc 는 위 amd64 3개만 올리므로, rc 로 Antigravity 를 올리면 arm64 값을 직접 갱신해야 한다(안 하면 빌드의 버전 검사에서 실패한다).
-ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.23/agy_cli_linux_arm64.tar.gz
-ARG ANTIGRAVITY_SHA256_ARM64=ddfafac9ff4370d5d47b62ce941c54489c2baa3d9dfce941807abe98102e9bd9
+ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.27/agy_cli_linux_arm64.tar.gz
+ARG ANTIGRAVITY_SHA256_ARM64=bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
     u="${ANTIGRAVITY_URL}"; s="${ANTIGRAVITY_SHA256}"; \
@@ -344,8 +344,8 @@ COPY upstream/archify/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/archify/@@PF
 
 ENV ARCHIFY_UPDATE_CHECK_DISABLED=1
 
-ARG ARCHIFY_VERSION=3.3.4
-ARG ARCHIFY_ZIP_SHA256=5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99
+ARG ARCHIFY_VERSION=3.3.5
+ARG ARCHIFY_ZIP_SHA256=9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277
 RUN test ! -e /opt/@@PFX@@/skills/archify \
     && echo "${ARCHIFY_ZIP_SHA256}  /tmp/archify.zip" | sha256sum -c - \
     && unzip -q /tmp/archify.zip -d /opt/@@PFX@@/skills \

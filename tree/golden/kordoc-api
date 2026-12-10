@@ -19,7 +19,13 @@ Usage:
   kordoc-api generate-hwpx <markdown-file> -o <output.hwpx> [--options <options.json>]
   kordoc-api generate-hwpx-advanced <markdown-file> -o <output.hwpx> [--options <options.json>] [--profile <profile.json>] [--template <template.hwpx>] [--image <image>]...
 
-  kordoc-api render-native <file> -o <output> [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>]
+  kordoc-api generate-hwpx-advanced ... [--layout <report.pdf>] [--pack <agency.kpack>]   (-o 가 .hwp 이면 HWP 5 로 저장, API 1.12.0+, @rhwp/core 필요)
+  kordoc-api memo <file.hwpx|hwp> --anchor <text> --text <memo> -o <out.hwpx> [--author <name>] [--occurrence <n>]   (API 1.12.0+)
+  kordoc-api convert-hwpx <file.hwp|hml> -o <out.hwpx> [--engine <kordoc|hancom|auto>] [--password-env <VAR> | --password-file <path>]   (API 1.12.0+)
+  kordoc-api pack-build <sample.hwpx>... --name <agency> -o <out.kpack> [--kind <kind>] [--into <existing.kpack>]   (API 1.12.0+)
+  kordoc-api pack-info <pack.kpack>   (API 1.12.0+)
+
+  kordoc-api render-native <file> -o <output> [--password-env <VAR> | --password-file <path>] [--format <png|jpeg|svg|html|pdf>] [--pages <range>] [--max-width-px <200-4000>] [--highlight <text>]... [--reflow-mode <keep|charAll>]
 
   kordoc-api extract-tables <file> [--visual <none|non-tabular|non-tabular-and-uncertain|all>] [--format <png|jpeg>] [--padding-pt <0-100>] [--cells] [--output-dir <dir>]
 
@@ -81,6 +87,11 @@ Redact options:
 
   --mask-char <character>
       Optional mask character.
+
+  --use-model
+      Also detect person names and addresses with the learned model (REST API 1.13.0+). The model (151 MB) is
+      downloaded from Hugging Face, so the server refuses it (exit 1, "MODEL_DOWNLOAD_DISABLED") unless the
+      server sets KORDOC_ALLOW_MODEL_DOWNLOAD=1.
 
   --dry-run
       Return the redaction report without modifying the document.
@@ -177,8 +188,12 @@ Common parse options (parse, metadata, parse-pages, parse-chunks, parse-table):
       are downloaded on first use if the server does not have them yet.
 
   --memos <true|false>
-      HWPX/HWP5 (REST API 1.11.0+): also append the document's memos (Hancom "insert memo") to the end of the
+      HWPX/HWP5 (REST API 1.11.0+; per upstream 4.25.32 also DOCX/XLSX): also append the document's memos (Hancom "insert memo") to the end of the
       Markdown as a "메모" section. Default false. The memos[] field of the JSON result is returned either way.
+
+  --charts <true|false>
+      Chart values as tables, SmartArt as lists, Excel objects embedded in HWP/HWPX as sheet tables
+      (HWP, HWPX, DOCX, PPTX, XLSX; REST API 1.13.0+, Kordoc 4.25.28+). Default false. Not applied with --layout-tables keep.
 
   --qr-codes <true|false>
       Read QR codes inside images (all formats; REST API 1.11.0+). The values go to the image block's qr[] and to
@@ -278,6 +293,19 @@ save_returned_files() {
   done
 
   printf '%s' "$saved"
+}
+
+save_first_file() {
+  # $1 = 응답 JSON 파일, $2 = 출력 경로, $3 = 기대 확장자(.hwpx|.kpack). 응답 files[0] 을 쓰고 요약 JSON 을 낸다.
+  local response="$1" output="$2" ext="$3" tmp text
+  [[ "$output" == *"$ext" ]] || die "output must end with $ext: $output"
+  [[ "$(jq '[.files[]?] | length' "$response")" -ge 1 ]] || { jq . "$response" >&2 || true; die "Kordoc returned no output file"; }
+  tmp="$(mktemp "$(dirname "$output")/.kordoc-api-out.XXXXXX")"
+  jq -r '.files[0].data' "$response" | base64 -d >"$tmp"
+  [[ -s "$tmp" ]] || { rm -f "$tmp"; die "Kordoc returned an empty file"; }
+  mv "$tmp" "$output"
+  text="$(jq -r '.text // ""' "$response")"
+  jq -n --arg o "$(realpath "$output")" --argjson b "$(stat -c '%s' "$output")" --arg t "$text" '{success: true, output: $o, bytes: $b, summary: $t}'
 }
 
 semantic_ok() {
@@ -419,6 +447,7 @@ consume_common_option() {
     --ocr-lines)               field=ocrLines;             kind=ocrlines ;;
     --memos)                   field=memos;                kind=bool ;;
     --qr-codes)                field=qrCodes;              kind=bool ;;
+    --charts)                  field=charts;               kind=bool ;;
     --drop-blank-images)       field=dropBlankImages;      kind=bool ;;
     --html-cell-links)         field=htmlCellLinks;        kind=bool ;;
     --image-format)            field=imageFormat;          kind=imgfmt ;;
@@ -637,7 +666,7 @@ case "$command" in
         ;;
     esac
 
-    if ! file "$tmp_output" | grep -Eqi 'HWPX|Zip archive'; then
+    if ! file "$tmp_output" | grep -Eqi 'HWPX|Zip (archive|data)'; then
       file "$tmp_output" >&2 || true
       cleanup_generate
       die "response is not recognized as HWPX/ZIP"
@@ -671,6 +700,8 @@ case "$command" in
     options_file=""
     profile_file=""
     template_file=""
+    layout_file=""
+    pack_file=""
     images=()
 
     shift 2
@@ -695,6 +726,16 @@ case "$command" in
         --template)
           [[ $# -ge 2 ]] || die "--template requires an HWPX file"
           template_file="$2"
+          shift 2
+          ;;
+        --layout)
+          [[ $# -ge 2 ]] || die "--layout requires a report PDF"
+          layout_file="$2"
+          shift 2
+          ;;
+        --pack)
+          [[ $# -ge 2 ]] || die "--pack requires a .kpack file"
+          pack_file="$2"
           shift 2
           ;;
         --image)
@@ -742,6 +783,19 @@ case "$command" in
       file_count=$((file_count + 1))
     fi
 
+    if [[ -n "$layout_file" ]]; then
+      require_file "$layout_file"
+      file_count=$((file_count + 1))
+    fi
+
+    if [[ -n "$pack_file" ]]; then
+      require_file "$pack_file"
+      file_count=$((file_count + 1))
+    fi
+
+    as_hwp=0
+    [[ "$output" == *.hwp ]] && as_hwp=1
+
     (( file_count <= 8 )) \
       || die "advanced generation accepts at most 8 uploaded files total (profile + images)"
 
@@ -767,6 +821,24 @@ case "$command" in
     if [[ -n "$template_file" ]]; then
       form_args+=(
         -F "template=@${template_file}"
+      )
+    fi
+
+    if [[ -n "$layout_file" ]]; then
+      form_args+=(
+        -F "layout=@${layout_file};type=application/pdf"
+      )
+    fi
+
+    if [[ -n "$pack_file" ]]; then
+      form_args+=(
+        -F "pack=@${pack_file}"
+      )
+    fi
+
+    if (( as_hwp )); then
+      form_args+=(
+        -F "outputFormat=hwp"
       )
     fi
 
@@ -808,7 +880,7 @@ case "$command" in
     fi
 
     case "${content_type%%;*}" in
-      application/hwp+zip|application/zip|application/octet-stream)
+      application/hwp+zip|application/zip|application/octet-stream|application/x-hwp)
         ;;
       *)
         file "$tmp_output" >&2 || true
@@ -817,7 +889,14 @@ case "$command" in
         ;;
     esac
 
-    if ! file "$tmp_output" | grep -Eqi 'HWPX|Zip archive'; then
+    if (( as_hwp )); then
+      # HWP 5 는 OLE 복합 문서 — 머리 4바이트가 D0CF11E0
+      [[ "$(head -c 4 "$tmp_output" | od -An -tx1 | tr -d ' \n')" == "d0cf11e0" ]] || {
+        file "$tmp_output" >&2 || true
+        rm -f "$tmp_output"
+        die "response is not recognized as HWP 5 (OLE)"
+      }
+    elif ! file "$tmp_output" | grep -Eqi 'HWPX|Zip (archive|data)'; then
       file "$tmp_output" >&2 || true
       rm -f "$tmp_output"
       die "response is not recognized as HWPX/ZIP"
@@ -841,6 +920,89 @@ case "$command" in
         imageCount: $imageCount,
         profileUsed: ($profileUsed == "true")
       }'
+    ;;
+
+  memo)
+    [[ $# -ge 2 ]] || die "usage: kordoc-api memo <file> --anchor <text> --text <memo> -o <out.hwpx> [--author <name>] [--occurrence <n>]"
+    file="$2"
+    require_file "$file"
+    output=""; anchor=""; memo_text=""; author=""; occurrence=""
+    shift 2
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -o|--output)   [[ $# -ge 2 ]] || die "$1 requires a path"; output="$2"; shift 2 ;;
+        --anchor)      [[ $# -ge 2 ]] || die "--anchor requires a text"; anchor="$2"; shift 2 ;;
+        --text)        [[ $# -ge 2 ]] || die "--text requires a text"; memo_text="$2"; shift 2 ;;
+        --author)      [[ $# -ge 2 ]] || die "--author requires a name"; author="$2"; shift 2 ;;
+        --occurrence)  [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || die "--occurrence requires a non-negative integer"; occurrence="$2"; shift 2 ;;
+        *) die "unknown memo option: $1" ;;
+      esac
+    done
+    [[ -n "$anchor" && -n "$memo_text" ]] || die "memo requires --anchor and --text"
+    require_output_path "$output" "memo"
+    form_args=( -F "file=@${file}" --form-string "anchor=${anchor}" --form-string "text=${memo_text}" )
+    [[ -z "$author" ]] || form_args+=( --form-string "author=${author}" )
+    [[ -z "$occurrence" ]] || form_args+=( -F "occurrence=${occurrence}" )
+    response="$(mktemp)"
+    request_json POST /v1/document/memo "${form_args[@]}" >"$response" || { rm -f "$response"; exit 1; }
+    save_first_file "$response" "$output" .hwpx; rc=$?
+    rm -f "$response"; exit $rc
+    ;;
+
+  convert-hwpx)
+    [[ $# -ge 2 ]] || die "usage: kordoc-api convert-hwpx <file.hwp|hml> -o <out.hwpx> [--engine <kordoc|hancom|auto>] [--password-env <VAR> | --password-file <path>]"
+    file="$2"
+    require_file "$file"
+    output=""; engine=""
+    shift 2
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -o|--output) [[ $# -ge 2 ]] || die "$1 requires a path"; output="$2"; shift 2 ;;
+        --engine)    [[ $# -ge 2 && "$2" =~ ^(kordoc|hancom|auto)$ ]] || die "--engine requires kordoc, hancom or auto"; engine="$2"; shift 2 ;;
+        --password-env|--password-file) consume_common_option "$@" || die "password option failed"; shift "$consumed" ;;
+        *) die "unknown convert-hwpx option: $1" ;;
+      esac
+    done
+    require_output_path "$output" "convert-hwpx"
+    form_args=( -F "file=@${file}" ${common_form[@]+"${common_form[@]}"} )
+    [[ -z "$engine" ]] || form_args+=( -F "engine=${engine}" )
+    response="$(mktemp)"
+    request_json POST /v1/document/convert/hwpx "${form_args[@]}" >"$response" || { rm -f "$response"; exit 1; }
+    save_first_file "$response" "$output" .hwpx; rc=$?
+    rm -f "$response"; exit $rc
+    ;;
+
+  pack-build)
+    samples=(); output=""; pack_name=""; kind=""; into=""
+    shift
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -o|--output) [[ $# -ge 2 ]] || die "$1 requires a path"; output="$2"; shift 2 ;;
+        --name)      [[ $# -ge 2 ]] || die "--name requires a text"; pack_name="$2"; shift 2 ;;
+        --kind)      [[ $# -ge 2 ]] || die "--kind requires a text"; kind="$2"; shift 2 ;;
+        --into)      [[ $# -ge 2 ]] || die "--into requires a .kpack file"; into="$2"; shift 2 ;;
+        -*)          die "unknown pack-build option: $1" ;;
+        *)           samples+=("$1"); shift ;;
+      esac
+    done
+    (( ${#samples[@]} >= 1 && ${#samples[@]} <= 50 )) || die "usage: kordoc-api pack-build <sample.hwpx>... (1-50) --name <agency> -o <out.kpack>"
+    [[ -n "$pack_name" ]] || die "pack-build requires --name"
+    require_output_path "$output" "pack-build"
+    form_args=( --form-string "name=${pack_name}" )
+    for f in "${samples[@]}"; do require_file "$f"; form_args+=( -F "sample=@${f}" ); done
+    [[ -z "$kind" ]] || form_args+=( --form-string "kind=${kind}" )
+    if [[ -n "$into" ]]; then require_file "$into"; form_args+=( -F "into=@${into}" ); fi
+    response="$(mktemp)"
+    request_json POST /v1/document/pack/build "${form_args[@]}" >"$response" || { rm -f "$response"; exit 1; }
+    save_first_file "$response" "$output" .kpack; rc=$?
+    rm -f "$response"; exit $rc
+    ;;
+
+  pack-info)
+    [[ $# -eq 2 ]] || die "usage: kordoc-api pack-info <pack.kpack>"
+    file="$2"
+    require_file "$file"
+    request_json POST /v1/document/pack/info -F "pack=@${file}"
     ;;
 
   render-native)
@@ -905,6 +1067,11 @@ case "$command" in
           shift 2
           ;;
 
+        --password-env|--password-file)
+          consume_common_option "$@" || die "password option failed"
+          shift "$consumed"
+          ;;
+
         --reflow-mode)
           [[ $# -ge 2 ]] || die "--reflow-mode requires keep or charAll"
           reflow_mode="$2"
@@ -929,6 +1096,7 @@ case "$command" in
     form_args=(
       -F "file=@${file}"
       -F "format=${format}"
+      ${common_form[@]+"${common_form[@]}"}
     )
 
     if [[ -n "$pages" ]]; then
@@ -2117,7 +2285,7 @@ case "$command" in
         ;;
     esac
 
-    if ! file "$tmp_output" | grep -Eqi 'HWPX|Zip archive'; then
+    if ! file "$tmp_output" | grep -Eqi 'HWPX|Zip (archive|data)'; then
       file "$tmp_output" >&2 || true
       rm -f "$tmp_output" "$headers"
       die "filled response is not recognized as HWPX/ZIP"
@@ -2156,7 +2324,7 @@ case "$command" in
 
   redact)
     [[ $# -ge 2 ]] \
-      || die "usage: kordoc-api redact <file> [--rules <rules.json>] [--mask-char <character>] [--dry-run] [-o <output>]"
+      || die "usage: kordoc-api redact <file> [--rules <rules.json>] [--mask-char <character>] [--use-model] [--dry-run] [-o <output>]"
 
     file="$2"
     require_file "$file"
@@ -2164,6 +2332,7 @@ case "$command" in
     rules_file=""
     mask_char=""
     dry_run="false"
+    use_model="false"
     output=""
 
     shift 2
@@ -2184,6 +2353,11 @@ case "$command" in
 
         --dry-run)
           dry_run="true"
+          shift
+          ;;
+
+        --use-model)
+          use_model="true"
           shift
           ;;
 
@@ -2219,6 +2393,12 @@ case "$command" in
     if [[ -n "$mask_char" ]]; then
       form_args+=(
         -F "maskChar=${mask_char}"
+      )
+    fi
+
+    if [[ "$use_model" == "true" ]]; then
+      form_args+=(
+        -F "useModel=true"
       )
     fi
 

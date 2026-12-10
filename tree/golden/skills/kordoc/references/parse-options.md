@@ -2,6 +2,10 @@
 
 Read this before parsing with non-default options (page ranges, OCR models, tables, passwords, PPTX).
 
+### Images: HEIC/HEIF (API 1.12.0+)
+
+`parse` also reads `.heic` and `.heif` photos (such as iPhone pictures), decoded by the central service. The result is an image block like a PNG or JPG; add `--ocr true` to recognize text in it as for other images. OCR on a HEIC photo has not been tested separately.
+
 ### PPTX (PowerPoint)
 
 `parse` reads `.pptx` directly. One slide is one page (`metadata.pageMode` is `"layout"`, `pageCount` is the number of slides).
@@ -36,7 +40,8 @@ An unknown option name is rejected by the helper, but a misspelled field sent by
                                       true = the lines used to build blocks; all = also the low-confidence lines that were dropped (marked dropped: true)
                                       one item per page: {pageNumber,width,height,scale,deskewAngle,lines:[{text,box:{x,y,w,h},confidence}]}
                                       box is in OCR raster pixels, origin top-left, not PDF points (divide by scale); without the option the output is unchanged; MCP: parse_document only, ocr_lines "true" | "all"
---memos <true|false>               HWPX/HWP5: also append the document's memos (Hancom "insert memo") as a "메모" section at the end of the Markdown (default false; the memos[] field is returned either way) (API 1.11.0+)
+--memos <true|false>               HWPX/HWP5 (upstream 4.25.32: also DOCX/XLSX): also append the document's memos (Hancom "insert memo") as a "메모" section at the end of the Markdown (default false; the memos[] field is returned either way) (API 1.11.0+)
+--charts <true|false>              chart values as tables ("차트: title (kind)" caption), SmartArt as lists, Excel objects in HWP/HWPX as sheet tables; HWP/HWPX/DOCX/PPTX/XLSX (default false; ignored with --layout-tables keep) (API 1.13.0+)
 --qr-codes <true|false>             read QR codes inside images; values go to the image block's qr[] and the line after the image placeholder (default false; works with --images false) (API 1.11.0+)
 --drop-blank-images <true|false>    drop blank (nearly one colour) images from blocks, images and Markdown (default false; needs image bytes, i.e. --images not false) (API 1.11.0+)
 --image-format <png|webp>           force every extracted image to png or lossless webp (default: PNG for PDF images, original bytes otherwise) (API 1.11.0+)
@@ -59,6 +64,7 @@ Papers and formulas:                                         --script-tags true 
 Handwritten forms (scans):                                   --ocr true --ocr-rec handwriting
 Tilted or blurred scans:                                     --ocr force --ocr-det medium
 HWPX/HWP5 with review memos:                                 --memos true
+Office documents with charts / SmartArt:                     --charts true
 RAG input with merged/nested tables and links:               --html-tables true --html-cell-links true
 ```
 

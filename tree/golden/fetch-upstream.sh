@@ -26,8 +26,8 @@ ok "ponytail"
 
 say "archify (Apache-2.0 — v3.3.0 부터. 이전 릴리스는 MIT, 아카이브에 LICENSE-MIT 동봉)"
 mkdir -p upstream/archify
-dl https://github.com/tt-a1i/archify/releases/download/v3.3.4/archify.zip upstream/archify/archify.zip 5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99
-rec upstream/archify archify https://github.com/tt-a1i/archify v3.3.4 0bca221f87be336615c56f1e93dcb16a038e5ec7 Apache-2.0
+dl https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip upstream/archify/archify.zip 9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277
+rec upstream/archify archify https://github.com/tt-a1i/archify v3.3.5 9045d28304f325409b5170198633bb653fc203b9 Apache-2.0
 ok "archify"
 
 say "effective-html (MIT) — 여덟 스킬(one-pager 포함)"

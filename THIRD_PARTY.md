@@ -19,7 +19,7 @@
 | 구성요소 | 고정 | 라이선스(기록) | 확인 |
 |---|---|---|---|
 | [ponytail](https://github.com/DietrichGebert/ponytail) (스킬) | 커밋 `7801d06` · sha256 | MIT | 대조 필요 |
-| [archify](https://github.com/tt-a1i/archify) (스킬) | v3.3.4 · sha256 | Apache-2.0(v3.3.0 부터 · 이전 MIT, 아카이브에 LICENSE-MIT 동봉) | 대조 필요 |
+| [archify](https://github.com/tt-a1i/archify) (스킬) | v3.3.5 · sha256 | Apache-2.0(v3.3.0 부터 · 이전 MIT, 아카이브에 LICENSE-MIT 동봉) | 대조 필요 |
 | [effective-html](https://github.com/plannotator/effective-html) (스킬 8종) | 커밋 `5ce160a` | MIT | 대조 필요 |
 | [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (스킬 7종) | 커밋 `eceaaca` | MIT | 대조 필요 |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | v0.45.0 · sha256 | Apache-2.0 | 대조 필요 |

@@ -2719,7 +2719,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 <nav class="jindex" aria-labelledby="jindex-h">
   <h2 id="jindex-h">전체 순서</h2>
 <p class="chips-h">시작하기 <small class="rt">약 18분</small></p>
-<ul class="chips" data-track="terminal"><li><a href="#s01"><b>01</b> 계정 &amp; 첫 로그인</a></li><li><a href="#s02"><b>02</b> 비밀번호 변경</a></li><li><a href="#s03"><b>03</b> SSH Key 만들기</a></li><li><a href="#s04"><b>04</b> 공개키 등록 &amp; 지문 확인</a></li><li><a href="#s05"><b>05</b> ssh kunion 설정</a></li><li><a href="#s06"><b>06</b> 개발환경 입장</a></li><li><a href="#s07"><b>07</b> Agent 실행</a></li><li><a href="#s08"><b>08</b> tmx 프로젝트</a></li></ul>
+<ul class="chips" data-track="terminal"><li><a href="#s01"><b>01</b> 계정 &amp; 첫 로그인</a></li><li><a href="#s02"><b>02</b> 비밀번호 변경</a></li><li><a href="#s03"><b>03</b> SSH Key 만들기</a></li><li><a href="#s04"><b>04</b> 공개키 등록 &amp; 지문 확인</a></li><li><a href="#s05"><b>05</b> ssh @@PFX@@ 설정</a></li><li><a href="#s06"><b>06</b> 개발환경 입장</a></li><li><a href="#s07"><b>07</b> Agent 실행</a></li><li><a href="#s08"><b>08</b> tmx 프로젝트</a></li></ul>
 <ul class="chips" data-track="paseo"><li><a href="#paseo">Paseo 원격 연결 (대안)</a></li></ul>
 <p class="chips-h">내 작업공간 <small class="rt">약 4분</small></p>
 <ul class="chips"><li><a href="#workspace">내 작업공간 이해하기</a></li><li><a href="#project-space">프로젝트 폴더 만들기</a></li></ul>
@@ -2736,7 +2736,7 @@ code, kbd, .cmd-text, .task-cmd, .checks code, .checks .want,
 <nav class="rail" aria-labelledby="rail-h">
   <p class="rail-h" id="rail-h">Guide</p>
 <p class="rail-h">시작하기 <small class="rt">약 18분</small></p>
-<ol class="rail-list" data-track="terminal"><li><a href="#s01"><b>01</b> 계정 &amp; 첫 로그인</a></li><li><a href="#s02"><b>02</b> 비밀번호 변경</a></li><li><a href="#s03"><b>03</b> SSH Key 만들기</a></li><li><a href="#s04"><b>04</b> 공개키 등록 &amp; 지문 확인</a></li><li><a href="#s05"><b>05</b> ssh kunion 설정</a></li><li><a href="#s06"><b>06</b> 개발환경 입장</a></li><li><a href="#s07"><b>07</b> Agent 실행</a></li><li><a href="#s08"><b>08</b> tmx 프로젝트</a></li></ol>
+<ol class="rail-list" data-track="terminal"><li><a href="#s01"><b>01</b> 계정 &amp; 첫 로그인</a></li><li><a href="#s02"><b>02</b> 비밀번호 변경</a></li><li><a href="#s03"><b>03</b> SSH Key 만들기</a></li><li><a href="#s04"><b>04</b> 공개키 등록 &amp; 지문 확인</a></li><li><a href="#s05"><b>05</b> ssh @@PFX@@ 설정</a></li><li><a href="#s06"><b>06</b> 개발환경 입장</a></li><li><a href="#s07"><b>07</b> Agent 실행</a></li><li><a href="#s08"><b>08</b> tmx 프로젝트</a></li></ol>
 <ol class="rail-list rail-plain" data-track="paseo"><li><a href="#paseo">Paseo 원격 연결 (대안)</a></li></ol>
 <p class="rail-h">내 작업공간 <small class="rt">약 4분</small></p>
 <ol class="rail-list rail-plain"><li><a href="#workspace">내 작업공간 이해하기</a></li><li><a href="#project-space">프로젝트 폴더 만들기</a></li></ol>
@@ -3109,9 +3109,9 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
 <section class="stage" data-track="terminal" id="s05" aria-labelledby="s05-h">
   <div class="stage-head">
     <div>
-      <h3 id="s05-h"><span class="stage-num" aria-hidden="true">05</span>ssh kunion 설정</h3>
+      <h3 id="s05-h"><span class="stage-num" aria-hidden="true">05</span>ssh @@PFX@@ 설정</h3>
       <p class="stage-lead">
-        긴 접속 명령 대신 <code>ssh kunion</code> 한 줄로 접속하도록 설정합니다.
+        긴 접속 명령 대신 <code>ssh @@PFX@@</code> 한 줄로 접속하도록 설정합니다.
       </p>
     </div>
   </div>
@@ -3122,7 +3122,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <button class="copy" type="button">복사</button>
     </div>
     <div class="cmd">
-<pre class="cmd-text">Host kunion
+<pre class="cmd-text">Host @@PFX@@
     HostName @@SSH_HOST@@
     User &lt;ID&gt;
     Port @@SSH_PORT@@
@@ -3138,11 +3138,11 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       기존 <code>Host</code> 항목 아래에 위 블록만 덧붙입니다. 파일이 없으면 새로 만듭니다.
     </p>
     <p class="muted">
-      <code>Host</code> 뒤의 <code>kunion</code>&#8288;은 <strong>내가 정하는 별명</strong>입니다.
+      <code>Host</code> 뒤의 <code>@@PFX@@</code>&#8288;은 <strong>내가 정하는 별명</strong>입니다.
       이 값을 <code>aiclub</code>&#8288;이나 <code>work</code>&#8288;처럼 바꿔 두면
       <code>ssh aiclub</code>, <code>ssh work</code>&#8288;로 접속합니다.
       <code>HostName</code>&#8288;·<code>User</code>&#8288;·<code>Port</code>&#8288;는 서버가 정한 값이라 그대로 두고,
-      별명만 바꾸면 됩니다. 이 페이지는 <code>kunion</code>&#8288;을 예로 씁니다.
+      별명만 바꾸면 됩니다. 이 페이지는 <code>@@PFX@@</code>&#8288;을 예로 씁니다.
     </p>
     <p class="muted">
       서버를 여러 개 쓰고 있다면 별명이 겹치지 않게만 정하세요.
@@ -3161,7 +3161,7 @@ $HOME\.ssh\id_ed25519.pub   <span class="cmd-ko">공개키 (public key)</span></
       <div>
         <h4>SSH Key + config 등록 후</h4>
         <div class="cmd">
-          <code class="cmd-text">ssh kunion</code>
+          <code class="cmd-text">ssh @@PFX@@</code>
           <button class="copy" type="button">복사</button>
         </div>
         <p>키로 인증되어 바로 개발환경으로 들어갑니다.</p>
@@ -6380,7 +6380,7 @@ async function copyText(text) {
   var STAGES = [
     { id: "s01", num: "01", title: "계정 & 첫 로그인" }, { id: "s02", num: "02", title: "비밀번호 변경" },
     { id: "s03", num: "03", title: "SSH Key 만들기" }, { id: "s04", num: "04", title: "공개키 등록 & 지문 확인" },
-    { id: "s05", num: "05", title: "ssh kunion 설정" }, { id: "s06", num: "06", title: "개발환경 입장" },
+    { id: "s05", num: "05", title: "ssh @@PFX@@ 설정" }, { id: "s06", num: "06", title: "개발환경 입장" },
     { id: "s07", num: "07", title: "Agent 실행" }, { id: "s08", num: "08", title: "tmx 프로젝트" }
   ];
   /* Paseo 경로의 번호 붙은 4단계(Guide #paseo 안의 h4 1~4). 저장 id 는 새로 만든다(예전엔 Paseo 에 완료 표시가 없어 'paseo' 키는 기록된 적이 없다). anchor = Guide 안 위치. */
@@ -6476,7 +6476,7 @@ async function copyText(text) {
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.PortalLogic = api;
 })(typeof window !== "undefined" ? window : this);
 
-var GUIDE = {"units": [{"id": "start", "g": "start", "t": "시작하기 8단계 · Paseo", "min": 0, "from": "포털"}, {"id": "workspace", "g": "space", "t": "내 작업공간 이해하기", "min": 2, "from": "Guide"}, {"id": "project-space", "g": "space", "t": "프로젝트 폴더 만들기", "min": 2, "from": "Guide"}, {"id": "capabilities", "g": "agent", "t": "Skills · Tools · MCP", "min": 12, "from": "Guide"}, {"id": "agent-defaults", "g": "agent", "t": "Agent 기본 지침", "min": 6, "from": "Guide"}, {"id": "github", "g": "agent", "t": "GitHub 연결 (선택)", "min": 3, "from": "Guide"}, {"id": "gitlab", "g": "agent", "t": "GitLab 연결 (선택)", "min": 3, "from": "Guide"}, {"id": "s10", "g": "files", "t": "Files · 서비스 상태", "min": 1, "from": "Guide"}, {"id": "net-drive", "g": "files", "t": "Windows 네트워크 드라이브", "min": 2, "from": "Guide"}, {"id": "web-publish", "g": "proj", "t": "웹으로 공개하기 — 정적 · 서버 앱 · DB", "min": 4, "from": "신규"}, {"id": "project-helper", "g": "proj", "t": "프로젝트 시작 도우미", "min": 2, "from": "신규"}, {"id": "project-access", "g": "proj", "t": "프로젝트 서버 사용", "min": 4, "from": "Guide"}, {"id": "project-request", "g": "proj", "t": "Agent에게 맡길 프로젝트 준비", "min": 2, "from": "Guide"}, {"id": "trouble", "g": "help", "t": "잘 안 될 때 — 자가 점검 7항", "min": 2, "from": "Guide"}, {"id": "security", "g": "help", "t": "보안 수칙", "min": 2, "from": "Guide"}, {"id": "reference", "g": "help", "t": "더 알아보기 (tmux · 설정)", "min": 3, "from": "Guide"}], "stages": [{"id": "s01", "n": "01", "t": "계정 & 첫 로그인", "min": 1}, {"id": "s02", "n": "02", "t": "비밀번호 변경", "min": 2}, {"id": "s03", "n": "03", "t": "SSH Key 만들기", "min": 1}, {"id": "s04", "n": "04", "t": "공개키 등록 & 지문 확인", "min": 5}, {"id": "s05", "n": "05", "t": "ssh kunion 설정", "min": 2}, {"id": "s06", "n": "06", "t": "개발환경 입장", "min": 2}, {"id": "s07", "n": "07", "t": "Agent 실행", "min": 2}, {"id": "s08", "n": "08", "t": "tmx 프로젝트", "min": 3}], "titles": {"start": "시작하기 8단계 · Paseo", "workspace": "내 작업공간 이해하기", "project-space": "프로젝트 폴더 만들기", "capabilities": "Skills · Tools · MCP", "agent-defaults": "Agent 기본 지침", "github": "GitHub 연결 (선택)", "s10": "Files · 서비스 상태", "project-helper": "프로젝트 시작 도우미", "project-access": "프로젝트 서버 사용", "project-request": "Agent에게 맡길 프로젝트 준비", "trouble": "잘 안 될 때 — 자가 점검 7항", "security": "보안 수칙", "reference": "더 알아보기 (tmux · 설정)", "s01": "01 계정 & 첫 로그인", "s02": "02 비밀번호 변경", "s03": "03 SSH Key 만들기", "s04": "04 공개키 등록 & 지문 확인", "s05": "05 ssh kunion 설정", "s06": "06 개발환경 입장", "s07": "07 Agent 실행", "s08": "08 tmx 프로젝트", "paseo": "Paseo 원격 연결 (대안)", "net-drive": "Windows 네트워크 드라이브", "web-publish": "웹으로 공개하기 — 정적 · 서버 앱 · DB"}, "min": {"start-choose": 0, "start": 0, "workspace": 2, "project-space": 2, "capabilities": 12, "agent-defaults": 6, "github": 3, "s10": 1, "project-helper": 2, "project-access": 4, "project-request": 2, "trouble": 2, "security": 2, "reference": 3, "s01": 1, "s02": 2, "s03": 1, "s04": 5, "s05": 2, "s06": 2, "s07": 2, "s08": 3, "paseo": 9, "s09": 12, "net-drive": 2, "web-publish": 4}, "tasks": {"start": {"label": "처음 시작하려고 해요", "route": ["s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08"], "alt": ["paseo"], "units": ["start-choose", "start"]}, "files": {"label": "파일을 주고받고 싶어요", "route": ["s10", "net-drive"], "units": ["s10", "net-drive"]}, "web": {"label": "내 결과물을 웹에 공개하고 싶어요", "route": ["web-publish"], "units": ["web-publish"]}, "project": {"label": "프로젝트를 서버에 올리고 싶어요", "route": ["project-helper", "project-access", "project-request"], "units": ["project-helper", "project-access", "project-request"]}, "agent": {"label": "Agent 를 내 방식으로 쓰고 싶어요", "route": ["workspace", "project-space", "agent-defaults", "github"], "units": ["workspace", "project-space", "agent-defaults", "github"]}, "tools": {"label": "스킬·도구를 쓰고 싶어요", "route": ["capabilities"], "units": ["capabilities"]}, "trouble": {"label": "잘 안 돼요", "route": ["trouble", "security", "reference"], "units": ["trouble", "security", "reference"]}}, "groups": [["start", "시작하기"], ["space", "내 작업공간"], ["agent", "Agent 설정"], ["files", "파일·서비스"], ["proj", "웹 공개 · 프로젝트 서버"], ["help", "문제 해결·안전"]], "gmin": {"start": 18, "space": 4, "agent": 21, "files": 3, "proj": 12, "help": 7}};
+var GUIDE = {"units": [{"id": "start", "g": "start", "t": "시작하기 8단계 · Paseo", "min": 0, "from": "포털"}, {"id": "workspace", "g": "space", "t": "내 작업공간 이해하기", "min": 2, "from": "Guide"}, {"id": "project-space", "g": "space", "t": "프로젝트 폴더 만들기", "min": 2, "from": "Guide"}, {"id": "capabilities", "g": "agent", "t": "Skills · Tools · MCP", "min": 12, "from": "Guide"}, {"id": "agent-defaults", "g": "agent", "t": "Agent 기본 지침", "min": 6, "from": "Guide"}, {"id": "github", "g": "agent", "t": "GitHub 연결 (선택)", "min": 3, "from": "Guide"}, {"id": "gitlab", "g": "agent", "t": "GitLab 연결 (선택)", "min": 3, "from": "Guide"}, {"id": "s10", "g": "files", "t": "Files · 서비스 상태", "min": 1, "from": "Guide"}, {"id": "net-drive", "g": "files", "t": "Windows 네트워크 드라이브", "min": 2, "from": "Guide"}, {"id": "web-publish", "g": "proj", "t": "웹으로 공개하기 — 정적 · 서버 앱 · DB", "min": 4, "from": "신규"}, {"id": "project-helper", "g": "proj", "t": "프로젝트 시작 도우미", "min": 2, "from": "신규"}, {"id": "project-access", "g": "proj", "t": "프로젝트 서버 사용", "min": 4, "from": "Guide"}, {"id": "project-request", "g": "proj", "t": "Agent에게 맡길 프로젝트 준비", "min": 2, "from": "Guide"}, {"id": "trouble", "g": "help", "t": "잘 안 될 때 — 자가 점검 7항", "min": 2, "from": "Guide"}, {"id": "security", "g": "help", "t": "보안 수칙", "min": 2, "from": "Guide"}, {"id": "reference", "g": "help", "t": "더 알아보기 (tmux · 설정)", "min": 3, "from": "Guide"}], "stages": [{"id": "s01", "n": "01", "t": "계정 & 첫 로그인", "min": 1}, {"id": "s02", "n": "02", "t": "비밀번호 변경", "min": 2}, {"id": "s03", "n": "03", "t": "SSH Key 만들기", "min": 1}, {"id": "s04", "n": "04", "t": "공개키 등록 & 지문 확인", "min": 5}, {"id": "s05", "n": "05", "t": "ssh @@PFX@@ 설정", "min": 2}, {"id": "s06", "n": "06", "t": "개발환경 입장", "min": 2}, {"id": "s07", "n": "07", "t": "Agent 실행", "min": 2}, {"id": "s08", "n": "08", "t": "tmx 프로젝트", "min": 3}], "titles": {"start": "시작하기 8단계 · Paseo", "workspace": "내 작업공간 이해하기", "project-space": "프로젝트 폴더 만들기", "capabilities": "Skills · Tools · MCP", "agent-defaults": "Agent 기본 지침", "github": "GitHub 연결 (선택)", "s10": "Files · 서비스 상태", "project-helper": "프로젝트 시작 도우미", "project-access": "프로젝트 서버 사용", "project-request": "Agent에게 맡길 프로젝트 준비", "trouble": "잘 안 될 때 — 자가 점검 7항", "security": "보안 수칙", "reference": "더 알아보기 (tmux · 설정)", "s01": "01 계정 & 첫 로그인", "s02": "02 비밀번호 변경", "s03": "03 SSH Key 만들기", "s04": "04 공개키 등록 & 지문 확인", "s05": "05 ssh @@PFX@@ 설정", "s06": "06 개발환경 입장", "s07": "07 Agent 실행", "s08": "08 tmx 프로젝트", "paseo": "Paseo 원격 연결 (대안)", "net-drive": "Windows 네트워크 드라이브", "web-publish": "웹으로 공개하기 — 정적 · 서버 앱 · DB"}, "min": {"start-choose": 0, "start": 0, "workspace": 2, "project-space": 2, "capabilities": 12, "agent-defaults": 6, "github": 3, "s10": 1, "project-helper": 2, "project-access": 4, "project-request": 2, "trouble": 2, "security": 2, "reference": 3, "s01": 1, "s02": 2, "s03": 1, "s04": 5, "s05": 2, "s06": 2, "s07": 2, "s08": 3, "paseo": 9, "s09": 12, "net-drive": 2, "web-publish": 4}, "tasks": {"start": {"label": "처음 시작하려고 해요", "route": ["s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08"], "alt": ["paseo"], "units": ["start-choose", "start"]}, "files": {"label": "파일을 주고받고 싶어요", "route": ["s10", "net-drive"], "units": ["s10", "net-drive"]}, "web": {"label": "내 결과물을 웹에 공개하고 싶어요", "route": ["web-publish"], "units": ["web-publish"]}, "project": {"label": "프로젝트를 서버에 올리고 싶어요", "route": ["project-helper", "project-access", "project-request"], "units": ["project-helper", "project-access", "project-request"]}, "agent": {"label": "Agent 를 내 방식으로 쓰고 싶어요", "route": ["workspace", "project-space", "agent-defaults", "github"], "units": ["workspace", "project-space", "agent-defaults", "github"]}, "tools": {"label": "스킬·도구를 쓰고 싶어요", "route": ["capabilities"], "units": ["capabilities"]}, "trouble": {"label": "잘 안 돼요", "route": ["trouble", "security", "reference"], "units": ["trouble", "security", "reference"]}}, "groups": [["start", "시작하기"], ["space", "내 작업공간"], ["agent", "Agent 설정"], ["files", "파일·서비스"], ["proj", "웹 공개 · 프로젝트 서버"], ["help", "문제 해결·안전"]], "gmin": {"start": 18, "space": 4, "agent": 21, "files": 3, "proj": 12, "help": 7}};
 /* 새 Guide 층 — 작업 도우미(보기 전용) · 읽기 시간 · 프로젝트 시작 도우미. 본문은 지우지 않는다. 저장 키는 기존 그대로(aiclub.steps · aiclub.track). */
 (function () {
   var L = window.PortalLogic, G = GUIDE, $ = function (s) { return document.querySelector(s); };

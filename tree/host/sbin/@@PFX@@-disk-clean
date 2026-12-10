@@ -28,7 +28,7 @@ MAINT_LOCK = os.environ.get(f"{PFX_UP}_MAINT_LOCK") or f"/run/{PFX}-maintenance.
 HELD = f"{PFX_UP}_MAINT_HELD"
 DOCKER_ROOT = "/var/lib/docker"
 MIN_FREE_GB = 60          # 빌드 캐시 정리가 필요한 기준 — Golden RC·원클릭 업데이트의 디스크 기준(docs/GOLDEN.md)과 같다
-KEEP_STORAGE_GB = 10      # 빌드 캐시 보관량(docker builder prune --keep-storage) — 킷에 기존 값이 없어 정한 기본값
+KEEP_STORAGE_GB = 10      # 빌드 캐시 보관량(docker builder prune --reserved-space, 옛 docker 는 --keep-storage) — 킷에 기존 값이 없어 정한 기본값
 KEEP_IMAGES = 2           # 현재·직전 stable 말고 더 남길 Golden 버전 수
 CANARY_KEEP = 2           # canary 데이터 보존 버전 수 — @@PFX@@-golden-canary 의 AI_CANARY_KEEP 기본값과 같다
 ARCH_KEY, ARCH_DEFAULT, ARCH_MIN, ARCH_MAX = "DISK_ARCHIVES_KEEP", 2, 1, 100
@@ -59,6 +59,13 @@ def sh(*a, timeout=600):
 
 
 def docker(*a, timeout=600): return sh("docker", *a, timeout=timeout)
+
+
+def prune_flag():
+    """빌드 캐시 보관량 플래그: docker 29 는 --reserved-space(--keep-storage 없음), 그 전 판은 --keep-storage. 둘 다 없으면 None — 일괄 prune 으로 대신하지 않는다"""
+    try: h = docker("builder", "prune", "--help", timeout=60)
+    except Fail: return None
+    return next((f for f in ("--reserved-space", "--keep-storage") if re.search(r"(^|\s)" + f + r"\b", h, re.M)), None)
 
 
 def human_bytes(s):
@@ -420,6 +427,8 @@ def cmd_run(name, yes, expect):
     if expect and p["fp"] != expect: raise Changed(f"계획 이후 상태가 바뀌었습니다(지문 {expect} → {p['fp']}). 아무것도 지우지 않았습니다 — 현황을 다시 보세요")
     if p["refuse"]: raise Changed(p["refuse"])
     if not p["delete"]: out(f"[{name}] 정리할 것이 없습니다." + (f" ({p['note']})" if p["note"] else "")); out("RESULT: NOTHING"); return 0
+    flag = prune_flag() if name == "buildcache" else None
+    if name == "buildcache" and not flag: raise Reject("이 docker 의 builder prune 에 --reserved-space·--keep-storage 가 없어 빌드 캐시를 정리하지 않습니다(일괄 prune 으로 대신하지 않음) — docker 판을 확인하세요")
     show_plan(p, names=not yes)
     confirm(yes)
     if not yes:
@@ -432,7 +441,7 @@ def cmd_run(name, yes, expect):
         lf.write(f"disk-clean run {name} fp={p['fp']} at={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n")
         try:
             if name == "buildcache":
-                docker("builder", "prune", "-f", "--keep-storage", f"{KEEP_STORAGE_GB}GB", timeout=3600); lf.write(f"OK builder prune --keep-storage {KEEP_STORAGE_GB}GB\n"); done = 1
+                docker("builder", "prune", "-f", flag, f"{KEEP_STORAGE_GB}GB", timeout=3600); lf.write(f"OK builder prune {flag} {KEEP_STORAGE_GB}GB\n"); done = 1
             elif name == "backups":
                 b = br(); ids = [d["id"] for d in p["delete"]]
                 b.restic(["forget"] + ids + ["--prune"]); done = len(ids)
