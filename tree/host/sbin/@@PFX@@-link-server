@@ -140,6 +140,11 @@ def pw_days():
     raw = read_env(SITE).get("INITIAL_PASSWORD_DAYS", "")
     return int(raw) if re.fullmatch(r"[0-9]{1,2}", raw) and int(raw) <= 90 else 7
 
+def pw_limit(p):
+    """기한 표기: 재발급 비밀번호(payload.pw_hours, member-link 가 상태 파일의 ttl_hours 로 넣는다)는 «N시간 안에», 신규 회원은 «N일 안에»."""
+    h = p.get("pw_hours")
+    return f"{h}시간 안에" if type(h) is int and 1 <= h <= 168 else f"{pw_days()}일 안에"
+
 def reveal_body(p):
     e = lambda k: html.escape(str(p.get(k, "")))
     steps = []
@@ -153,7 +158,7 @@ def reveal_body(p):
     if p.get("portal"): lines += f'\n\n<span># 안내 페이지</span>\n{e("portal")}'
     steps.append('<li class="card"><h2>터미널(SSH)·파일 서비스를 쓸 때</h2>'
                  f'<div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>{lines}</pre></div>'
-                 '<p class="hint">Paseo 만 쓰신다면 이 비밀번호는 필요하지 않습니다. SSH 로 처음 로그인할 때 새 비밀번호로 <b>바꿔야</b> 하고, 바꾼 비밀번호는 파일 서비스에도 같이 적용됩니다.</p>' + (f'<p class="hint"><b>발급 후 {pw_days()}일 안에</b> SSH 로 첫 로그인해 비밀번호를 바꾸지 않으면 비밀번호 로그인이 잠깁니다. 잠기면 관리자에게 «비밀번호 재발급» 을 요청하세요.</p>' if pw_days() else '') + '</li>')
+                 '<p class="hint">Paseo 만 쓰신다면 이 비밀번호는 필요하지 않습니다. SSH 로 처음 로그인할 때 새 비밀번호로 <b>바꿔야</b> 하고, 바꾼 비밀번호는 파일 서비스에도 같이 적용됩니다.</p>' + (f'<p class="hint"><b>발급 후 {pw_limit(p)}</b> SSH 로 첫 로그인해 비밀번호를 바꾸지 않으면 비밀번호 로그인이 잠깁니다. 잠기면 관리자에게 «비밀번호 재발급» 을 요청하세요.</p>' if pw_days() else '') + '</li>')
     steps.append('<li class="card"><h2>Claude·Codex 에 내 구독 계정으로 로그인(처음 한 번)</h2>'
                  '<p class="hint" style="margin-top:0">Paseo 앱의 <b>터미널</b>에서 아래 명령을 입력하고, 나온 주소를 브라우저로 열어 로그인합니다.</p>'
                  '<div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre><span># Claude (Pro·Max·Team 등 구독)</span>\n$ claude\n\n<span># Codex (ChatGPT 구독, 기기 코드 방식)</span>\n$ codex login --device-auth</pre></div>'

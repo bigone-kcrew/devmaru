@@ -679,7 +679,7 @@ sudo @@PFX@@-member-update-all</code><button type="button" class="copy">복사</
     <li>Windows 네트워크 드라이브(Samba)는 <code>smb</code> 모듈을 켠 서버에서만 쓸 수 있습니다(docs/SMB.md).</li>
   </ul>
   <h3>접근 정책 — <code>WORKSPACE_OTHERS</code></h3>
-  <p class="prose"><code>read</code> 로 두면 다른 회원이 내 workspace 를 <strong>읽을 수 있습니다</strong>(기본 <code>none</code>; 컨테이너 안 <code>/members/&lt;회원&gt;</code>, 읽기 전용). 쓰기는 어떤 설정에서도 불가, 프로젝트 안 <code>.private/</code> 는 항상 닫힘. 이 정책은 보안 경계가 아닙니다 — 비밀은 <code>.private/</code> 에.</p>
+  <p class="prose"><code>read</code> 로 두면 다른 회원이 내 workspace 를 <strong>읽을 수 있습니다</strong>(기본 <code>none</code>; 컨테이너 안 <code>/members/&lt;회원&gt;</code>, 읽기 전용). 쓰기는 어떤 설정에서도 불가, 프로젝트 안 <code>.private/</code> 는 관리자 계정에도 닫힘(서버 최고 권한 root 는 예외). 이 정책은 보안 경계가 아닙니다 — 비밀은 <code>.private/</code> 에.</p>
   <div class="cmds">
     <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-access status
 sudo @@PFX@@-access verify</code><button type="button" class="copy">복사</button></div>

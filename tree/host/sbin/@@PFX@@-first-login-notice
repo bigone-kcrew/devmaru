@@ -51,9 +51,16 @@ NOTICE
 DAYS="$(sed -n 's/^INITIAL_PASSWORD_DAYS=//p' /etc/@@PFX@@/site.env 2>/dev/null | tail -1 | tr -d "'\"")"
 case "$DAYS" in ""|*[!0-9]*) DAYS=7;; esac
 [ "$DAYS" -le 90 ] || DAYS=7
+HRS="$(sed -n 's/^RESET_PASSWORD_HOURS=//p' /etc/@@PFX@@/site.env 2>/dev/null | tail -1 | tr -d "'\"")"
+case "$HRS" in ""|*[!0-9]*) HRS=6;; esac
+[ "$HRS" -le 168 ] || HRS=6
 if [ "$DAYS" -gt 0 ]; then
   cat <<NOTICE2
 ※ 임시 비밀번호는 발급 후 ${DAYS}일 안에 변경해야 합니다.
+NOTICE2
+  # 이 안내는 회원 권한으로 돌아 root 전용 상태 파일을 못 읽는다 — 재발급 여부를 모르므로 두 경우를 함께 안내한다
+  [ "$HRS" -gt 0 ] && echo "   (관리자가 «비밀번호 재발급» 으로 준 임시 비밀번호는 ${HRS}시간 안에 변경해야 합니다.)"
+  cat <<NOTICE2
    기한이 지나면 비밀번호 로그인이 잠깁니다(Paseo 앱은 영향 없음).
    잠기면 관리자에게 «비밀번호 재발급» 을 요청하세요.
 

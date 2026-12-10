@@ -109,6 +109,7 @@ button.icon svg{width:1.1rem;height:1.1rem}
 header nav button{height:2.25rem;padding:0 .8rem}
 form.inline{display:inline}form.narrow{max-width:26rem}form.narrow,form.wide2,form.row{padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type,form.row label:first-of-type{margin-top:0}.line{display:flex;gap:.75rem;align-items:center}.line>input{flex:1;min-width:0}.line>.hint{flex:1;margin:0}form.wide2{max-width:none}form.wide2 .cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem 1.75rem;align-items:start}form.wide2 .cols>div>:first-child{margin-top:0}form.wide2 .cols>div:empty{display:none}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
 .msg{padding:.7rem .9rem;border-radius:calc(var(--radius) - 2px);background:hsl(var(--muted));border:1px solid hsl(var(--border));margin:0 0 1rem;font-size:.9rem}
+.msg.ok{border-color:hsl(var(--ok)/.5);background:hsl(var(--ok)/.09);color:hsl(var(--ok))}
 .msg.warn{border-color:hsl(var(--warn)/.5);background:hsl(var(--warn)/.09)}
 .msg.err{border-color:hsl(var(--destructive)/.5);background:hsl(var(--destructive)/.07);color:hsl(var(--destructive))}
 .hint{color:hsl(var(--muted-foreground));font-size:.85rem;margin:.4rem 0 0}
@@ -154,6 +155,8 @@ document.querySelectorAll('pre.log').forEach(function(p){paint(p,p.textContent)}
 document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){var t=document.getElementById(b.dataset.copy).textContent;if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨'},function(){b.textContent='복사 실패 - 직접 선택하세요'})}else{b.textContent='이 브라우저는 복사를 지원하지 않습니다 - 직접 선택하세요'}})});
 document.querySelectorAll('[data-job]').forEach(function(box){var log=document.getElementById('joblog');var stop=setInterval(function(){fetch(box.dataset.job,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():{state:'x'}}).then(function(j){if(j.state==='queued'||j.state==='running'){if(log&&typeof j.log==='string')paint(log,j.log);var pg=document.getElementById('jobprog');if(pg&&typeof j.progress==='string')pg.textContent=j.progress}else{clearInterval(stop);location.reload()}}).catch(function(){})},2000)});
 document.querySelectorAll('[data-countdown]').forEach(function(e){var n=parseInt(e.dataset.countdown,10);if(isNaN(n))return;var t=setInterval(function(){n--;if(n<=0){clearInterval(t);e.textContent='0초 (자동 롤백 중일 수 있습니다)';setTimeout(function(){location.assign(e.dataset.next||'/system')},4000)}else e.textContent=n+'초'},1000)});
+document.querySelectorAll('form[method=post]:not([action="/login"]):not([action="/logout"])').forEach(function(f){f.addEventListener('submit',function(e){if(f.dataset.busy){e.preventDefault();return}f.dataset.busy='1';var b=e.submitter||f.querySelector('button[type=submit],button:not([type])');if(b){b.dataset.orig=b.textContent;setTimeout(function(){b.disabled=true;b.textContent='적용 중…'},0)}})});
+addEventListener('pageshow',function(e){if(!e.persisted)return;document.querySelectorAll('form[data-busy]').forEach(function(f){delete f.dataset.busy;f.querySelectorAll('button[data-orig]').forEach(function(b){b.disabled=false;b.textContent=b.dataset.orig})})});
 document.querySelectorAll('input[data-focus]').forEach(function(e){e.focus()});
 document.querySelectorAll('input[inputmode=numeric]').forEach(function(e){e.addEventListener('input',function(){e.value=e.value.replace(/[^0-9a-zA-Z-]/g,'')})});
 """
@@ -166,6 +169,7 @@ def _font():
     try:
         with open(FONT_PATH, "rb") as f: return f.read()
     except OSError: return b""
+INFLIGHT, INFLIGHT_LOCK = set(), threading.Lock()      # 처리 중인 쓰기 요청 지문(같은 세션·주소·입력)
 STATIC = {"/static/admin.css": (CSS.encode(), "text/css; charset=utf-8"), "/static/admin.js": (JS.encode(), "application/javascript; charset=utf-8"),
           "/static/theme.js": (THEME_JS.encode(), "application/javascript; charset=utf-8"), "/static/pretendard.woff2": (_font(), "font/woff2")}
 def term(label, inner, cmd=None, live=False):
@@ -184,6 +188,9 @@ def page(title, body, nav=""):
             f'<main>{body}</main></body></html>').encode()
 
 def msg(text, err=False): return f'<p class="msg{" err" if err else ""}" role="alert">{E(text)}</p>'
+def ok_msg(name, t0, extra=""):
+    """쓰기 성공 배너: 작업명 · 결과 · 소요 초(비밀 값은 넣지 않는다 — extra 는 고정 안내문만)."""
+    return f'<p class="msg ok" role="status"><b>{E(name)}</b> 완료했습니다 · 소요 {time.monotonic() - t0:.1f}초' + (f'<br>{E(extra)}' if extra else '') + '</p>'
 
 def login_body(token, note=""):
     return (f'<div class="card"><h1>관리자 로그인</h1>{note}<form method="post" action="/login" autocomplete="off">'
@@ -214,6 +221,7 @@ PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
 LIMIT_ACTS = ("limits-set", "limits-reset")
 SITE_ACTS, DB_ACTS = {"site-add": "site.add", "site-remove": "site.remove"}, {"db-create": "db.create", "db-rotate": "db.rotate"}
 APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
+SVC_NAME = {"site-add": "웹 공개 켜기", "site-remove": "웹 공개 끄기", "db-create": "DB 생성", "db-rotate": "DB 암호 교체"}
 PUB_APP_ACTS = {"kill": "app.kill", "unkill": "app.unkill", "keep": "app.keep", "unkeep": "app.unkeep"}
 MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/pw-reset|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
 def badge(text, cls=""): return f'<span class="badge {cls}">{E(text)}</span>'
@@ -1323,9 +1331,20 @@ class H(BaseHTTPRequestHandler):
             form = self.read_form()
             if form is None: self.close_connection = True; return self.simple(400, "잘못된 요청", "요청 형식이 올바르지 않거나 너무 큽니다.")
         self._dl.cancel()      # 요청을 다 받았다 — 이후는 도우미 처리 시간(느릴 수 있음)
+        self.t0 = time.monotonic(); key = None
+        sid = self.cookie(SID_COOKIE, SID_RE) if post else ""
+        if sid:      # 같은 세션·같은 주소·같은 입력(csrf 제외)이 아직 처리 중이면 두 번째는 409(더블클릭 방지). 끝난 뒤의 같은 요청은 막지 않는다.
+            key = hashlib.sha256(json.dumps([sid, urlsplit(self.path).path, sorted((k, v) for k, v in form.items() if k != "csrf")]).encode()).digest()
+            with INFLIGHT_LOCK:
+                dup = key in INFLIGHT
+                if not dup: INFLIGHT.add(key)
+            if dup: return self.simple(409, "처리 중", "같은 요청이 이미 처리 중입니다. 잠시 뒤 해당 화면을 새로 열어 결과를 확인하세요(같은 작업을 두 번 보내지 않았습니다).")
         try: fn(ip, via, form, *extra)
         except HelperDown:
             log("도우미 연결 실패"); self.simple(503, "일시 중단", "관리 도우미에 연결할 수 없습니다. 서버 관리자에게 알리세요.")
+        finally:
+            if key:
+                with INFLIGHT_LOCK: INFLIGHT.discard(key)
 
     def other(self):
         self.simple(405, "허용되지 않는 요청", "GET · POST 만 받습니다.", {"Allow": "GET, POST"})
@@ -1415,7 +1434,7 @@ class H(BaseHTTPRequestHandler):
             if act == "pair-refresh": return self.send(200, page(title, result_body(mid, title, msg("온보딩 파일을 갱신했습니다. 페어링 링크는 보안상 이 화면에 표시하지 않습니다(같은 링크가 다시 만들어진 것이며 무효화가 아닙니다)."), ""), nav_html(t)))
             if act == "link-issue": return self.send(502, page(title, result_body(mid, title, msg("도우미 응답을 해석하지 못했습니다.", True)), nav_html(t)))
             text = str(res.get("text", ""))
-            return self.send(200, page(title, result_body(mid, title, msg("완료했습니다.") if act != "link-status" else "", text), nav_html(t)))
+            return self.send(200, page(title, result_body(mid, title, ok_msg(title, self.t0) if act != "link-status" else "", text), nav_html(t)))
         e = r.get("error")
         if e == "no_session": return self.to_login()
         note = msg(err_text(r) + (" 재확인 화면에서 코드를 입력한 뒤 다시 하세요." if e == "stepup_required" else ""), True)
@@ -1458,7 +1477,7 @@ class H(BaseHTTPRequestHandler):
         e = r.get("error")
         if r["ok"]:
             log(f"자원 한도 {act}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
-            return self.member_get(ip, via, None, mid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-member-limits " + ("reset " if act == "limits-reset" else "set ") + mid))
+            return self.member_get(ip, via, None, mid, ok_msg("자원 한도 " + ("초기화" if act == "limits-reset" else "변경"), self.t0) + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-member-limits " + ("reset " if act == "limits-reset" else "set ") + mid))
         if e == "no_session": return self.to_login()
         if e == "below_usage": return back(err_text(r) + " 그래도 적용하려면 인증 코드를 입력하세요.", 409, self.tool_note(r, "@@PFX@@-member-limits set " + mid) + bf)
         text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
@@ -1511,7 +1530,7 @@ class H(BaseHTTPRequestHandler):
         e = r.get("error")
         if r["ok"]:
             log(f"SSH 포트 {op}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
-            return self.render_system(ip, via, sid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-ssh-port " + op.split(".")[1] + port))
+            return self.render_system(ip, via, sid, ok_msg("SSH 포트 " + op.split(".")[1], self.t0) + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', "@@PFX@@-ssh-port " + op.split(".")[1] + port))
         if e == "no_session": return self.to_login()
         text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
         if e == "wrong_state": text = "지금 상태에서는 할 수 없는 작업입니다(진행 중인 변경이 없거나 이미 있습니다). 아래 상태를 확인하세요."
@@ -1886,10 +1905,10 @@ class H(BaseHTTPRequestHandler):
         if not sid: return self.to_login()
         self.render_publish(ip, via, sid)
 
-    def pub_done(self, ip, via, sid, r, cmd):
+    def pub_done(self, ip, via, sid, r, cmd, name="웹 공개 작업"):
         if r["ok"]:
             res = r.get("result") if isinstance(r.get("result"), dict) else {}
-            return self.render_publish(ip, via, sid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
+            return self.render_publish(ip, via, sid, ok_msg(name, self.t0) + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
         if r.get("error") == "no_session": return self.to_login()
         note, code = self.tool_err(r, cmd)
         self.render_publish(ip, via, sid, note, code)
@@ -1899,14 +1918,14 @@ class H(BaseHTTPRequestHandler):
         if sid is None: return bad
         mode = form.get("mode", "")
         if mode not in ("on", "off"): return self.render_publish(ip, via, sid, msg("공용 설정 값이 올바르지 않습니다.", True), 400)
-        log(f"공용 정적 {mode}"); self.pub_done(ip, via, sid, helper("site.shared", ip, via, sid, {"mode": mode}), "@@PFX@@-site-caddy shared " + mode)
+        log(f"공용 정적 {mode}"); self.pub_done(ip, via, sid, helper("site.shared", ip, via, sid, {"mode": mode}), "@@PFX@@-site-caddy shared " + mode, "공용 정적 " + mode)
 
     def pub_app(self, ip, via, form):
         sid, bad = self.sys_guard(form)
         if sid is None: return bad
         act, app = form.get("act", ""), form.get("app", "")
         if act not in PUB_APP_ACTS or not APP_RE.fullmatch(app): return self.render_publish(ip, via, sid, msg("앱 이름이나 작업이 올바르지 않습니다.", True), 400)
-        log(f"앱 {act}"); self.pub_done(ip, via, sid, helper(PUB_APP_ACTS[act], ip, via, sid, {"app": app}), "@@PFX@@-app-sync --" + act + " " + app)
+        log(f"앱 {act}"); self.pub_done(ip, via, sid, helper(PUB_APP_ACTS[act], ip, via, sid, {"app": app}), "@@PFX@@-app-sync --" + act + " " + app, "앱 " + act)
 
     def svc_act(self, ip, via, form, mid, act, sid):
         """회원 상세의 웹 공개(site-add·remove)·DB(db-create·rotate). 암호 교체만 같은 폼의 코드로 step-up. 새 암호는 도구가 회원 컨테이너에 직접 넣으므로 이 경로에는 암호가 없다."""
@@ -1923,7 +1942,7 @@ class H(BaseHTTPRequestHandler):
         cmd = "@@PFX@@-" + ("site-caddy " + act.split("-")[1] + " " + mid if act in SITE_ACTS else "member-db-setup " + mid + (" --rotate" if act == "db-rotate" else ""))
         if r["ok"]:
             log(f"회원 작업 {act}"); res = r.get("result") if isinstance(r.get("result"), dict) else {}
-            return self.member_get(ip, via, None, mid, msg("완료했습니다.") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
+            return self.member_get(ip, via, None, mid, ok_msg(SVC_NAME[act], self.t0, "새 암호는 회원 ~/.pgpass 에만 저장되며 화면에 표시되지 않습니다." if act in ("db-create", "db-rotate") else "") + term("도구 출력", f'<pre class="log">{E(str(res.get("text", "")))}</pre>', cmd))
         if r.get("error") == "no_session": return self.to_login()
         note, code = self.tool_err(r, cmd)
         self.member_get(ip, via, None, mid, note, code)
