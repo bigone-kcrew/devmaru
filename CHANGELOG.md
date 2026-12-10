@@ -8,6 +8,20 @@
 
 ---
 
+## 1.12.0 — 2026-12-11 — «검증된 latest 채널» 준비(1단계) · 이미지 빌드 입력 정적 규칙
+
+> **서버의 기본 동작은 그대로입니다.** 채널 기본값은 `stable` 이고 latest 매니페스트는 아직 게시되지 않았습니다. 업데이트 도구는 «적용 결과를 기록»하고 «기록을 보여 줄» 뿐 어떤 버전을 올릴지 정하는 데 쓰지 않습니다.
+
+### ✨ 바뀐 것
+- **`<접두어>-versions`(새 도구).** 매니페스트 스키마 검증(`validate`)·채널 판정(`status`)·서버 lock 기록/읽기(`lock …`)·매니페스트 받기(`fetch`). 만료 필드 `generated_at`·`status`(active|maintenance|archived)·`soft_expire_days`·`hard_expire_days` 를 스키마에 포함하며, hard 를 넘으면 latest 도 stable 로 간주합니다. 서명은 선택 기능(키 없음 → sha256 만, 키가 있는데 틀림 → 매니페스트 무시). 조회 타임아웃 5초·크기 256KiB·되감기 거부, 실패는 조용히 캐시로 대체합니다.
+- **`site.env` 키 3개** `UPDATE_CHANNEL`·`CHANNEL_URL`·`CHANNEL_PUBKEYS` — 설치기 재실행·`<접두어>-update` 가 지우지 않습니다(이름의 `_URL`·`KEY` 때문에 보존 목록에 넣어야 남습니다).
+- **lock 기록.** `service-update --apply` 와 `golden update-all`(승격·되돌리기)이 성공하면 `/var/lib/<접두어>/versions/lock.json`(+history·last-run.json)에 적용 값을 기록합니다. 기록 실패는 업데이트를 막지 않습니다. plan·check·status 에 기록이 있으면 한 줄이 더해집니다.
+- **정적 규칙(시험).** `build_inputs_test.sh` 가 모든 Dockerfile·compose 에 R1(FROM digest)·R2(apt-mark hold 와 install 금지)·R4(npm 정확한 버전)·R6(curl|sh 체크섬)·R8(compose 정확한 태그)을 검사합니다. 지금 통과하지 못하는 입력 7건은 사유와 함께 허용 목록에 있고(Dockerfile 은 수정하지 않았습니다), 목록이 낡아도 시험이 실패합니다.
+
+### ⚠️ 알려진 한계
+- latest 채널은 아직 쓸 수 없습니다(CI·게시·서명 키 없음). 정적 규칙 R3·R5·R7·R9~R11 은 후속입니다.
+- 실제 `docker`·서버 적용은 시험하지 않았습니다(가짜 docker 로 연결만 확인).
+
 ## 1.11.0 — 2026-12-10 — 설정 키 3개(관리자 목록·보관 끄기)·ACL 접근 판정 공용 라이브러리
 
 > **기본 동작은 그대로입니다.** 새 설정 키(`ADMIN_USERS`·`MEMBER_SECRET_KEEP`)를 `site.env` 에 쓰지 않으면 `member-password` 는 1.10.2 와 똑같이 동작합니다(같은 출력·같은 호출). 바뀌는 것은 `<접두어>-access verify` 의 **판정 방식**뿐이며, 접근 가능 여부는 같은 결과가 나오도록 했습니다(아래 «알려진 한계»).

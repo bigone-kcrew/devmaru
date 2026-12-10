@@ -34,6 +34,8 @@ import sys, json
 for k, v in json.load(sys.stdin).get("services", {}).items(): print(k, v.get("image", ""), 1 if "build" in v else 0, sep="|")'; }
 running_ref() { docker inspect -f '{{.Config.Image}}' "$1" 2>/dev/null; }
 health() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null || echo none; }
+VERS=/usr/local/sbin/@@PFX@@-versions   # 채널 lock 기록·읽기(1.12.0) — 기록 실패는 업데이트에 영향을 주지 않는다. 기본 채널 stable 의 동작은 바뀌지 않는다
+vrec() { [ -x "$VERS" ] && "$VERS" lock record "$1" "$2" --tool service-update --group "$1" --result "$3" >/dev/null 2>&1 </dev/null; return 0; }
 wait_ok() { local i st; for ((i=0;i<$2;i+=3)); do st=$(health "$1"); case $st in healthy|running) return 0;; esac; sleep 3; done; echo "  > $1 상태: $st"; return 1; }
 
 # compose 파일에서 메인 서비스(키 == 서비스명 또는 컨테이너명)의 image 줄이 <ref> 와 다르면 <ref> 로 되돌려 쓴다(build 서비스는 건드리지 않음)
@@ -56,6 +58,7 @@ PY
 show_state() { # <name> <dir> <ctr> — plan/check 공통: 현재 상태와 compose 가 가리키는 이미지
   local name=$1 dir=$2 ctr=$3 cur want
   cur=$(running_ref "$ctr"); echo "  컨테이너 $ctr: ${cur:-없음} (상태 $(health "$ctr"))"
+  if [ -x "$VERS" ]; then l=$("$VERS" lock get "$name" 2>/dev/null </dev/null); [ -z "$l" ] || echo "  lock 기록: $l"; fi
   while IFS='|' read -r k img b; do
     [ -n "$img" ] || continue
     if [ "$img" != "$cur" ] && [ "$k" = "$name" -o "$ctr" = "$k" ]; then echo "  ! compose 가 가리키는 이미지: $img  ← 실행 중인 것과 다름(적용하면 바뀝니다)"
@@ -123,7 +126,8 @@ for n in $NAMES; do
     [ "$MODE" = plan ] && echo "  적용하면: 백업($([ "$name" = postgres ] && echo 'DB 덤프 포함' || echo 'compose·env·데이터')) → 이미지 받기·빌드 → 올리기 → 헬스(${secs}초) → 실패 시 롤백"
     continue
   fi
-  update_one "$name" "$dir" "$ctr" "$secs" || { rc=1; echo "중단: $name 에서 실패(롤백 시도 완료). 남은 서비스는 건드리지 않았습니다."; break; }
+  update_one "$name" "$dir" "$ctr" "$secs" || { rc=1; vrec "$name" "" fail; echo "중단: $name 에서 실패(롤백 시도 완료). 남은 서비스는 건드리지 않았습니다."; break; }
+  vrec "$name" "$(running_ref "$ctr")" ok
 done
 [ "$MODE" = plan ] && echo "안내: 위는 계획입니다. 실제로 갱신하려면 sudo $PFX-service-update $TARGET --apply"
 [ "$MODE" = apply ] && echo "백업 위치: $BK"

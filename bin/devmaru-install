@@ -38,6 +38,7 @@ ONBOARD_CHANNELS = ["screen", "smtp", "n8n", "link", "webhook", "print"]   # 회
 WEBHOOK_FORMATS = ["generic", "slack", "discord", "telegram"]
 ONBOARD_KEYS = ["ONBOARD_CHANNELS", "ONBOARD_LINK_TTL_HOURS", "ONBOARD_LINK_PORT", "ONBOARD_WEBHOOK_FORMAT", "ONBOARD_WEBHOOK_URL_FILE", "ONBOARD_WEBHOOK_TELEGRAM_FILE", "ONBOARD_WEBHOOK_ALLOW_HTTP", "ONBOARD_WEBHOOK_INCLUDE_LINK", "INITIAL_PASSWORD_DAYS", "RESET_PASSWORD_HOURS", "ADMIN_USERS", "MEMBER_SECRET_KEEP"]   # 비밀 아님(경로만). 주소·토큰은 /etc/<접두어>/secrets/
 ADMIN_KEYS = ["ADMIN_WEB_PORT", "ADMIN_LOCAL_PORT", "ADMIN_LAN_ADDR", "ADMIN_WEB_CIDRS", "OPS_CIDRS", "ADMIN_RETENTION_DAYS", "ADMIN_ARCHIVE_KEEP_DAYS", "ADMIN_AUTO_DELETE"]   # 웹 관리 화면(admin 모듈) 설정 — 비밀 아님
+CHANNEL_KEYS = ["UPDATE_CHANNEL", "CHANNEL_URL", "CHANNEL_PUBKEYS"]   # 검증된 latest 채널(1.12.0) — 비밀 아님(주소·공개키 파일 경로). 이름의 _URL·KEY 때문에 «비밀 키» 규칙에 걸리므로 목록에 있어야 업데이트 때 남는다
 DEFAULT_OPTIONAL = "n8n files kordoc markitdown crawl4ai backup"
 CORE = ["postgres", "caddy", "golden", "portal"]
 
@@ -325,7 +326,7 @@ def site_extra_lines(site, known):
 
 def write_site(v, site):
     os.makedirs(os.path.dirname(site), exist_ok=True)
-    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS
+    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS + CHANNEL_KEYS
     extra = site_extra_lines(site, set(keys))   # 쓰기 전에 읽는다(open(..., "w") 가 비우기 전에)
     with open(site, "w") as f:
         f.write(f"# {v['BRAND']} 설치 설정 — devmaru-install 이 만들었다. 비밀은 여기 없다.\n")

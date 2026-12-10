@@ -46,6 +46,7 @@
 | `sudo <접두어>-site-caddy status` | 회원 웹 블록 일치 여부 |
 | `sudo <접두어>-mcp-remote list` | 외부 MCP 후보와 켜짐 여부 |
 | `sudo <접두어>-service-update <서비스>\|--all --plan\|--check` | 서비스별 업데이트 계획·점검(읽기 전용). `--apply` 는 승인 필요 |
+| `sudo <접두어>-versions status\|lock show\|validate <파일>` | 업데이트 채널 판정·서버 lock·매니페스트 검사(읽기 전용, 네트워크 없음). `fetch` 는 매니페스트를 받아 캐시만 한다 |
 | `sudo <접두어>-restore list\|plan` | 백업 복원 계획(읽기 전용) |
 | `sudo <접두어>-firewall plan\|status` | 방화벽 계획·상태(읽기 전용) |
 | `sudo <접두어>-agent-key status` · `<접두어>-agent-setup status` · `<접두어>-agent-audit` | agent 모듈 키·계정 상태, 감사 로그(읽기 전용) |

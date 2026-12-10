@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""@@PFX@@-versions — «검증된 latest 채널» 1단계: 매니페스트 검증 · 서버 lock 기록/읽기 · 채널 판정. 기본 채널은 stable 이며 이 도구가 서버 동작을 바꾸지 않는다.
+
+  @@PFX@@-versions validate <파일> [--kit-version X.Y.Z] [--now 시각]   매니페스트 스키마 검증(종료 코드 0 통과 · 1 위반)
+  @@PFX@@-versions status [--json]                                     설정된 채널 · 실제 적용 채널 · 낡음 판정(네트워크 없음)
+  @@PFX@@-versions fetch                                               CHANNEL_URL 에서 받아 캐시한다. 실패는 조용히 넘기고 캐시를 유지한다(항상 종료 코드 0)
+  @@PFX@@-versions lock show [--json] | get <id>                       서버 lock 읽기(get 은 «ref 시각 도구» 한 줄, 없으면 아무것도 안 낸다)
+  @@PFX@@-versions lock record <id> <ref> --tool T [--group G] [--result ok|fail]   적용 결과 기록(항상 종료 코드 0 — 호출한 쪽을 막지 않는다)
+
+설정(/etc/@@PFX@@/site.env): UPDATE_CHANNEL=stable|latest(기본 stable) · CHANNEL_URL(매니페스트 주소) · CHANNEL_PUBKEYS(서명자 파일, 없거나 비면 sha256 만 확인).
+서명은 선택 기능이다: 키가 설정돼 있는데 서명이 없거나 틀리면 매니페스트를 «무시»한다(오류 아님). 낡음: soft 초과 경고 · hard 초과 시 latest 도 stable 로 간주.
+파일: /var/lib/@@PFX@@/versions/{lock.json, history/, channel-cache.json, last-run.json}
+"""
+import sys; sys.dont_write_bytecode = True
+import calendar, hashlib, json, os, re, shlex, subprocess, tempfile, time, urllib.request
+
+PFX = "@@PFX@@"
+SITE = os.environ.get("@@PFX_UP@@_VERSIONS_SITE") or "/etc/%s/site.env" % PFX
+DIR = os.environ.get("@@PFX_UP@@_VERSIONS_DIR") or "/var/lib/%s/versions" % PFX
+KITDIR = os.environ.get("@@PFX_UP@@_VERSIONS_KIT") or "/opt/devmaru-kit"
+MAX_BYTES, TIMEOUT, KEEP_HISTORY = 256 * 1024, 5, 20
+SCHEMA = "devmaru-versions/1"
+KINDS = {"image-build", "image-pull", "golden-arg", "golden-base", "host-apt"}
+TOOLS = {"service-update", "golden-update-all"}
+SEMVER, TS_FMT = re.compile(r"\d+\.\d+\.\d+"), "%Y-%m-%dT%H:%M:%SZ"
+
+
+def ts_now():
+    return time.strftime(TS_FMT, time.gmtime())
+
+
+def parse_ts(s):
+    try:
+        return calendar.timegm(time.strptime(s, TS_FMT))
+    except (TypeError, ValueError):
+        return None
+
+
+def semver(s):
+    return tuple(int(x) for x in s.split("."))
+
+
+def validate(doc, kit_version=None):
+    """매니페스트 위반 목록(비어 있으면 통과)"""
+    if not isinstance(doc, dict):
+        return ["최상위가 객체가 아닙니다"]
+    e = []
+    if doc.get("schema") != SCHEMA: e.append("schema 는 %r 이어야 합니다" % SCHEMA)
+    if doc.get("channel") not in ("latest-tested", "stable"): e.append("channel 은 latest-tested|stable")
+    for k in ("generated_at", "expires_at"):
+        if parse_ts(doc.get(k)) is None: e.append("%s 는 YYYY-MM-DDTHH:MM:SSZ 형식" % k)
+    for k in ("kit_min", "base_stable"):
+        if not (isinstance(doc.get(k), str) and SEMVER.fullmatch(doc[k])): e.append("%s 는 X.Y.Z 형식" % k)
+    if doc.get("status") not in ("active", "maintenance", "archived"): e.append("status 는 active|maintenance|archived")
+    soft, hard = doc.get("soft_expire_days"), doc.get("hard_expire_days")
+    for k, v in (("soft_expire_days", soft), ("hard_expire_days", hard)):
+        if not (isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 3650): e.append("%s 는 1~3650 정수" % k)
+    if not e and soft >= hard: e.append("soft_expire_days 는 hard_expire_days 보다 작아야 합니다")
+    comps = doc.get("components")
+    if not isinstance(comps, list) or not comps: e.append("components 는 비어 있지 않은 목록")
+    else:
+        seen = set()
+        for i, c in enumerate(comps):
+            w = "components[%d]" % i
+            if not isinstance(c, dict): e.append(w + " 가 객체가 아닙니다"); continue
+            cid = c.get("id"); w = "%s(%s)" % (w, cid)
+            if not (isinstance(cid, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", cid)): e.append(w + " id 형식")
+            elif cid in seen: e.append(w + " id 중복")
+            else: seen.add(cid)
+            if c.get("kind") not in KINDS: e.append(w + " kind 는 " + "|".join(sorted(KINDS)))
+            if not (isinstance(c.get("group"), str) and c["group"]): e.append(w + " group 필요")
+            r = c.get("resolved")
+            if not isinstance(r, dict): e.append(w + " resolved 필요")
+            elif "resolved_at" in r and parse_ts(r["resolved_at"]) is None: e.append(w + " resolved.resolved_at 형식")
+            elif isinstance(r.get("digest"), str) and not re.fullmatch(r"sha256:[0-9a-f]{64}", r["digest"]): e.append(w + " resolved.digest 형식")
+            t = c.get("tested")
+            if t is not None and not (isinstance(t, dict) and t.get("result") in ("pass", "fail", "skipped")): e.append(w + " tested.result 는 pass|fail|skipped")
+            a = c.get("apply")
+            if a is not None and not (isinstance(a, dict) and a.get("tool") in TOOLS): e.append(w + " apply.tool 은 " + "|".join(sorted(TOOLS)))
+    if kit_version and isinstance(doc.get("kit_min"), str) and SEMVER.fullmatch(doc["kit_min"]) and semver(doc["kit_min"]) > semver(kit_version):
+        e.append("kit_min %s 가 킷 %s 보다 높습니다" % (doc["kit_min"], kit_version))
+    return e
+
+
+def site(key, default=""):
+    v = default
+    try:
+        for ln in open(SITE, encoding="utf-8"):
+            k, sep, val = ln.strip().partition("=")
+            if sep and k == key:
+                try: v = " ".join(shlex.split(val))
+                except ValueError: v = val.strip("'\"")
+    except OSError: pass
+    return v
+
+
+def jread(path):
+    try:
+        with open(path, encoding="utf-8") as fh: d = json.load(fh)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def jwrite(path, d, mode):
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh: json.dump(d, fh, ensure_ascii=False, indent=1)
+    os.chmod(tmp, mode); os.replace(tmp, path)
+
+
+def kit_version():
+    try: return open(os.path.join(KITDIR, "VERSION"), encoding="utf-8").read().strip() or None
+    except OSError: return None
+
+
+def status(now=None):
+    """설정 채널과 실제 적용 채널. 네트워크 없음 — latest 는 캐시된 매니페스트만 본다. hard 초과·캐시 없음·검증 실패는 stable 로 간주"""
+    now = now if now is not None else time.time()
+    want = site("UPDATE_CHANNEL", "stable"); notes = []
+    d = {"configured": want if want in ("stable", "latest") else "stable", "effective": "stable", "state": "n/a", "age_days": None, "manifest_status": None, "notes": notes}
+    if want not in ("stable", "latest"): notes.append("UPDATE_CHANNEL=%r 는 알 수 없는 값 — stable 로 간주" % want)
+    if d["configured"] != "latest": return d
+    doc = jread(os.path.join(DIR, "channel-cache.json"))
+    if doc is None or validate(doc): notes.append("latest 매니페스트 캐시가 없거나 올바르지 않음 — stable 로 간주"); d["state"] = "none"; return d
+    age = (now - parse_ts(doc["generated_at"])) / 86400
+    d["age_days"] = round(age, 1); d["manifest_status"] = doc["status"]
+    d["state"] = "hard" if age > doc["hard_expire_days"] else "soft" if age > doc["soft_expire_days"] else "fresh"
+    if d["state"] == "hard": notes.append("채널이 %d일 갱신되지 않아(hard %d일 초과) stable 로 간주" % (age, doc["hard_expire_days"]))
+    else:
+        d["effective"] = "latest"
+        if d["state"] == "soft": notes.append("채널이 %d일 갱신되지 않았습니다(soft %d일 초과)" % (age, doc["soft_expire_days"]))
+    if doc["status"] != "active": notes.append("채널 상태: " + doc["status"])
+    return d
+
+
+def fetch_bytes(url):
+    with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
+        b = r.read(MAX_BYTES + 1)
+    if len(b) > MAX_BYTES: raise ValueError("too big")
+    return b
+
+
+def fetch():
+    """받기 → 크기 → sha256 → (키가 있으면)서명 → 스키마 → kit_min → 되감기 방지 → 캐시. 어느 단계든 실패하면 캐시를 그대로 두고 조용히 끝낸다"""
+    url = site("CHANNEL_URL")
+    if not url.startswith("https://"): return "skip: CHANNEL_URL 미설정(또는 https 아님)"
+    try:
+        raw = fetch_bytes(url)
+        try: want = fetch_bytes(url + ".sha256").split()[0].decode()
+        except Exception: want = None
+        if want is not None and hashlib.sha256(raw).hexdigest() != want: return "ignored: sha256 불일치"
+        keys = site("CHANNEL_PUBKEYS")
+        if keys and os.path.isfile(keys) and os.path.getsize(keys) > 0:
+            sig = fetch_bytes(url + ".sig")
+            with tempfile.TemporaryDirectory() as td:
+                sp = os.path.join(td, "sig"); open(sp, "wb").write(sig)
+                ok = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", keys, "-I", "devmaru-channel", "-n", "devmaru-channel", "-s", sp],
+                                    input=raw, capture_output=True, timeout=10).returncode == 0
+            if not ok: return "ignored: 서명 검증 실패"
+        doc = json.loads(raw.decode())
+        bad = validate(doc, kit_version())
+        if bad: return "ignored: " + bad[0]
+        old = jread(os.path.join(DIR, "channel-cache.json"))
+        if old and not validate(old) and parse_ts(doc["generated_at"]) < parse_ts(old["generated_at"]): return "ignored: 더 오래된 매니페스트(되감기)"
+        jwrite(os.path.join(DIR, "channel-cache.json"), doc, 0o600)
+        return "ok: %s (%s)" % (doc["generated_at"], doc["status"])
+    except Exception as ex:   # 조회 실패·타임아웃·깨진 응답은 오류가 아니다 — 캐시로 계속한다
+        return "ignored: 조회 실패(%s)" % type(ex).__name__
+
+
+def lock_record(cid, ref, tool, group, result):
+    try:
+        now = ts_now(); lp = os.path.join(DIR, "lock.json"); old = jread(lp)
+        jwrite(os.path.join(DIR, "last-run.json"), {"id": cid, "ref": ref, "tool": tool, "result": result, "at": now}, 0o644)
+        if result != "ok": return
+        if old:
+            hd = os.path.join(DIR, "history"); os.makedirs(hd, exist_ok=True)
+            jwrite(os.path.join(hd, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-%09d.json" % (time.time_ns() % 10**9)), old, 0o644)
+            for f in sorted(os.listdir(hd))[:-KEEP_HISTORY]: os.unlink(os.path.join(hd, f))
+        lk = old if old and isinstance(old.get("components"), dict) else {"schema": "devmaru-lock/1", "components": {}}
+        lk["channel"] = status()["effective"]; lk["updated_at"] = now; lk["kit_version"] = kit_version()
+        lk["components"][cid] = {"ref": ref, "tool": tool, "group": group, "applied_at": now}
+        jwrite(lp, lk, 0o644)
+    except Exception as ex:   # 기록 실패가 업데이트를 막지 않는다
+        sys.stderr.write("경고: lock 기록 실패(%s)\n" % type(ex).__name__)
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__); return 0 if a else 2
+    c, rest = a[0], a[1:]
+    js = "--json" in rest
+    if c == "validate":
+        opt = {rest[i]: rest[i + 1] for i in range(1, len(rest) - 1) if rest[i].startswith("--")}
+        if not rest or rest[0].startswith("--"): print("사용: validate <파일>"); return 2
+        try: doc = json.load(open(rest[0], encoding="utf-8"))
+        except (OSError, ValueError) as ex: print("실패: 읽을 수 없습니다: %s" % ex); return 1
+        errs = validate(doc, opt.get("--kit-version"))
+        for x in errs: print("실패: " + x)
+        if not errs: print("성공: 스키마 통과(components %d개)" % len(doc["components"]))
+        return 1 if errs else 0
+    if c == "status":
+        d = status(parse_ts(rest[rest.index("--now") + 1]) if "--now" in rest else None)
+        if js: print(json.dumps(d, ensure_ascii=False)); return 0
+        print("채널: 설정 %s · 적용 %s%s" % (d["configured"], d["effective"], " · 상태 %s(%s일)" % (d["state"], d["age_days"]) if d["age_days"] is not None else ""))
+        for n in d["notes"]: print("  " + n)
+        return 0
+    if c == "fetch": print(fetch()); return 0
+    if c == "lock" and rest and rest[0] == "show":
+        lk = jread(os.path.join(DIR, "lock.json"))
+        if js: print(json.dumps(lk, ensure_ascii=False)); return 0
+        if not lk: print("lock 기록 없음"); return 0
+        print("lock: 채널 %s · 갱신 %s · 킷 %s" % (lk.get("channel"), lk.get("updated_at"), lk.get("kit_version")))
+        for k, v in sorted(lk.get("components", {}).items()): print("  %-22s %s  (%s, %s)" % (k, v.get("ref"), v.get("tool"), v.get("applied_at")))
+        return 0
+    if c == "lock" and len(rest) == 2 and rest[0] == "get":
+        v = ((jread(os.path.join(DIR, "lock.json")) or {}).get("components") or {}).get(rest[1])
+        if v: print("%s %s %s" % (v.get("ref"), v.get("applied_at"), v.get("tool")))
+        return 0
+    if c == "lock" and len(rest) >= 3 and rest[0] == "record":
+        o = {rest[i]: rest[i + 1] for i in range(3, len(rest) - 1) if rest[i].startswith("--")}
+        lock_record(rest[1], rest[2], o.get("--tool", "?"), o.get("--group", ""), o.get("--result", "ok")); return 0
+    print("사용: validate|status|fetch|lock show|lock get <id>|lock record <id> <ref> --tool T"); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -34,6 +34,23 @@ STEPS = 5
 _LK = None
 
 
+VERS = "/usr/local/sbin/@@PFX@@-versions"                   # 채널 lock 기록·읽기(1.12.0) — 실패해도 업데이트 흐름에는 영향이 없다. 기본 채널 stable 의 동작은 바뀌지 않는다
+
+
+def vrec(ref):
+    try:
+        subprocess.run([VERS, "lock", "record", "golden.image", ref, "--tool", "golden-update-all", "--group", "golden"], stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def vget():
+    try:
+        return subprocess.run([VERS, "lock", "get", "golden.image"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def say(s=""):
     print(s, flush=True)
 
@@ -155,6 +172,9 @@ def status(as_json):
     say("stable          %s" % stable)
     say("다음 후보 버전  %s%s" % (d["next"], "  (지난 시도 이어서 — RC %s)" % (d["pending"]["rc"] or "없음") if d["pending"] else ""))
     say("되돌리기        %s" % ("%s -> %s 로 되돌릴 수 있음(%s 승격)" % (d["rollback"]["to"], d["rollback"]["from"], d["rollback"]["at"]) if d["rollback"] else "기록 없음"))
+    lk = vget()
+    if lk:
+        say("lock 기록       %s" % lk)
     return 0
 
 
@@ -265,6 +285,7 @@ def update_all(yes, min_gb, disk_path):
             return 1
         os.remove(os.path.join(STATE, "state.json"))
         say("  ⑤ 승격 PASS — 포인터 %s -> %s" % (prev, now))
+        vrec(now)
     else:
         say("\n[2-4/%d] RC·승격 건너뜀 — 업스트림 새 버전이 없습니다" % STEPS)
 
@@ -302,6 +323,7 @@ def rollback(yes):
     shutil.copymode(POINTER, tmp); os.replace(tmp, POINTER)
     os.replace(os.path.join(STATE, "last-promote.json"), os.path.join(STATE, "last-promote.rolled-back-%s.json" % ts))
     say("  포인터를 되돌렸습니다: %s (백업 %s.bak.%s)" % (pointer(), POINTER, ts))
+    vrec(frm)
     say("\n회원 컨테이너 갱신 — 작업 중이 아닌 회원만")
     rc = members()
     say("업스트림이 그대로면 다음 «update-all» 은 같은 핀으로 다시 올리지 않습니다(Dockerfile 핀이 이미 최신이라 «새 버전 없음»). 되돌린 이유를 고친 뒤 CLI 흐름(docs/GOLDEN.md)으로 올리세요.")

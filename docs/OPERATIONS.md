@@ -474,6 +474,12 @@ sudo <접두어>-disk-clean set backup-days 45       # 백업 보관 일수 — 
 
 ---
 
+### 업데이트 채널 `<접두어>-versions` (1.12.0 — 준비 단계, 기본 동작 변화 없음)
+- `site.env` 의 `UPDATE_CHANNEL`(기본 `stable`)·`CHANNEL_URL`(검증된 latest 매니페스트 주소, https)·`CHANNEL_PUBKEYS`(선택: 서명자 파일). 업데이트 때 지워지지 않는 키입니다. **지금은 latest 매니페스트가 게시되지 않았고 서비스·Golden 업데이트 도구는 채널을 읽지 않으므로 stable 과 동작이 같습니다.**
+- `sudo <접두어>-versions status` 설정·적용 채널과 낡음 판정(네트워크 없음) · `lock show` 서버 lock(마지막으로 적용한 이미지) · `validate <파일>` 매니페스트 스키마 검사 · `fetch` 매니페스트 받아 캐시(실패하면 조용히 캐시 유지).
+- `service-update --apply`·`golden update-all` 이 성공하면 `/var/lib/<접두어>/versions/lock.json` 에 적용 값을 기록합니다(실패해도 업데이트는 막지 않음). `--plan`·`--check` 에는 기록이 있을 때 «lock 기록» 한 줄이 더해집니다.
+- 낡음: 매니페스트 `generated_at` 이 soft(기본 45일)를 넘으면 경고, hard(기본 120일)를 넘으면 latest 설정이어도 stable 로 간주합니다. 서명은 선택 기능이라 키가 없으면 sha256 만 확인하고, 키를 설정했는데 서명이 틀리면 매니페스트를 무시합니다(오류 아님).
+
 ## 7. 외부 MCP 서비스
 
 기본에서는 꺼져 있는 외부 공개 MCP 서비스(예: ALIO · K-Startup)를 «후보»로 켤 수 있습니다.
