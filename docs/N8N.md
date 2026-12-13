@@ -104,6 +104,36 @@ sudo <접두어>-n8n-workflows export ops-notify ./ops-notify.backup.json     # 
 - **실행 기록에 비밀번호를 남기지 않도록** 템플릿은 성공한 실행 데이터를 저장하지 않게 설정되어 있습니다. 화면에서 이 설정을 바꾸면 초기 비밀번호가 기록에 남을 수 있습니다.
 - 템플릿에서 **파일을 읽는 경로**는 `/srv/<접두어>/onboarding` 뿐이며, n8n 컨테이너는 이 폴더를 **읽기 전용**으로만 봅니다.
 
+## 메이저 버전 변경 보호 (1.12.2)
+
+킷은 n8n 이미지를 `n8nio/n8n:3.5.6` 으로 고정합니다(1.12.1 까지 2.47.5). 3.x 는 **첫 기동 때 자격증명을 새 암호화 방식으로 다시 저장**하고 저장 폴더 이름을 바꾸므로, 한 번 올리면 백업 복원 없이는 2.x 로 돌아갈 수 없습니다. 또 3.0 에서 제거된 노드(Function 등)를 쓰는 워크플로는 실행·게시에 실패할 수 있습니다. 그래서:
+
+| 상황 | `<접두어>-update`·설치기 재실행 |
+|---|---|
+| 새 설치(n8n 컨테이너·데이터 없음) | 3.5.6 으로 설치 |
+| 같은 메이저 안의 변경(예: 3.5.6 → 3.5.7) | 그대로 진행(백업 권장 안내만) |
+| 메이저가 다름(예: 2.47.5 → 3.5.6), 옵션 없음 | **n8n 만 지금 이미지로 보류**(compose 의 image 줄을 지금 것으로 둠). `--yes` 여도 같음 |
+| 메이저가 다름 + `--n8n-major-ok` | n8n 정지 → DB `pg_dump -Fc` + 데이터 tar → `pg_restore -l` 검사 → 통과하면 새 이미지로 기동. 실패하면 이미지를 바꾸지 않고 중단 |
+| n8n 모듈을 쓰지 않음 | 영향 없음 |
+
+```bash
+sudo <접두어>-update --check                    # «n8n 메이저 변경 보류 — 실행 중 …, 새 핀 …» 이 보이는지
+sudo <접두어>-update --force --n8n-major-ok     # 1.12.2 이상이 설치된 서버에서 이행
+sudo DEVMARU_N8N_MAJOR_OK=1 <접두어>-update     # 1.12.1 이하 서버에서 1.12.2 로 올리면서 바로 이행(옛 update 에는 옵션이 없음)
+```
+
+**이행 전 확인:** 직접 만든 워크플로가 3.0 에서 제거된 노드를 쓰는지 n8n 화면에서 확인하세요([3.0 breaking changes](https://docs.n8n.io/changelog/v30-breaking-changes) 참고). 킷 템플릿(2종)은 제거 목록의 노드를 쓰지 않습니다(정적 확인).
+
+**되돌리기**(백업 폴더 `/var/backups/<접두어>/n8n-pre-<버전>-<시각>/README.txt` 에 실제 경로로 적혀 있습니다):
+
+1. `cd /opt/<접두어>/compose/n8n && sudo docker compose down`
+2. `compose.yml` 의 `image:` 를 이전 값(예: `n8nio/n8n:2.47.5`)으로 고침
+3. `sudo docker exec postgres psql -U postgres -c 'drop database n8n' -c 'create database n8n owner n8n'` → `sudo docker exec -i postgres pg_restore -U postgres -d n8n < <백업>/n8n.dump`
+4. `sudo rm -rf /srv/<접두어>/services/n8n/data && sudo tar --numeric-owner -C /srv/<접두어>/services/n8n -xzf <백업>/n8n-data.tar.gz`
+5. `sudo docker compose up -d`
+
+되돌린 뒤의 `update` 는 옵션 없이 실행하면 다시 보류하므로 이전 메이저가 유지됩니다.
+
 ---
 
 ## 문제 해결

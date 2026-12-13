@@ -669,6 +669,7 @@ def main():
     ap.add_argument("--skip", default="", help="건너뛸 단계 번호(예: 60)")
     ap.add_argument("--skip-dns", action="store_true", help="DNS 점검을 건너뜀(내부망·시험용)")
     ap.add_argument("--skip-golden", action="store_true", help="Golden 이미지 빌드를 건너뜀(나중에 따로 빌드)")
+    ap.add_argument("--n8n-major-ok", action="store_true", help="n8n 메이저 변경(예: 2.x → 3.x)을 허용 — 먼저 n8n DB·데이터를 백업·검사(없으면 기존 n8n 은 지금 이미지로 보류). 환경변수 DEVMARU_N8N_MAJOR_OK=1 과 같음")
     ap.add_argument("--web", action="store_true", help="웹 화면으로 설치(기본 127.0.0.1 — SSH 터널로 접속)")
     ap.add_argument("--port", type=int, default=8765, help="웹 화면 포트(기본 8765)")
     ap.add_argument("--bind", default=None, help="웹 화면 바인드 주소. 127.0.0.1 이면 SSH 터널 방식, 이 서버의 사설 IP 면 내부망 방식(0.0.0.0 불가). 생략하면 묻거나(터미널) loopback")
@@ -696,7 +697,13 @@ def main():
     print(f"  접두어 {v['PFX']} · 서비스 '{v['BRAND']}' · 도메인 {v['DOMAIN']} · GID {v['GID']}")
     print(f"  모듈: {v['MODULES']}")
     print("  단계: " + " → ".join(title(s) for s in stages))
-    if a.plan: print("\n  (--plan: 아무것도 바꾸지 않았습니다)"); return
+    if a.n8n_major_ok: os.environ["DEVMARU_N8N_MAJOR_OK"] = "1"
+    if a.plan:
+        if "n8n" in v["MODULES"].split():   # 1.12.2: n8n 메이저 변경 보호 판단(읽기 전용)
+            img = lambda p: (re.search(r"(?m)^\s*image:\s*['\"]?([^'\"\s#]+)", open(p).read()) or [None, ""])[1] if os.path.exists(p) else ""
+            subprocess.run(["bash", os.path.join(KIT, "lib", "n8n-major-guard.sh"), "status", img(os.path.join(KIT, "tree/compose/n8n/compose.yml")), img(f"/opt/{v['PFX']}/compose/n8n/compose.yml")],
+                           env=dict(os.environ, PFX=v["PFX"], DEVMARU_MODULES=v["MODULES"]), check=False)
+        print("\n  (--plan: 아무것도 바꾸지 않았습니다)"); return
     if interactive and not ask("이대로 설치할까요? (y/n)", "y").lower().startswith("y"): sys.exit("취소했습니다")
     sys.exit(execute(v, stages, a.resume, a.skip_dns, cli_emit))
 
