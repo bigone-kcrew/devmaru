@@ -1,0 +1,297 @@
+{
+ "schema": "devmaru-versions/1",
+ "channel": "latest-tested",
+ "generated_at": "2026-12-14T03:40:12Z",
+ "generated_by": "ci:weekly-latest-tested run 12345 (kit 1.11.0 @ c53eb03)",
+ "kit_min": "1.12.0",
+ "base_stable": "1.12.0",
+ "expires_at": "2027-01-11T03:40:12Z",
+ "notes": "시험용 고정 입력(설계서 versions.sample.json 에 만료 필드를 더하고 자리표시를 형식에 맞는 가짜 값으로 바꾼 것). 실제 조회 값이 아니다.",
+ "components": [
+  {
+   "id": "postgres",
+   "kind": "image-build",
+   "group": "postgres",
+   "source": {
+    "dockerfile": "tree/images/postgres/Dockerfile",
+    "base_repo": "postgres",
+    "base_tag_pattern": "^18\\.\\d+-bookworm$"
+   },
+   "track": "latest-minor",
+   "constraints": {
+    "major": "18",
+    "debian_suite": "bookworm",
+    "glibc": "2.36",
+    "never_auto": [
+     "major",
+     "debian_suite"
+    ]
+   },
+   "args": {
+    "PG_BASE": "postgres:18.8-bookworm@sha256:<64hex-예시>",
+    "PGVECTOR_REF": "v0.8.7",
+    "PGVECTOR_SHA": "f37c13f68b57d2c3472b2214fbcff699d6d34876",
+    "PG_BIGM_REF": "v1.2-20261118",
+    "PG_BIGM_SHA": "a372ba66e192bc2cdc9dfe6e482d167fecc9a1c2"
+   },
+   "resolved": {
+    "version": "18.8",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "image_id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "glibc": "2.36-9+deb12u14",
+    "at": "2026-12-14T03:31:00Z"
+   },
+   "last_known_good": {
+    "version": "18.7",
+    "args": {
+     "PG_BASE": "postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"
+    }
+   },
+   "verify": {
+    "canary": [
+     "pg_isready -U postgres",
+     "psql -Atc \"select extversion from pg_extension where extname in ('vector','pg_bigm') order by 1\"",
+     "dpkg-query -W -f='${Version}' libc6"
+    ],
+    "expect": {
+     "libc6_unchanged_vs_lkg": true,
+     "extensions": 2,
+     "korean_like_gin_bigm": true
+    }
+   },
+   "risk": [
+    "상태 저장(데이터 디렉터리)",
+    "glibc 정렬 규칙",
+    "메이저 변경은 pg_upgrade 필요 — 자동 금지"
+   ],
+   "apply": {
+    "tool": "service-update",
+    "backup": "pg_dumpall",
+    "data_rollback": "manual"
+   }
+  },
+  {
+   "id": "kordoc",
+   "kind": "image-build",
+   "group": "kordoc",
+   "source": {
+    "npm": "kordoc",
+    "dockerfile": "tree/compose/kordoc/Dockerfile",
+    "lockfile": "tree/compose/kordoc/package-lock.json"
+   },
+   "track": "latest-minor",
+   "constraints": {
+    "ab_required": true,
+    "managed_mcp_couple": "managed-mcp-kordoc"
+   },
+   "args": {
+    "NODE_BASE": "node:24.21.0-bookworm@sha256:<64hex-예시>"
+   },
+   "resolved": {
+    "version": "4.25.73",
+    "lockfile_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "ab": {
+     "corpus": "ci-fixtures-v1",
+     "docs": 40,
+     "identical": 37,
+     "changed_within_threshold": 3,
+     "regressions": 0
+    },
+    "at": "2026-12-14T03:35:00Z"
+   },
+   "last_known_good": {
+    "version": "4.25.58"
+   },
+   "verify": {
+    "canary": [
+     "GET /health",
+     "POST /v1/parse fixtures/synthetic.docx",
+     "node -e import('@rhwp/core')"
+    ],
+    "expect": {
+     "health": "ok",
+     "parse_status": 200
+    }
+   },
+   "risk": [
+    "출력 형식 변화(마크다운·표)",
+    "선택 의존성이 조용히 빠짐",
+    "OCR 경로는 CI 에서 확인 못 함"
+   ],
+   "apply": {
+    "tool": "service-update",
+    "candidate_port": true
+   }
+  },
+  {
+   "id": "n8n",
+   "kind": "image-pull",
+   "group": "n8n",
+   "source": {
+    "image": "n8nio/n8n"
+   },
+   "track": "latest-minor",
+   "constraints": {
+    "major": "2",
+    "irreversible_db_migration": true
+   },
+   "resolved": {
+    "version": "2.47.9",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "at": "2026-12-14T03:20:00Z"
+   },
+   "last_known_good": {
+    "version": "2.47.5"
+   },
+   "verify": {
+    "canary": [
+     "GET /healthz"
+    ],
+    "expect": {
+     "status": 200
+    }
+   },
+   "risk": [
+    "DB 마이그레이션은 이미지 롤백으로 되돌아가지 않음 — 롤백은 덤프 복원 동반"
+   ],
+   "apply": {
+    "tool": "service-update",
+    "backup": "pg_dumpall"
+   }
+  },
+  {
+   "id": "golden.claude-code",
+   "kind": "golden-arg",
+   "group": "golden",
+   "source": {
+    "npm": "@anthropic-ai/claude-code",
+    "arg": "CLAUDE_CODE_VERSION"
+   },
+   "track": "latest",
+   "resolved": {
+    "version": "2.1.340",
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "checks": "1.3.3.checks",
+    "at": "2026-12-14T03:50:00Z"
+   },
+   "last_known_good": {
+    "version": "2.1.337"
+   },
+   "verify": {
+    "canary": [
+     "claude --version"
+    ],
+    "expect": {
+     "version_eq_arg": true
+    }
+   },
+   "apply": {
+    "tool": "golden-update-all"
+   }
+  },
+  {
+   "id": "golden.antigravity",
+   "kind": "golden-arg",
+   "group": "golden",
+   "source": {
+    "github_release": "google-antigravity/antigravity-cli",
+    "args": [
+     "ANTIGRAVITY_VERSION",
+     "ANTIGRAVITY_URL",
+     "ANTIGRAVITY_SHA256",
+     "ANTIGRAVITY_URL_ARM64",
+     "ANTIGRAVITY_SHA256_ARM64"
+    ]
+   },
+   "track": "latest",
+   "resolved": {
+    "version": "1.5.27",
+    "sha256": {
+     "amd64": "7265b9b1ce68fce4e5b29e12bcfbb2c67a04c675d5b1f7698ed6d693e93422d2",
+     "arm64": "bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d"
+    },
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "at": "2026-12-14T03:50:00Z"
+   },
+   "last_known_good": {
+    "version": "1.5.27"
+   },
+   "verify": {
+    "canary": [
+     "agy --version"
+    ]
+   },
+   "apply": {
+    "tool": "golden-update-all"
+   }
+  },
+  {
+   "id": "golden.base",
+   "kind": "golden-base",
+   "group": "golden",
+   "source": {
+    "image": "ubuntu",
+    "tag": "26.04"
+   },
+   "track": "latest",
+   "resolved": {
+    "version": "26.04",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "os_update_date": "20261214",
+    "resolved_at": "2026-12-14T03:05:00Z"
+   },
+   "tested": {
+    "result": "pass",
+    "note": "apt 패키지는 빌드 시점 저장소 최신 — 서버 재빌드 결과와 바이트 동일하지 않다(설계서 §9)",
+    "at": "2026-12-14T03:50:00Z"
+   },
+   "last_known_good": {
+    "version": "26.04",
+    "digest": "sha256:<64hex-예시-이전>"
+   },
+   "verify": {
+    "canary": [
+     "golden selftest",
+     "golden canary"
+    ]
+   },
+   "apply": {
+    "tool": "golden-update-all"
+   }
+  },
+  {
+   "id": "caddy",
+   "kind": "host-apt",
+   "group": "caddy",
+   "source": {
+    "apt_repo": "dl.cloudsmith.io/public/caddy/stable"
+   },
+   "track": "pinned",
+   "resolved": {
+    "version": "(설치 시점 최신 — 현재 킷은 고정하지 않음)"
+   },
+   "notes": "1단계는 기록만(lock 에 설치 버전 저장). 채널 대상 아님."
+  }
+ ],
+ "status": "active",
+ "soft_expire_days": 45,
+ "hard_expire_days": 120
+}

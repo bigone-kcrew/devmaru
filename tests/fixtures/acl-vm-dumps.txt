@@ -1,0 +1,234 @@
+### c01_owner_rwx
+# file: /tmp/acltest/c01_owner_rwx
+# owner: alice
+# group: g1
+user::rwx
+group::---
+other::---
+### c02_owner_none_grp_rwx_oth_r
+# file: /tmp/acltest/c02_owner_none_grp_rwx_oth_r
+# owner: alice
+# group: g1
+user::---
+group::rwx
+other::r--
+### c03_nameduser_rwx_mask_rwx
+# file: /tmp/acltest/c03_nameduser_rwx_mask_rwx
+# owner: alice
+# group: g1
+user::rw-
+user:bob:rwx
+group::---
+mask::rwx
+other::---
+### c04_nameduser_rwx_mask_r
+# file: /tmp/acltest/c04_nameduser_rwx_mask_r
+# owner: alice
+# group: g1
+user::rw-
+user:bob:rwx	#effective:r--
+group::---
+mask::r--
+other::---
+### c05_nameduser_none_other_r
+# file: /tmp/acltest/c05_nameduser_none_other_r
+# owner: alice
+# group: g1
+user::rw-
+user:bob:---
+group::---
+mask::---
+other::r--
+### c06_namedgrp_rwx_mask_rwx
+# file: /tmp/acltest/c06_namedgrp_rwx_mask_rwx
+# owner: dave
+# group: root
+user::rw-
+group::---
+group:g2:rwx
+mask::rwx
+other::---
+### c07_namedgrp_rwx_mask_r
+# file: /tmp/acltest/c07_namedgrp_rwx_mask_r
+# owner: dave
+# group: root
+user::rw-
+group::---
+group:g2:rwx	#effective:r--
+mask::r--
+other::---
+### c08_owngrp_only
+# file: /tmp/acltest/c08_owngrp_only
+# owner: dave
+# group: g1
+user::rwx
+group::r-x
+other::---
+### c09_other_only
+# file: /tmp/acltest/c09_other_only
+# owner: dave
+# group: root
+user::rw-
+group::r--
+other::r--
+### c10_owner_none_other_r
+# file: /tmp/acltest/c10_owner_none_other_r
+# owner: alice
+# group: root
+user::---
+group::---
+other::r--
+### c11_grp_none_other_rwx
+# file: /tmp/acltest/c11_grp_none_other_rwx
+# owner: dave
+# group: g1
+user::---
+group::---
+other::rwx
+### c12_multi_grp
+# file: /tmp/acltest/c12_multi_grp
+# owner: dave
+# group: g1
+user::rw-
+group::r--
+group:g2:-w-
+mask::rw-
+other::---
+### c13_nameduser_numeric
+# file: /tmp/acltest/c13_nameduser_numeric
+# owner: dave
+# group: root
+user::rw-
+user:bob:r-x
+group::---
+mask::r-x
+other::---
+### c14_mask_none_owngrp
+# file: /tmp/acltest/c14_mask_none_owngrp
+# owner: dave
+# group: g1
+user::rw-
+group::rwx	#effective:---
+mask::---
+other::---
+### c15_namedgrp_none_other_r
+# file: /tmp/acltest/c15_namedgrp_none_other_r
+# owner: dave
+# group: root
+user::rw-
+group::---
+group:g1:---
+mask::---
+other::r--
+### c15b_namedgrp_none_mask_r_other_r
+# file: /tmp/acltest/c15b_namedgrp_none_mask_r_other_r
+# owner: dave
+# group: root
+user::rw-
+group::---
+group:g1:---
+mask::r--
+other::r--
+### c16_named_user_and_group_conflict
+# file: /tmp/acltest/c16_named_user_and_group_conflict
+# owner: dave
+# group: g1
+user::rw-
+user:bob:---
+group::r--
+group:g2:rwx
+mask::rwx
+other::---
+### c20_symlink_to_c03
+# file: /tmp/acltest/c20_symlink_to_c03
+# owner: alice
+# group: g1
+user::rw-
+user:bob:rwx
+group::---
+mask::rwx
+other::---
+### c21_symlink_to_noparent
+# file: /tmp/acltest/c21_symlink_to_noparent
+# owner: alice
+# group: g1
+user::rw-
+group::r--
+other::r--
+### c22_nameduser_none_mask_r_other_r
+# file: /tmp/acltest/c22_nameduser_none_mask_r_other_r
+# owner: dave
+# group: root
+user::rw-
+user:bob:---
+group::---
+mask::r--
+other::r--
+### c23_nameduser_rwx_other_none_default_owner_grp
+# file: /tmp/acltest/c23_nameduser_rwx_other_none_default_owner_grp
+# owner: dave
+# group: g1
+user::rw-
+user:carol:rw-
+group::r--
+mask::rw-
+other::---
+### d18
+# file: /tmp/acltest/d18
+# owner: alice
+# group: g1
+user::rwx
+group::---
+other::---
+### d19
+# file: /tmp/acltest/d19
+# owner: alice
+# group: root
+user::rwx
+user:bob:---
+group::r-x
+mask::r-x
+other::r-x
+### d17/newfile
+# file: /tmp/acltest/d17/newfile
+# owner: root
+# group: root
+user::rw-
+user:bob:rwx	#effective:rw-
+group::---
+group:g2:r--
+mask::rw-
+other::---
+### d17
+# file: /tmp/acltest/d17
+# owner: dave
+# group: root
+user::rwx
+user:alice:r-x
+user:bob:rwx
+user:carol:r-x
+group::---
+mask::rwx
+other::---
+default:user::rwx
+default:user:bob:rwx
+default:group::---
+default:group:g2:r--
+default:mask::rwx
+default:other::---
+### d18
+# file: /tmp/acltest/d18
+# owner: alice
+# group: g1
+user::rwx
+group::---
+other::---
+### d19
+# file: /tmp/acltest/d19
+# owner: alice
+# group: root
+user::rwx
+user:bob:---
+group::r-x
+mask::r-x
+other::r-x

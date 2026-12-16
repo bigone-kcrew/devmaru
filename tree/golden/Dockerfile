@@ -1,4 +1,4 @@
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.13.15
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uvbin
 
@@ -140,7 +140,7 @@ ENV COREPACK_HOME=/opt/corepack \
     COREPACK_DEFAULT_TO_LATEST=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-ARG PNPM_VERSION=12.28.0
+ARG PNPM_VERSION=12.29.0
 RUN mkdir -p "${COREPACK_HOME}" \
 && corepack enable \
 && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
@@ -156,9 +156,9 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
 
 # GitLab CLI (glab) — gitlab.aigov.go.kr 등 회원이 쓰는 GitLab 용. 릴리스 tarball 을 핀·체크섬으로 받는다.
 # 인증은 회원이 직접 한다(HTTPS + 개인 액세스 토큰: glab auth login --stdin). 토큰은 회원 홈에 저장된다.
-ARG GLAB_VERSION=1.138.0
-ARG GLAB_SHA256=e05114f037d4d93a80003c410473c271421808c2939163d490fc30d4107d9971
-ARG GLAB_SHA256_ARM64=568c4b073c3d5c3740e03652e54fdd879424108571c5d4b91313ad1ca2143f93
+ARG GLAB_VERSION=1.139.0
+ARG GLAB_SHA256=29450bcad663009f2d8ba8cd22ecf0898ab57b78e73ec4761bdf3d957665c0ba
+ARG GLAB_SHA256_ARM64=6c280a43a65e65ea7fa61a3007dcf80a62815f9dc14b55f03991a33f70324c6e
 RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S="${GLAB_SHA256_ARM64}"; \
     curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${A}.tar.gz" -o /tmp/glab.tgz \
     && echo "${S}  /tmp/glab.tgz" | sha256sum -c - \
@@ -168,9 +168,9 @@ RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S
     && test "$(glab --version | head -1 | awk '{print $2}')" = "${GLAB_VERSION}"
 
 # GitHub CLI (gh) — Ubuntu 패키지(2.46.0)는 보안 권고가 다수 지난 낡은 버전이라 상류 릴리스 tarball 을 핀·체크섬으로 받는다(0.5.0).
-ARG GH_VERSION=2.106.1
-ARG GH_SHA256=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
-ARG GH_SHA256_ARM64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+ARG GH_VERSION=2.107.0
+ARG GH_SHA256=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+ARG GH_SHA256_ARM64=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
 RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="${GH_SHA256_ARM64}"; \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${A}.tar.gz" -o /tmp/gh.tgz \
     && echo "${S}  /tmp/gh.tgz" | sha256sum -c - \
@@ -188,7 +188,7 @@ COPY --from=uvbin /uv /uvx /usr/local/bin/
 ARG PYTHON_PPTX_VERSION=1.0.2
 ARG LXML_VERSION=6.2.1
 ARG PILLOW_VERSION=13.0.0
-ARG XLSXWRITER_VERSION=3.3.5
+ARG XLSXWRITER_VERSION=3.3.6
 ARG TYPING_EXTENSIONS_VERSION=4.16.0
 
 RUN uv pip install --system --break-system-packages --no-cache \
@@ -203,7 +203,7 @@ RUN uv pip install --system --break-system-packages --no-cache \
 # Browser runtime
 # --------------------------------------------------------------------
 
-ARG PLAYWRIGHT_VERSION=1.65.2
+ARG PLAYWRIGHT_VERSION=1.66.0
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_GC=1
@@ -219,34 +219,30 @@ RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
 
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
-ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CLAUDE_CODE_VERSION=2.1.346
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
-ARG CODEX_VERSION=0.175.0
+ARG CODEX_VERSION=0.177.4
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
-ARG PASEO_VERSION=0.20.3
+ARG PASEO_VERSION=0.21.3
 RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
 
-ARG VERCEL_VERSION=68.9.0
-RUN npm install -g vercel@${VERCEL_VERSION} \
-    && rm -rf /root/.npm
-
 # Google Antigravity CLI
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-ARG ANTIGRAVITY_VERSION=1.5.27
-ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.27/agy_cli_linux_x64.tar.gz
-ARG ANTIGRAVITY_SHA256=7265b9b1ce68fce4e5b29e12bcfbb2c67a04c675d5b1f7698ed6d693e93422d2
+ARG ANTIGRAVITY_VERSION=1.5.30
+ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.30/agy_cli_linux_x64.tar.gz
+ARG ANTIGRAVITY_SHA256=716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060
 # arm64 는 아래 두 ARG 를 쓴다. @@PFX@@-golden-rc 는 위 amd64 3개만 올리므로, rc 로 Antigravity 를 올리면 arm64 값을 직접 갱신해야 한다(안 하면 빌드의 버전 검사에서 실패한다).
-ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.27/agy_cli_linux_arm64.tar.gz
-ARG ANTIGRAVITY_SHA256_ARM64=bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d
+ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.30/agy_cli_linux_arm64.tar.gz
+ARG ANTIGRAVITY_SHA256_ARM64=7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
     u="${ANTIGRAVITY_URL}"; s="${ANTIGRAVITY_SHA256}"; \
@@ -305,8 +301,8 @@ COPY skills /opt/@@PFX@@/skills
 # remain optional until separately reviewed.
 COPY upstream/ponytail/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/ponytail/@@PFX_UP@@-UPSTREAM.txt
 
-ARG PONYTAIL_VERSION=5.3.3
-ARG PONYTAIL_COMMIT=7801d061243d7b753bad0e0b3c057cd250b11755
+ARG PONYTAIL_VERSION=5.4.0
+ARG PONYTAIL_COMMIT=4b36f09c2754e7663f93afe1ee8b79b684e59356
 ARG PONYTAIL_SKILL_SHA256=9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509
 RUN test -f /opt/@@PFX@@/skills/ponytail/SKILL.md \
     && grep -Fx "name: ponytail" /opt/@@PFX@@/skills/ponytail/SKILL.md >/dev/null \
@@ -470,8 +466,8 @@ RUN test "$(ls -1 /opt/@@PFX@@/skills | wc -l)" = "22" \
 
 
 # @@BRAND@@ pinned native plugins
-ARG SUPERPOWERS_VERSION=7.0.2
-ARG SUPERPOWERS_COMMIT=22f0b463e7a5e579904dd6211a520321035526f7
+ARG SUPERPOWERS_VERSION=7.1.0
+ARG SUPERPOWERS_COMMIT=522986dabe61efd8bee711a6ffe30df679cf6195
 COPY plugins/superpowers/current /opt/@@PFX@@/plugins/superpowers/v${SUPERPOWERS_VERSION}
 COPY plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/plugins/superpowers/@@PFX_UP@@-UPSTREAM.txt
 

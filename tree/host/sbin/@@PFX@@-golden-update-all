@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """@@PFX@@-golden-update-all — Golden 원클릭 업데이트(1.9.8). 기존 명령을 순서대로 부르는 얇은 오케스트레이터다(빌드·검증 로직은 새로 만들지 않는다).
 
-  sudo @@PFX@@-golden update-all [--yes]            버전 확인 → RC(빌드·selftest·canary) → 승격 → 회원 컨테이너 갱신
+  sudo @@PFX@@-golden update-all [--yes] [--strict-manual]  버전 확인 → RC(빌드·selftest·canary) → 승격 → 회원 컨테이너 갱신
   @@PFX@@-golden update-all --status [--json]       다음 후보 버전·이어서 할 RC·되돌리기 기록(읽기 전용)
   sudo @@PFX@@-golden rollback [--yes]              마지막 원클릭 승격 이전 포인터로 되돌리고 회원 컨테이너를 다시 만든다
 
 --yes 가 없으면 시작 전에 요약을 보여 주고 [y/N] 을 한 번 묻는다. 웹(관리 화면)은 --yes 로 부른다(TOTP 재확인이 확인이다).
 진행 조건 — 하나라도 어긋나면 그 자리에서 멈추고 어느 조건인지 출력한다. 승격 전에 멈추면 stable 포인터는 그대로다:
-  ① 새 항목이 핀 숫자만 바꾸면 되는 것뿐(★major·손으로 vendoring 할 항목이 없다). commit 핀이 움직인 것은 원래 따라가지 않으므로 막지 않는다
+  ① ★major 가 없다 · Paseo 새 버전 = releases/mins.conf 의 PASEO_EVALUATED(평가한 버전 — 평가 관문). commit 핀이 움직인 것은 원래 따라가지 않으므로 막지 않는다
+     (1.13.0) 손으로 vendoring 할 항목(AUTO 밖 «새것»)은 멈추지 않고 현재 핀을 유지한 채 «보류됨: 이름 현재 -> 새» 로 남기고
+     (출력·자동 작성 변경 내용 파일 끝 «보류» 줄) 나머지로 진행한다. 옛 동작(손 항목이 있으면 멈춤)은 --strict-manual
   ② golden check 이상 없음(캐시가 아닌 새 조회 --refresh. 조회 실패·조회 한도 초과·포인터 버전 manifest 이상이 없다). 포인터와 다른 컨테이너(지난번 대기 회원)는 막지 않는다
   ③ 디스크 여유 ≥ --min-free-gb(기본 60 GiB, 웹 도우미의 RC 기준과 같다 — docs/GOLDEN.md)
   ④ 정비 락 idle(update·service-update·restore·golden rc/promote·회원 갱신·백업이 돌지 않는다). 시작부터 끝까지 이 명령이 잡는다
@@ -29,9 +31,11 @@ STATE = "/var/lib/@@PFX@@/golden-update"                      # state.json(진�
 LOCK = os.environ.get("@@PFX_UP@@_MAINT_LOCK") or "/run/@@PFX@@-maintenance.lock"   # @@PFX@@-maint-lib.sh 와 같은 파일·같은 규칙
 HELD = "@@PFX_UP@@_MAINT_HELD"
 IMG_RE = re.compile(r"[A-Za-z0-9._/-]{1,150}:[A-Za-z0-9._-]{1,80}")
-COND = {"①": "새 항목이 핀 숫자만 바꾸면 되는 것뿐", "②": "golden check 이상 없음", "③": "디스크 여유", "④": "정비 락 idle", "⑤": "RC·selftest·canary·승격 PASS", "-": "되돌리기 조건"}
+COND = {"①": "★major·평가 관문(손 항목은 보류)", "②": "golden check 이상 없음", "③": "디스크 여유", "④": "정비 락 idle", "⑤": "RC·selftest·canary·승격 PASS", "-": "되돌리기 조건"}
 STEPS = 5
 _LK = None
+STRICT = False          # 1.13.0: --strict-manual — 옛 동작(손으로 vendoring 할 항목이 있으면 ① 로 멈춤)
+MINS = RELEASES + "/mins.conf"      # 1.13.0: PASEO_EVALUATED(사람이 평가한 Paseo 버전) — 설치 단계 60 이 처음 값을 놓는다
 
 
 VERS = "/usr/local/sbin/@@PFX@@-versions"                   # 채널 lock 기록·읽기(1.12.0) — 실패해도 업데이트 흐름에는 영향이 없다. 기본 채널 stable 의 동작은 바뀌지 않는다
@@ -178,6 +182,16 @@ def status(as_json):
     return 0
 
 
+def paseo_evaluated():
+    """mins.conf 의 PASEO_EVALUATED. 못 읽으면 None(→ Paseo 새 버전은 평가 관문에서 멈춘다)"""
+    try:
+        with open(MINS, encoding="utf-8") as fh:
+            m = re.search(r"(?m)^PASEO_EVALUATED=(\S+)[ \t]*$", fh.read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
 def update_all(yes, min_gb, disk_path):
     t0 = time.time()
     step(1, "사전 확인 — 정비 락 · golden check · 핀 분류 · 디스크")
@@ -208,9 +222,16 @@ def update_all(yes, min_gb, disk_path):
     moved = [x["name"] for x in up if x.get("state") == "moved"]
     if major:
         stop("①", "★major: %s — 노트를 읽고 CLI 로 직접 하세요(sudo @@PFX@@-golden rc --with <이름>)" % ", ".join(major))
-    if manual:
-        stop("①", "손으로 vendoring 할 항목: %s — docs/GOLDEN.md «운영자 흐름»" % ", ".join(manual))
-    say("  ① 핀 분류: 자동 채택 %d개%s" % (len(adopt), " · commit 핀 움직임 %d개(따라가지 않음)" % len(moved) if moved else ""))
+    pv = [x for x in adopt if x.get("name") == "Paseo"]      # 평가 관문 — 평가하지 않은 Paseo 는 올리지 않는다(releases/<버전>.checks 의 Paseo = PASEO_EVALUATED 와 같은 기준)
+    if pv and paseo_evaluated() != pv[0].get("latest"):
+        stop("①", "평가 관문 — Paseo %s -> %s 는 평가한 버전(%s 의 PASEO_EVALUATED=%s)이 아닙니다. 평가 뒤 PASEO_EVALUATED 를 올리고 다시 실행하세요"
+                  % (pv[0].get("pinned"), pv[0].get("latest"), MINS, paseo_evaluated() or "없음"))
+    if manual and STRICT:
+        stop("①", "손으로 vendoring 할 항목: %s — docs/GOLDEN.md «운영자 흐름» (--strict-manual)" % ", ".join(manual))
+    held = ["%s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")) for x in up if x.get("state") == "new" and x.get("name") not in g.AUTO]
+    for h in held:
+        say("  보류됨: %s — 손으로 vendoring 할 항목이라 현재 핀을 유지합니다(docs/GOLDEN.md «운영자 흐름» 으로 따로 올림 · 멈추려면 --strict-manual)" % h)
+    say("  ① 핀 분류: 자동 채택 %d개%s%s" % (len(adopt), " · 보류 %d개" % len(held) if held else "", " · commit 핀 움직임 %d개(따라가지 않음)" % len(moved) if moved else ""))
     try:
         free = shutil.disk_usage(disk_path).free
     except OSError as e:
@@ -230,9 +251,11 @@ def update_all(yes, min_gb, disk_path):
             if isinstance(tag, str) and image_id(tag) and image_id(tag) == pending.get("rc_id"):
                 reuse = tag
     say("\n요약")
-    say("  stable %s%s" % (stable, " -> %s" % ver if ver else " (업스트림 새 버전 없음 — RC·승격은 건너뜀)"))
+    say("  stable %s%s" % (stable, " -> %s" % ver if ver else " (업스트림 새 버전 없음%s — RC·승격은 건너뜀)" % ("(보류 %d개)" % len(held) if held else "")))
     for x in adopt:
         say("  채택  %-14s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")))
+    for h in held:
+        say("  보류  %s" % h)
     if pending and ver:
         say("  지난 시도 이어서: %s" % ("검증된 RC %s 를 다시 씁니다" % reuse if reuse else "RC 를 새로 만듭니다(번호는 자동으로 올라갑니다)"))
     say("  회원 컨테이너: 작업 중이 아닌 회원만 다시 만듭니다(작업 중인 회원은 대기)")
@@ -262,7 +285,8 @@ def update_all(yes, min_gb, disk_path):
         if not os.path.exists(cf):        # promote 는 변경 내용 파일이 없으면 멈춘다 — 채택 목록으로 적는다(사람이 먼저 적어 두었으면 그대로 쓴다)
             with open(cf, "w", encoding="utf-8") as fh:
                 fh.write("원클릭 업데이트(@@PFX@@-golden update-all) 자동 기록 %s\n\n" % time.strftime("%Y-%m-%d")
-                         + ("".join("- %s\n" % c for c in changes) if changes else "- 업스트림 새 버전 없음(지난 시도에서 올린 Dockerfile 로 다시 만든 RC)\n"))
+                         + ("".join("- %s\n" % c for c in changes) if changes else "- 업스트림 새 버전 없음(지난 시도에서 올린 Dockerfile 로 다시 만든 RC)\n")
+                         + ("\n보류(이번 회차에 올리지 않음 — 손으로 vendoring 할 항목, 현재 핀 유지): %s\n" % ", ".join(held) if held else ""))
             os.chmod(cf, 0o644)
             say("  변경 내용 파일을 만들었습니다: %s" % cf)
         r = subprocess.run([GOLDEN, "promote", ver, "--from", st["rc"], "--plan"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -287,7 +311,7 @@ def update_all(yes, min_gb, disk_path):
         say("  ⑤ 승격 PASS — 포인터 %s -> %s" % (prev, now))
         vrec(now)
     else:
-        say("\n[2-4/%d] RC·승격 건너뜀 — 업스트림 새 버전이 없습니다" % STEPS)
+        say("\n[2-4/%d] RC·승격 건너뜀 — %s" % (STEPS, "새 버전 없음(보류 %d개)" % len(held) if held else "업스트림 새 버전이 없습니다"))
 
     step(5, "회원 컨테이너 갱신 — 작업 중이 아닌 회원만(@@PFX@@-member-update-all --skip-busy)")
     rc = members()
@@ -333,7 +357,8 @@ def rollback(yes):
 
 
 def main(argv):
-    usage = "사용: sudo @@PFX@@-golden update-all [--yes] [--min-free-gb N] [--disk-path 경로] | update-all --status [--json] | rollback [--yes]"
+    global STRICT
+    usage = "사용: sudo @@PFX@@-golden update-all [--yes] [--strict-manual] [--min-free-gb N] [--disk-path 경로] | update-all --status [--json] | rollback [--yes]"
     if "--status" in argv:
         if set(argv) - {"--status", "--json"}:
             say(usage); return 2
@@ -343,11 +368,14 @@ def main(argv):
         a = argv[i]
         if a == "--yes": yes = True
         elif a == "--rollback": mode = "rollback"
+        elif a == "--strict-manual": STRICT = True
         elif a == "--min-free-gb" and i + 1 < len(argv) and argv[i + 1].isdigit(): i += 1; min_gb = int(argv[i])
         elif a == "--disk-path" and i + 1 < len(argv) and argv[i + 1].startswith("/"): i += 1; disk = argv[i]
         else:
             say(usage); return 2
         i += 1
+    if STRICT and mode == "rollback":
+        say(usage); return 2
     if os.geteuid() != 0:
         say("ERROR: root 로 실행하세요: sudo @@PFX@@-golden %s" % ("rollback" if mode == "rollback" else "update-all")); return 1
     return rollback(yes) if mode == "rollback" else update_all(yes, min_gb, disk)

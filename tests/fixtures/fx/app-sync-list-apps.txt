@@ -1,0 +1,2 @@
+demoapp              dora       killed    port 8150 public 만료 2026-12-09
+keepapp              dora       active    port 8151 public 만료 운영(없음)

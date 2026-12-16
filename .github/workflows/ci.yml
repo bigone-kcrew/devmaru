@@ -1,0 +1,40 @@
+# CI — push·PR 마다 점검, 주 1회 핀 현황 출력. 모든 단계는 저장소 루트에서 로컬로도 그대로 실행할 수 있다(dev/ 도구).
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"   # 매주 월요일 03:17 UTC — 핀 현황(비차단)
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: check-release
+        run: bash kit/check-release.sh
+      - name: 시험 일괄(--fast)
+        run: bash kit/tests/run-all.sh --fast
+      - name: 셸 문법 전체(bash -n)
+        run: bash dev/ci-lint.sh bash-n
+      - name: 파이썬 문법 전체(ast.parse)
+        run: bash dev/ci-lint.sh pyast
+      - name: ShellCheck(경고는 비차단 — 요약만)
+        run: bash dev/ci-lint.sh shellcheck
+  pins:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: 핀 현황 표(네트워크 없음)
+        run: python3 dev/devmaru-dev pins | tee pins.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pins
+          path: pins.txt

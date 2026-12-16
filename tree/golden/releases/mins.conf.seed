@@ -1,0 +1,13 @@
+# releases/mins.conf 의 처음 값 — 설치 단계 60 이 mins.conf 가 없을 때만 이 파일을 복사한다(운영자가 고친 mins.conf 는 덮어쓰지 않는다).
+# 사람이 적는 값은 이 파일뿐이다(평가한 «최소 버전»·«평가한 Paseo»). 정확한 기대값은 전부 Dockerfile ARG 에서 읽는다.
+# 읽는 곳: releases/<버전>.checks(최소 버전 이상·Paseo = PASEO_EVALUATED) · <접두어>-golden update-all(평가 관문 — 업스트림 Paseo 새 버전이
+#   PASEO_EVALUATED 와 다르면 ① 에서 멈춘다). 값은 «평가한 값» 으로만 올린다(평가: Paseo 새 버전으로 RC 를 만들어 selftest·canary·회원 흐름 확인).
+# 처음 값 = 킷 Golden 1.4.0 이 싣는 핀(원본 운영 Golden 0.6.7 에서 평가한 값).
+MIN_CLAUDE=2.1.336
+MIN_CODEX=0.173.0
+MIN_PNPM=12.26.0
+MIN_UV=0.13.12
+MIN_AGY=1.5.23
+MIN_PLAYWRIGHT=1.65.2
+MIN_UNDICI=7.30.2
+PASEO_EVALUATED=0.21.3

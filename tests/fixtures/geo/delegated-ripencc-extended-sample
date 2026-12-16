@@ -1,0 +1,5 @@
+2|ripencc|20261128|3|19930901|20261128|+0200
+ripencc|*|ipv4|*|2|summary
+ripencc|DE|ipv4|2.16.0.0|1048576|20100712|allocated|f9ef6c4f
+ripencc|GB|ipv4|2.24.0.0|786432|20100712|allocated|f9ef6c4f
+ripencc|DE|ipv6|2001:608::|32|19990729|allocated|f9ef6c4f

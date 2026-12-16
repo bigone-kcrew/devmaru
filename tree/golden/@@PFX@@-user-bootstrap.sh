@@ -52,6 +52,5 @@ echo "Claude Code: $(claude --version)"
 echo "Codex CLI: $(codex --version)"
 echo "Paseo: $(paseo --version)"
 echo "Antigravity: $(agy --version)"
-echo "Vercel: $(vercel --version)"
 echo
 echo "@@BRAND@@ 사용자 환경 준비가 완료되었습니다."

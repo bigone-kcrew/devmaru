@@ -1,0 +1,4 @@
+2|lacnic|20261128|2|19870101|20261128|-0300
+lacnic|*|ipv4|*|1|summary
+lacnic|BR|ipv4|177.0.0.0|8388608|20101011|allocated|ab12
+lacnic|BR|ipv6|2001:1280::|32|20000101|allocated|ab12

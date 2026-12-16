@@ -1,0 +1,22 @@
+{
+ "generated": 1795849062,
+ "apps": [],
+ "static": [],
+ "shared_static": [],
+ "limits": {
+  "sus1": [
+   8110,
+   8119
+  ],
+  "vmt44936": [
+   8100,
+   8109
+  ]
+ },
+ "policy": {
+  "max_apps": 5,
+  "default_days": 30,
+  "max_days": 365,
+  "warn_days": 14
+ }
+}

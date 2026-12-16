@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# pre-commit 훅: 스테이징한 «추가된 줄»에서 비밀 패턴(토큰·개인키)과 로컬 denylist 단어를 찾는다. 걸리면 커밋을 막는다.
+#   설치(저장소 루트에서, 한 번):  ln -sf ../../dev/hooks/pre-commit .git/hooks/pre-commit
+#   로컬 denylist: 저장소 루트의 .devmaru-denylist — 단어 한 줄에 하나, # 주석. git 에 올리지 않는 파일이다(.gitignore).
+#   일부러 넘기려면(권장하지 않음): git commit --no-verify
+set -uo pipefail
+top=$(git rev-parse --show-toplevel) || exit 0
+added=$(git diff --cached -U0 --no-color --diff-filter=ACM | grep '^+' | grep -v '^+++' || true)
+[ -n "$added" ] || exit 0
+bad=0
+HIGH='-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{24,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}'
+if n=$(grep -E -c -e "$HIGH" <<<"$added") && [ "$n" -gt 0 ]; then echo "pre-commit: 비밀 패턴 $n 줄 — 커밋을 중단합니다(값은 출력하지 않음):"; grep -nE -o -e "$HIGH" <<<"$added" | sed 's/:.*/: (가려짐)/' | head -5; bad=1; fi
+DL="$top/.devmaru-denylist"
+if [ -s "$DL" ]; then
+  sed 's/#.*//;s/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$DL" > "${TMPDIR:-/tmp}/.dl.$$"
+  if [ -s "${TMPDIR:-/tmp}/.dl.$$" ] && h=$(grep -iF -f "${TMPDIR:-/tmp}/.dl.$$" <<<"$added"); then echo "pre-commit: denylist 단어가 추가된 줄에 있습니다:"; echo "$h" | cut -c1-120 | head -5; bad=1; fi
+  rm -f "${TMPDIR:-/tmp}/.dl.$$"
+fi
+[ "$bad" = 0 ] || { echo "pre-commit: 수정 후 다시 커밋하세요."; exit 1; }

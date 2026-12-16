@@ -1,0 +1,16 @@
+# kit/tree 중 755/644 가 아닌 파일의 모드 — 형식: <모드> <tree 기준 상대경로>. git 은 exec 비트만 추적하므로 clone 뒤 이 목록으로 chmod 한다.
+# 빌드 스크립트(make-kit·make-repo·make-repo-from-tarball·release.sh)가 복사 뒤 적용하고, check-release 가 목록 ≡ 실제 모드를 검사한다.
+700 host/sbin/@@PFX@@-backup-run
+700 host/sbin/@@PFX@@-dr-backup-create
+700 host/sbin/@@PFX@@-image-archive-create
+700 host/sbin/@@PFX@@-samba-tls-deploy
+700 host/scripts/@@PFX@@-member-storage-provision
+700 host/scripts/@@PFX@@-member-storage-remove
+604 portal/favicon.svg
+604 portal/guide.html
+604 portal/portal.html
+604 portal/skills.html
+604 portal/static/DESIGN.md
+604 portal/static/agent-project-brief.md
+604 portal/static/agent-project-template.zip
+604 portal/tools.html

@@ -6,11 +6,12 @@
 #   sudo @@PFX@@-golden rc [버전] [--plan]  RC 이미지를 만들고 selftest·canary 로 검증(여기서 멈춤 — 포인터·회원 컨테이너 불변)
 #   @@PFX@@-golden progress <버전>     RC 빌드 진행 표시(읽기 전용)
 #   sudo @@PFX@@-golden selftest <이미지> / canary <이미지> <버전>   단독 실행
+#   sudo @@PFX@@-golden changes <버전> [--plan]   rc 가 올린 핀 차이로 releases/<버전>.changes 자동 작성(없을 때만)
 #   sudo @@PFX@@-golden promote <버전> [--plan]   검증된 RC 를 stable 로 승격(포인터 이동 — 사람이 직접)
 set -u
 sub="${1:-}"
 case "$sub" in
-  check|rc|selftest|canary|promote|progress|update-all) shift; exec "/usr/local/sbin/@@PFX@@-golden-$sub" "$@";;
+  check|rc|selftest|canary|changes|promote|progress|update-all) shift; exec "/usr/local/sbin/@@PFX@@-golden-$sub" "$@";;
   rollback) shift; exec "/usr/local/sbin/@@PFX@@-golden-update-all" --rollback "$@";;
-  *) sed -n 2,9p "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = -h ] || [ "$sub" = --help ] || exit 2;;
+  *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = -h ] || [ "$sub" = --help ] || exit 2;;
 esac

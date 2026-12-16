@@ -1,0 +1,2 @@
+{"version": 1, "at": "2026-11-28T06:58:10Z", "result": "READY", "image": "devmaru-dev:1.2.2", "image_id": "sha256:0a78fbd03a0655d2e717e0e7f6531f6121ccd43454d71932c5ad1923e5736b6d", "summary": {"members": 2, "ready": 2, "busy": 0, "missing": 0, "current": 2, "outdated": 0, "suspended": 0}, "members": [{"user": "sus1", "container": "dev-sus1", "tmux": 0, "state": "running", "image": "CURRENT", "result": "READY"}, {"user": "vmt44936", "container": "dev-vmt44936", "tmux": 0, "state": "running", "image": "CURRENT", "result": "READY"}]}
+rc=0

@@ -1,0 +1,3 @@
+Status: inactive
+롤백 타이머 없음
+rc=0

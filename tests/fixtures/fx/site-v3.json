@@ -1,0 +1,17 @@
+{
+ "generated": 1795849062,
+ "members": {
+  "sus1": {
+   "port": 18101,
+   "projects": [],
+   "rejects": []
+  },
+  "vmt44936": {
+   "port": 18100,
+   "projects": [],
+   "rejects": []
+  }
+ },
+ "shared": [],
+ "failed": []
+}

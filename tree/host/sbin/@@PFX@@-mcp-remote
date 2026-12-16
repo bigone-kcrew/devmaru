@@ -15,6 +15,7 @@ if os.geteuid() != 0: sys.exit("run as root")
 cmd, name = (sys.argv[1:] + ["", ""])[:2]
 on = load(REG, "services"); cand = {c["name"]: c for c in load(CAND, "candidates")}
 if cmd == "list":
+    if not cand: print(f"후보 없음 — 후보를 더하는 방법: {CAND} 의 _usage")
     for n, c in cand.items(): print(f"{'ON ' if any(s['name']==n for s in on) else 'off'}  {n:10} {c['title']}\n       토큰: {c['token_help']}")
 elif cmd == "enable" and name in cand:
     save([s for s in on if s["name"] != name] + [{k: cand[name][k] for k in ("name", "title", "url")}]); print(f"PASS: {name} 켬 — 허브가 다음 요청부터 사용")

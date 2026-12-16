@@ -2,7 +2,7 @@
 
 > 저장소 구성, 이름 체계, 설치 흐름, 모듈 추가 방법, 보안 스캔 예외를 설명합니다.
 >
-> 설치만 하려는 분은 [설치 가이드](INSTALL.md)를 보세요.
+> 설치만 하려는 분은 [설치 가이드](INSTALL.md)를, 개발·릴리스는 [DEVELOPING](DEVELOPING.md)·[RELEASING](RELEASING.md)를 보세요.
 
 ---
 
@@ -16,7 +16,7 @@
 | `lib/wizard.html` | 웹 설치 화면 |
 | `stages/NN-*.sh` | 설치 단계(번호순, 여러 번 실행해도 안전) |
 | `config/modules.list` · `networks.list` | 모듈 · 도커 네트워크 목록 |
-| `tree/` | **템플릿 트리** — 사용자가 고른 접두어 · 이름 · 도메인이 `@@토큰@@` 으로 들어갈 자리 |
+| `tree/` | **템플릿 트리(동결된 정본)** — 사용자가 고른 접두어 · 이름 · 도메인이 `@@토큰@@` 으로 들어갈 자리. 직접 수정합니다([DEVELOPING](DEVELOPING.md)) |
 | `docs/` | 설치 가이드 · 구조 |
 | `tools/` | 관리자용 도구 — `devmaru-fleet`(원격 점검·설치, [FLEET](FLEET.md)) · `devmaru-migrate-live/`(라이브 서버 이관, [MIGRATE-LIVE](MIGRATE-LIVE.md)) |
 
@@ -64,11 +64,14 @@ flowchart LR
 | 45 | **파일 연동** — SFTPGo 관리자 API 키 · 공용 폴더 |
 | 47 | **카탈로그** — 공개 API 목록 동기화 |
 | 48 | **n8n 워크플로** — 템플릿 목록·설치(선택) |
-| 52 | **메일** — SMTP·n8n 웹훅 설정(선택) |
 | 50 | **Caddy** — `Caddyfile.tmpl` + 선택 모듈 → 검증 → 적용 |
+| 52 | **메일** — SMTP·n8n 웹훅 설정(선택 모듈 `mail`) |
+| 53 | **회원 안내 전달 채널** — `link`(1회 열람 링크) 서비스 켬/끔, webhook·print 설정 점검([ONBOARDING](ONBOARDING.md)) |
 | 54 | **웹 관리 화면**(선택 모듈 `admin`) — 도우미(root)·웹(비특권) 유닛, PAM 서비스 파일, Caddy 블록, 감사 로그 회전 |
 | 55 | **Cockpit**(선택) |
 | 56 | **SMB**(선택 모듈 `smb`) |
+| 57 | **크롤링·스캔 방어**(선택 모듈 `crawlguard`) — 설정·허용 목록, nft·Caddy 조각 적용(기본 monitor)([CRAWLGUARD](CRAWLGUARD.md)) |
+| 58 | **AI 에이전트 계정**(선택 모듈 `agent`) — SSH 키 전용 계정·제한 sudo·감사 로그([AGENT](AGENT.md)) |
 | 60 | **Golden** — 업스트림 재료 다운로드(`golden/fetch-upstream.sh`, 버전 ·<br>커밋 · sha256 고정) → 이미지 빌드 |
 | 65 | **MCP 의존성** — 관리형 MCP 서버 `npm ci`(Golden 이미지로 실행) |
 | 70 | **포털** — 정적 페이지 배치 |
@@ -80,10 +83,12 @@ flowchart LR
 
 ## 모듈 추가하기
 
-1. `tree/compose/<이름>/compose.yml` 을 추가합니다. 접두어 토큰을 쓰고 외부 네트워크는 `@@PFX@@-service-net` 입니다.
-2. `config/modules.list` 에 한 줄을 추가하고, 필요한 env 는 `stages/30-config.sh` 에서 생성합니다.
-3. 웹 노출이 필요하면 `tree/caddy/modules/<이름>.caddy` 와 `stages/50-caddy.sh` 의 조합 줄을 추가합니다.
-4. `check-release.sh` 로 토큰 · 조직 이름 잔여를 점검합니다.
+요약(전체 파일 목록은 [DEVELOPING](DEVELOPING.md) 4절):
+
+1. `tree/compose/<이름>/compose.yml`(접두어 토큰, 외부 네트워크 `@@PFX@@-service-net`) 또는 호스트 도구·유닛을 `tree/host/…` 에 추가합니다.
+2. `config/modules.list` 에 한 줄(헬스 대기 포함), `bin/devmaru-install` 의 선택 모듈 목록·설명, 필요한 env 는 `stages/30-config.sh`.
+3. 웹 노출은 `tree/caddy/modules/<이름>.caddy` 와 `stages/50-caddy.sh` 조합 줄. 단계가 필요하면 `stages/NN-<이름>.sh`.
+4. 점검(`doctor`·`setup-check`)·문서·시험·CHANGELOG, 마지막에 `check-release.sh`.
 
 ---
 
@@ -99,24 +104,22 @@ flowchart LR
 
 ## 보안 스캔과 예외 (투명성)
 
-1.2.1 까지는 GitLab 서버가 푸시할 때 **Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft** 로 검사했습니다. GitHub 로 옮긴 뒤의 릴리스는 `check-release.sh`(비밀 패턴 · 조직 이름 잔여 · 렌더링 점검)를 통과한 것만 올리며, 위 다섯 스캐너는 이 저장소에서 돌리지 않았습니다.
-그때 한 가지 규칙만 저장소 루트의 `.trivyignore` 로 **근거를 적고 억제**했습니다.
+1.2.1 까지는 GitLab 서버가 푸시할 때 Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft 로 검사했습니다. GitHub 로 옮긴 뒤에는 이 다섯 스캐너를 **돌리지 않습니다.** 릴리스 전 점검은 `kit/check-release.sh` 가 합니다.
 
-> **Trivy `DS-0002` — 이미지 기본 사용자가 root**
->
-> Golden(회원 개발환경) 이미지는 컨테이너가 시작될 때 root 로 회원 계정(UID/GID)을 만들고 마운트 권한을 맞춘 뒤, 모든 세션을 회원 UID 로 내려 실행합니다(`docker exec -u <회원>`).
->
-> 최종 `USER` 를 비루트로 두면 계정 생성이 불가능합니다.
->
-> 컨테이너는 `privileged=false`, Docker 소켓 미마운트, 호스트 포트는 `127.0.0.1` 로만 연결됩니다.
+| 점검 | 내용 |
+|---|---|
+| 비밀 패턴 | 개인키 블록·GitHub·OpenAI·Slack·AWS·Google 키 형식(검사기 자체 시험 포함) |
+| 내부 이름 잔여 | kit 소스·`kit/tree` 에 특정 조직·운영 계정 이름이 남지 않았는지 |
+| 렌더링·문법 | 접두어 두 가지로 tree 를 렌더해 미해결 토큰·잔여 이름 검사, `stages/*.sh`·`install*.sh` 에 `bash -n`, 설치기 파이썬 구문 검사 |
+| 포털·Golden 구성 | 포털 조각(`{{…}}`) 미조립 없음, Golden 도구·버전 파일 존재 |
 
-비밀 탐지 · 취약 의존성 등 나머지 규칙은 억제하지 않고 코드를 고쳐 통과시켰습니다.
+과거 한 가지 억제 규칙(Trivy `DS-0002` — 이미지 기본 사용자가 root)의 근거: Golden 이미지는 시작할 때 root 로 회원 계정(UID/GID)을 만들고 마운트 권한을 맞춘 뒤 모든 세션을 회원 UID 로 내려 실행합니다(`docker exec -u <회원>`). 최종 `USER` 를 비루트로 두면 계정 생성이 불가능합니다. 컨테이너는 `privileged=false`, Docker 소켓 미마운트, 호스트 포트는 `127.0.0.1` 로만 연결됩니다.
 
 ---
 
 ## 웹 관리 도우미의 권한 제약 (CAP_SETUID)
 
-1.8.0~1.8.3 의 웹 관리 도우미(systemd 유닛)는 `User=root` 명시가 `NoNewPrivileges`·`Protect*` 와 겹쳐 **CAP_SETUID 를 잃었다**(VM 실측). 1.8.4 에서 그 줄을 지워 도우미(여전히 root)는 CAP_SETUID 를 갖는다 — 유닛에 `User=` 를 다시 적지 마세요(`kit/tests/admin_install_test.sh` 가 검사). 그래도 도우미가 job 으로 부르는 도구(`member-add`·`user-add`·`agent-config-*`·`member-update-all`·`member-runtime-recreate-all` 등)에서 **uid 를 바꾸는 명령(`setpriv --reuid`·`runuser`·`su`·`sudo -u`)을 쓰지 마세요** — 유닛 설정이 바뀌면 `setresuid failed: Operation not permitted` 로 실패하고, 같은 도구가 root 셸(CLI)에서는 정상이라 늦게 발견됩니다(예외: `app-sync` 의 회원 uid 읽기 — `rehearsal/admin-app-vm-test.py`). 회원 홈 안의 폴더·링크·파일을 링크 공격 없이 만들어야 하면 `<접두어>-safedir.py`(한 단계씩 `O_NOFOLLOW` 로 열고 fd 로 `mkdirat`·`fchown`·`fchmod`·`symlinkat`)나 `<접두어>-fdacl.py` 를 쓰세요. `docker exec <컨테이너> setpriv …` 는 컨테이너 안에서 도므로 무관합니다. `kit/tests/safedir_test.sh` 의 정적 검사가 허용 목록 밖의 호스트 uid 전환 명령을 막습니다.
+1.8.0~1.8.3 의 웹 관리 도우미(systemd 유닛)는 `User=root` 명시가 `NoNewPrivileges`·`Protect*` 와 겹쳐 **CAP_SETUID 를 잃었다**(VM 실측). 1.8.4 에서 그 줄을 지워 도우미(여전히 root)는 CAP_SETUID 를 갖는다 — 유닛에 `User=` 를 다시 적지 마세요(`kit/tests/admin_install_test.sh` 가 검사). 그래도 도우미가 job 으로 부르는 도구(`member-add`·`user-add`·`agent-config-*`·`member-update-all`·`member-runtime-recreate-all` 등)에서 **uid 를 바꾸는 명령(`setpriv --reuid`·`runuser`·`su`·`sudo -u`)을 쓰지 마세요** — 유닛 설정이 바뀌면 `setresuid failed: Operation not permitted` 로 실패하고, 같은 도구가 root 셸(CLI)에서는 정상이라 늦게 발견됩니다(예외: `app-sync` 의 회원 uid 읽기 — VM 에서만 확인되는 부분). 회원 홈 안의 폴더·링크·파일을 링크 공격 없이 만들어야 하면 `<접두어>-safedir.py`(한 단계씩 `O_NOFOLLOW` 로 열고 fd 로 `mkdirat`·`fchown`·`fchmod`·`symlinkat`)나 `<접두어>-fdacl.py` 를 쓰세요. `docker exec <컨테이너> setpriv …` 는 컨테이너 안에서 도므로 무관합니다. `kit/tests/safedir_test.sh` 의 정적 검사가 허용 목록 밖의 호스트 uid 전환 명령을 막습니다.
 
 ## 알려진 한계
 

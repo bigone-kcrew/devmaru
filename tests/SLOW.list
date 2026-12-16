@@ -1,0 +1,11 @@
+# 장시간 시험(전체 실행에서 25초 이상, 2026-12-16 실측) — run-all.sh --fast 가 건너뛴다. 릴리스 전에는 옵션 없이 전체를 돌릴 것.  형식: 파일 이름  # 실측 초
+geo_server_test.sh               # 91
+disk_clean_test.py               # 53
+admin_install_test.sh            # 46
+member_password_test.sh          # 41
+onboard_channels_test.sh         # 40
+admin_member_lifecycle_test.sh   # 39
+acl_lib_test.sh                  # 35
+admin_job_test.py                # 30
+geo_test.sh                      # 28
+admin_geo_server_web_test.py     # 26

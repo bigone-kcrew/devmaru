@@ -1,0 +1,3 @@
+postgres|8124095|1
+template1|8001215|0
+template0|7758351|0

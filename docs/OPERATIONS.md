@@ -483,15 +483,15 @@ sudo <접두어>-disk-clean set backup-days 45       # 백업 보관 일수 — 
 
 ## 7. 외부 MCP 서비스
 
-기본에서는 꺼져 있는 외부 공개 MCP 서비스(예: ALIO · K-Startup)를 «후보»로 켤 수 있습니다.
+외부 공개 MCP 서비스를 «후보»로 등록해 켤 수 있습니다. 킷의 후보 목록 `/opt/<접두어>/managed-mcp/remote-services.candidates.json` 은 비어 있습니다 — 파일 안 `_example` 과 같은 형식(name·title·url·token_help)으로 `candidates` 에 더합니다(킷 업데이트가 이 파일을 덮어쓰므로 더한 항목은 따로 보관).
 
 ```bash
 sudo <접두어>-mcp-remote list               # 후보와 켜짐 여부
-sudo <접두어>-mcp-remote enable alio        # 켜기
-sudo <접두어>-mcp-remote disable alio       # 끄기
+sudo <접두어>-mcp-remote enable example     # 켜기(후보 이름)
+sudo <접두어>-mcp-remote disable example    # 끄기
 ```
 
-켜도 **회원이 서비스 쪽에서 토큰을 신청**(GitHub 로그인)해 `~/.<접두어>/<이름>-token`(권한 600)에 저장해야 연결됩니다. 허브는 다음 요청부터 바로 반영합니다.
+켜도 **회원이 서비스 쪽에서 토큰을 신청**해 `~/.<접두어>/<이름>-token`(권한 600)에 저장해야 연결됩니다. 허브는 다음 요청부터 바로 반영합니다.
 
 ---
 

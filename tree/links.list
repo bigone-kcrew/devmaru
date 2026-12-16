@@ -22,6 +22,7 @@ host/bin/@@PFX@@-workspace-create	/opt/@@PFX@@/scripts/@@PFX@@-workspace-create
 host/sbin/@@PFX@@-agent-config-link	/opt/@@PFX@@/scripts/@@PFX@@-agent-config-link
 host/sbin/@@PFX@@-agent-config-provision	/opt/@@PFX@@/scripts/@@PFX@@-agent-config-provision
 host/sbin/@@PFX@@-golden-canary	/opt/@@PFX@@/scripts/@@PFX@@-golden-canary
+host/sbin/@@PFX@@-golden-changes	/opt/@@PFX@@/scripts/@@PFX@@-golden-changes
 host/sbin/@@PFX@@-golden-check	/opt/@@PFX@@/scripts/@@PFX@@-golden-check
 host/sbin/@@PFX@@-golden-progress	/opt/@@PFX@@/scripts/@@PFX@@-golden-progress
 host/sbin/@@PFX@@-golden-promote	/opt/@@PFX@@/scripts/@@PFX@@-golden-promote

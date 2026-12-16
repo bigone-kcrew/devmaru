@@ -34,3 +34,7 @@ sudo <접두어>-support-bundle --selftest     # 마스킹 자체 시험만(가�
 ## 에이전트(AI) 계정에 허용할지 — 제안(문서 제안일 뿐 현재 허용 목록에는 없음)
 
 `support-bundle` 은 읽기 전용이고 비밀을 마스킹하지만 root 로 `docker logs` 등을 읽습니다. `agent` 모듈의 sudo 허용 목록에 넣을지는 **관리자가 판단**하세요. 넣는다면 인자 없는 형태와 `--out` 고정 폴더만 허용하는 것을 권합니다(와일드카드 인자 금지). 허용하지 않으면 관리자가 `! sudo <접두어>-support-bundle` 을 직접 실행하게 합니다.
+
+## 지원 범위
+
+이 저장소는 담당자의 사후 지원 없이도 유지될 수 있게 문서화되어 있습니다. 응답이 없더라도 [UPDATING](UPDATING.md)(확인·되돌리기)와 [DEVELOPING](DEVELOPING.md)(수정·시험)으로 스스로 처리할 수 있고, 보안 문의는 [CONTRIBUTING](CONTRIBUTING.md) 의 신고 경로를 따르세요.

@@ -1,0 +1,65 @@
+{
+  "generated": 1795848607,
+  "limit": 20,
+  "roles": [
+    {
+      "name": "vmt44936",
+      "connlimit": 20,
+      "createdb": true
+    },
+    {
+      "name": "sus1",
+      "connlimit": 20,
+      "createdb": true
+    }
+  ],
+  "databases": [
+    {
+      "name": "vmt44936_db",
+      "owner": "vmt44936",
+      "bytes": 8001215,
+      "open": false
+    },
+    {
+      "name": "sus1_db",
+      "owner": "sus1",
+      "bytes": 8001215,
+      "open": false
+    }
+  ],
+  "retain_days": 90,
+  "dump_days": 7,
+  "retired": [
+    {
+      "role": "sus45464",
+      "since": "2026-11-28",
+      "dbs": [
+        {
+          "name": "sus45464_db",
+          "bytes": 8001215
+        }
+      ]
+    },
+    {
+      "role": "sus45527",
+      "since": "2026-11-28",
+      "dbs": [
+        {
+          "name": "sus45527_db",
+          "bytes": 8001215
+        }
+      ]
+    },
+    {
+      "role": "sus45362",
+      "since": "2026-11-28",
+      "dbs": [
+        {
+          "name": "sus45362_db",
+          "bytes": 8001215
+        }
+      ]
+    }
+  ],
+  "dumps": []
+}

@@ -4,7 +4,7 @@
   @@PFX@@-golden-rc                  현재 stable 에서 patch 를 올리고, @@PFX@@-golden-check 의
                                 «새것» 을 전부 채택안으로 잡아 계획을 보여준다
   @@PFX@@-golden-rc 0.5.0            버전을 직접 준다
-  @@PFX@@-golden-rc --with vercel    ★major 를 «근거를 확인하고» 채택에 넣는다
+  @@PFX@@-golden-rc --with codex     ★major 를 «근거를 확인하고» 채택에 넣는다
   @@PFX@@-golden-rc --without codex  이번 회차에서 뺀다
   @@PFX@@-golden-rc --plan           계획만 보고 끝낸다 (아무것도 바꾸지 않는다)
   @@PFX@@-golden-rc --next           인자 없이 고를 다음 버전만 출력한다 (읽기 전용)
@@ -44,12 +44,16 @@ AUTO = {
     "Claude Code":  ["CLAUDE_CODE_VERSION"],
     "Codex":        ["CODEX_VERSION"],
     "Paseo":        ["PASEO_VERSION"],
-    "Vercel":       ["VERCEL_VERSION"],
     "pnpm":         ["PNPM_VERSION"],
     "Playwright":   ["PLAYWRIGHT_VERSION"],
     "Bun":          ["BUN_VERSION"],
     "uv":           ["UV_VERSION"],
     "Antigravity":  ["ANTIGRAVITY_VERSION", "ANTIGRAVITY_URL", "ANTIGRAVITY_SHA256"],
+    # 1.13.0: PyPI 4종 — Dockerfile 의 uv pip install "X==${ARG}" 한 줄 + 같은 RUN 의 assert(설치 버전 = ARG). 해시·commit·바이너리 검증이 없다
+    "python-pptx":  ["PYTHON_PPTX_VERSION"],
+    "lxml":         ["LXML_VERSION"],
+    "Pillow":       ["PILLOW_VERSION"],
+    "XlsxWriter":   ["XLSXWRITER_VERSION"],
 }
 AGY_URL = ("https://github.com/google-antigravity/antigravity-cli/releases/download/"
            "%s/agy_cli_linux_x64.tar.gz")

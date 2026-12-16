@@ -1,2 +1,4 @@
 *.tar.gz
 *.tar.gz.sha256
+.devmaru-denylist
+out/

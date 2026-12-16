@@ -18,10 +18,10 @@ gh_tar(){ # <소유자/저장소> <커밋> <파일>  — GitHub 커밋 압축본
 mkdir -p upstream skills plugins/superpowers
 
 say "ponytail (MIT)"
-PT=7801d061243d7b753bad0e0b3c057cd250b11755
+PT=4b36f09c2754e7663f93afe1ee8b79b684e59356
 mkdir -p skills/ponytail
 dl "https://raw.githubusercontent.com/DietrichGebert/ponytail/$PT/skills/ponytail/SKILL.md" skills/ponytail/SKILL.md 9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509
-rec upstream/ponytail ponytail https://github.com/DietrichGebert/ponytail v5.3.3 $PT MIT version=5.3.3 "tag=v5.3.3"
+rec upstream/ponytail ponytail https://github.com/DietrichGebert/ponytail v5.4.0 $PT MIT version=5.4.0 "tag=v5.4.0"
 ok "ponytail"
 
 say "archify (Apache-2.0 — v3.3.0 부터. 이전 릴리스는 MIT, 아카이브에 LICENSE-MIT 동봉)"
@@ -60,12 +60,12 @@ cp "$T/ab/skills/agent-browser/SKILL.md" upstream/agent-browser/skill/SKILL.md
 rec upstream/agent-browser agent-browser https://github.com/vercel-labs/agent-browser v0.45.0 $AB Apache-2.0
 ok "agent-browser"
 
-say "superpowers 플러그인 v7.0.2 (MIT)"
-SP=22f0b463e7a5e579904dd6211a520321035526f7
-rm -rf plugins/superpowers/v7.0.2 plugins/superpowers/current   # Dockerfile 은 plugins/superpowers/current 를 이미지의 v<버전> 으로 복사한다
-git clone -q --depth 1 --branch v7.0.2 https://github.com/obra/superpowers plugins/superpowers/current
+say "superpowers 플러그인 v7.1.0 (MIT)"
+SP=522986dabe61efd8bee711a6ffe30df679cf6195
+rm -rf plugins/superpowers/v7.1.0 plugins/superpowers/current   # Dockerfile 은 plugins/superpowers/current 를 이미지의 v<버전> 으로 복사한다
+git clone -q --depth 1 --branch v7.1.0 https://github.com/obra/superpowers plugins/superpowers/current
 [ "$(git -C plugins/superpowers/current rev-parse HEAD)" = "$SP" ] || die "superpowers 커밋 불일치"
 git -C plugins/superpowers/current remote remove origin
-rec plugins/superpowers superpowers https://github.com/obra/superpowers v7.0.2 $SP MIT
+rec plugins/superpowers superpowers https://github.com/obra/superpowers v7.1.0 $SP MIT
 ok "superpowers"
 echo "결과: 통과"

@@ -1,0 +1,11 @@
+== 접근 정책
+  WORKSPACE_OTHERS = none   (다른 회원의 내 workspace 읽기: 불가, 쓰기는 항상 불가)
+  SHARED_DEFAULT   = rw   (공유 프로젝트: 회원 전원 읽기·쓰기)
+== 회원 workspace 권한(그룹 몫)
+  성공  sus1  workspace g::---
+  성공  vmt44936  workspace g::---
+== 공유 공간
+  성공  /srv/devmaru/shared/workspaces  default g::rwx
+== 회원 컨테이너 안(/members 읽기 전용 마운트)
+결과: 정책과 실제 권한이 일치합니다
+rc=0

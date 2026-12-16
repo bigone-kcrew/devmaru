@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.12.2 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.13.0 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.12.2](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.12.2) |
+| **릴리스** | [v1.13.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.13.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구성 | 쓰임 |
 |---|---|
-| **회원별 개발환경** | 격리된 컨테이너 · Claude Code · Codex · gh/glab · 스킬 22종 |
+| **회원별 개발환경** | 격리된 컨테이너 · Claude Code · Codex · gh/glab · 스킬 22종(Golden 이미지 빌드가 개수를 검사) |
 | **Paseo 원격 접속** | 등록하면 만들어지는 QR·링크로 Paseo 앱에서 바로 연결 |
 | **웹 공개** | 정적 사이트·앱을 `<ID>.도메인` 으로 공개 (자동 인증서) |
 | **PostgreSQL 18** | pgvector · pg_bigm 포함, 회원별 DB 발급 |
@@ -166,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.sh | sudo bash
 ```
 
-> GitLab 저장소(`bigone-kised/devmaru`)는 점검 중이라 **GitHub 릴리스**에서 받습니다. 예전처럼 GitLab 에서 받으려면 `DEVMARU_SOURCE=gitlab` 을 앞에 붙입니다(`curl … | sudo DEVMARU_SOURCE=gitlab bash`). `sudo <접두어>-update` 도 같은 규칙입니다.
+> 기본은 **GitHub 릴리스**에서 받습니다. 대체 출처(GitLab)에서 받으려면 `DEVMARU_SOURCE=gitlab` 을 앞에 붙입니다(`curl … | sudo DEVMARU_SOURCE=gitlab bash`). `sudo <접두어>-update` 도 같은 규칙입니다.
 
 질문에 답하면 됩니다. Enter 만 누르면 [기본값]을 씁니다.
 
@@ -234,6 +234,7 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | **서비스** | Docker Compose — 선택한 서비스만 올리고 PostgreSQL 은 설치 서버에서 빌드 |
 | **웹 서버** | Caddy — 호스트마다 인증서를 자동 발급하고 회원 사이트 블록을 생성 |
 | **개발환경** | Golden 이미지를 업스트림에서 **버전·해시를 고정해 내려받아** 설치 서버에서 직접 빌드 |
+| **저장소 구성** | 릴리스 tarball 의 내용(`install.sh`·`bin`·`stages`·`tree`·`docs`…)에 더해 개발용 `dev/` 도구, 시험(`kit/tests`), CI(`.github/`)로 구성할 예정입니다. 저장소만 받아 점검·시험·릴리스 후보 생성까지 할 수 있게 하는 것이 목표입니다([개발 가이드](docs/DEVELOPING.md) — 도구 구현 상태는 그 문서 끝에서 확인) |
 
 ```mermaid
 flowchart TB
@@ -265,11 +266,11 @@ flowchart TB
 | **공개 API 목록** | [public-apis-4Kr](https://github.com/yybmion/public-apis-4Kr) |
 | **데이터베이스** | [PostgreSQL](https://www.postgresql.org) · [pgvector](https://github.com/pgvector/pgvector) · [pg_bigm](https://github.com/pgbigm/pg_bigm) |
 | **서비스** | [n8n](https://n8n.io) ([GitHub](https://github.com/n8n-io/n8n)) · [SFTPGo](https://sftpgo.com) ([GitHub](https://github.com/drakkan/sftpgo)) |
-| 〃 | [Ollama](https://ollama.com) · [Uptime Kuma](https://github.com/louislam/uptime-kuma) |
+| 〃 | [Ollama](https://ollama.com) · [Uptime Kuma](https://github.com/louislam/uptime-kuma)(선택 모듈 · 운영 환경에서 검증되지 않은 상태) |
 | **인프라** | [Docker](https://www.docker.com) · [Caddy](https://caddyserver.com) · [Cockpit](https://cockpit-project.org) · [restic](https://restic.net) |
 
-ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관리자가 `<접두어>-mcp-remote enable <이름>` 으로 켜는 **후보**로만 제공합니다.
-(서비스 쪽에서 GitHub 로그인 후 토큰을 신청해야 합니다.)
+외부 공개 MCP 서비스는 기본에서 빼 두었습니다. 관리자가 후보 목록(`/opt/<접두어>/managed-mcp/remote-services.candidates.json`, 킷 기본은 빈 목록)에 더한 뒤 `<접두어>-mcp-remote enable <이름>` 으로 켭니다.
+(회원은 서비스 쪽에서 토큰을 받아 두어야 합니다.)
 
 ---
 
@@ -293,6 +294,8 @@ ALIO · K-Startup 같은 외부 공개 MCP 서비스는 기본에서 빼고, 관
 | [소규모 회사 시작 안내서](docs/SMALL-COMPANY.md) | 직원 10명 안팎·공개 도메인 — DNS · 포트 · 공개 면 점검 · 인증서 실패 · 회원 안내 · 백업 |
 | [설치 가이드](docs/INSTALL.md) | 처음 설치하는 분용 — 준비물 · 질문 · 진행 · 문제 해결 |
 | [구조](docs/ARCHITECTURE.md) | 유지보수자용 — 이름 체계 · 단계 · 모듈 추가 · 보안 스캔 예외 |
+| [개발 가이드](docs/DEVELOPING.md) · [기여](docs/CONTRIBUTING.md) · [릴리스](docs/RELEASING.md) · [핀](docs/PINS.md) · [시험](tests/README.md) | 새 개발자·AI 용 — 소스 구조 · 시험 · 추가·갱신 체크리스트 · 기여 규칙 · 릴리스 · 고정 버전 위치 |
+| [업데이트 가이드](docs/UPDATING.md) | 운영자용 — 확인·적용·되돌리기 · 로컬 수정이 덮이는 곳 |
 | [맥 미니(Apple Silicon)에 세우기](docs/MAC.md) | 한 줄 설치(`install-mac.sh`) · Lima VM 로 직접 세우는 순서 · 한계(접속자 IP) · VM 사양 바꾸기 |
 | [Windows 에서 설치](docs/INSTALL.md#windows-pc-에-설치하려면) | VM(Hyper-V · VirtualBox) 만드는 순서 · WSL2(실험적) 준비 스크립트 |
 | [설치 화면](docs/INSTALL-SCREENS.md) | 터미널·웹 설치 화면 미리보기 |

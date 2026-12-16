@@ -114,7 +114,6 @@ CHECKS = [
     ("Claude Code",   "CLAUDE_CODE_VERSION",   lambda: npm("@anthropic-ai/claude-code"), "ver"),
     ("Codex",         "CODEX_VERSION",         lambda: npm("@openai/codex"),             "ver"),
     ("Paseo",         "PASEO_VERSION",         lambda: npm("@getpaseo/cli"),             "ver"),
-    ("Vercel",        "VERCEL_VERSION",        lambda: npm("vercel"),                    "ver"),
     ("pnpm",          "PNPM_VERSION",          lambda: npm("pnpm"),                      "ver"),
     ("Playwright",    "PLAYWRIGHT_VERSION",    lambda: npm("playwright"),                "ver"),
     ("Bun",           "BUN_VERSION",           lambda: gh_release("oven-sh/bun"),        "ver"),

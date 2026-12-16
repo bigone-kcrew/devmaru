@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""@@PFX@@-golden-changes — 승격에 필요한 releases/<버전>.changes 가 없을 때 «핀 차이» 로 자동 작성한다
+
+  @@PFX@@-golden changes <버전> --plan   쓸 내용만 보여 준다 (아무것도 바꾸지 않는다)
+  sudo @@PFX@@-golden changes <버전>     파일이 없을 때만 만든다 (있으면 그대로 둔다 — 사람이 쓴 파일은 절대 덮어쓰지 않는다)
+
+근거 = @@PFX@@-golden rc 가 핀을 올리기 전에 남긴 Dockerfile.pre-<버전> 과 지금 Dockerfile 의 ARG 차이.
+ARG 밖의 줄이 바뀌었으면(손 vendoring 등) 자동으로 설명할 수 없으므로 만들지 않고 사람에게 넘긴다(종료 코드 2).
+형식: 첫 줄 **요약**, 빈 줄, «- » 항목. 흐름: rc → changes → promote --plan → promote (docs/GOLDEN.md)
+종료 코드: 0 만들었음·이미 있음·plan · 1 쓰기 실패·root 아님 · 2 자동 작성 불가(사람이 직접 작성)·사용법
+"""
+import importlib.machinery, importlib.util, os, re, sys, time
+
+DEV = "/opt/@@PFX@@/images/dev"
+DOCKERFILE = DEV + "/Dockerfile"
+RELEASES = DEV + "/releases"
+GOLDEN_RC = "/opt/@@PFX@@/scripts/@@PFX@@-golden-rc"
+ARG_RE = re.compile(r"ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)")
+
+
+def args_of(lines):
+    return {m.group(1): m.group(2).strip() for m in (ARG_RE.fullmatch(l.strip()) for l in lines) if m}
+
+
+def names():
+    """ARG 이름 → golden-rc 의 표시 이름(Claude Code 등). 못 읽으면 ARG 이름 그대로"""
+    try:
+        sys.dont_write_bytecode = True      # scripts/__pycache__ 를 만들지 않는다
+        loader = importlib.machinery.SourceFileLoader("golden_rc", GOLDEN_RC)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("golden_rc", loader))
+        loader.exec_module(mod)
+        return {a: nm for nm, al in mod.AUTO.items() for a in al}
+    except Exception:
+        return {}
+
+
+def build(ver):
+    pre = "%s.pre-%s" % (DOCKERFILE, ver)
+    try:
+        old, new = open(pre, encoding="utf-8").read().splitlines(), open(DOCKERFILE, encoding="utf-8").read().splitlines()
+    except OSError as e:
+        return None, "근거 파일을 읽을 수 없다(%s) — golden rc 가 핀을 올린 회차가 아니다" % e
+    strip = lambda ls: [l for l in ls if not ARG_RE.fullmatch(l.strip())]
+    if strip(old) != strip(new):
+        return None, "Dockerfile 에 ARG 밖의 변경이 있다(손 vendoring 등) — 자동으로 설명할 수 없다"
+    a, b = args_of(old), args_of(new)
+    changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    if not changed:
+        return None, "Dockerfile.pre-%s 와 지금 Dockerfile 의 차이가 없다" % ver
+    nm = names()
+    items = ["%s %s -> %s" % (nm.get(k, k), a.get(k, "(없음)"), b.get(k, "(없음)")) for k in changed if k.endswith("_VERSION")]
+    # URL·SHA256 처럼 버전에 딸린 ARG 는 같은 이름의 *_VERSION 이 바뀌었으면 따로 적지 않는다
+    vers = {k[:-len("_VERSION")] for k in changed if k.endswith("_VERSION")}
+    rest = [k for k in changed if not k.endswith("_VERSION") and k.rsplit("_", 1)[0] not in vers]
+    if rest:
+        items.append("그 밖의 빌드 인자 변경: %s" % ", ".join(rest))
+    text = ("**기본 이미지의 도구 버전을 올렸습니다(자동 기록 · @@PFX@@-golden-changes · %s).**\n\n" % time.strftime("%Y-%m-%d")
+            + "".join("- %s\n" % i for i in items))
+    return text, None
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help") or len(argv) > 2 or (len(argv) == 2 and argv[1] != "--plan") \
+            or not re.fullmatch(r"\d+\.\d+\.\d+", argv[0]):
+        print(__doc__.strip()); return 0 if argv and argv[0] in ("-h", "--help") else 2
+    ver, plan = argv[0], len(argv) == 2
+    cf = "%s/%s.changes" % (RELEASES, ver)
+    if os.path.lexists(cf):
+        print("이미 있다 — 그대로 둔다: %s" % cf); return 0
+    text, why = build(ver)
+    if text is None:
+        print("자동 작성 불가: %s\n직접 작성: %s" % (why, cf)); return 2
+    if plan:
+        print("PLAN — 쓸 파일: %s\n----\n%s----" % (cf, text)); return 0
+    if os.geteuid() != 0:
+        print("root 로 실행한다: sudo @@PFX@@-golden changes %s   (내용만 볼 때는 --plan)" % ver); return 1
+    tmp = "%s/.%s.changes.%d.tmp" % (RELEASES, ver, os.getpid())
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.link(tmp, cf)          # 이미 있으면(그 사이 사람이 만들었으면) 실패 — 덮어쓰지 않는다
+    except FileExistsError:
+        print("그 사이 파일이 생겼다 — 그대로 둔다: %s" % cf); return 0
+    except OSError as e:
+        print("쓰기 실패: %s" % e); return 1
+    finally:
+        try: os.unlink(tmp)
+        except OSError: pass
+    print("만들었다: %s\n%s" % (cf, text), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

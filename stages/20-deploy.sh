@@ -59,7 +59,9 @@ if [ -f "$R/ops/index.html" ]; then
   if [ -e "$S/admin-ops/site/index.html" ]; then echo "안내: 운영 안내 페이지가 이미 있어 그대로 둡니다($S/admin-ops/site/index.html)"
   else install -m 0644 -o root -g root "$R/ops/index.html" "$S/admin-ops/site/index.html" && echo "성공: 운영 안내 페이지 $S/admin-ops/site/index.html"; fi
 fi
-cp_tree managed-mcp "$O/managed-mcp"; cp_tree member-tools "$O/member-tools"; cp_tree bootstrap "$O/bootstrap"
+# 1.13.0: remote-services.json(운영자가 켠 외부 MCP 서비스 목록)은 이미 있으면 덮어쓰지 않는다 — candidates.json 등 나머지는 킷 것으로 갱신
+cp_mcp(){ [ -e "$R/managed-mcp" ] || return 0; mkdir -p "$O/managed-mcp"; rsync -a --exclude=/remote-services.json "$R/managed-mcp/" "$O/managed-mcp/"; [ ! -e "$R/managed-mcp/remote-services.json" ] || [ -e "$O/managed-mcp/remote-services.json" ] || cp -a "$R/managed-mcp/remote-services.json" "$O/managed-mcp/remote-services.json"; }
+cp_mcp; cp_tree member-tools "$O/member-tools"; cp_tree bootstrap "$O/bootstrap"
 cp_tree config/agent-defaults "$O/config/agent-defaults"; cp_tree api-catalog/bin "$O/api-catalog/bin"; cp_tree caddy "$O/caddy"; cp_tree samba "$O/samba"; cp_tree n8n-workflows "$O/n8n-workflows"
 systemctl daemon-reload
 # 에이전트용 안내서: 실제 접두어·도메인으로 치환한 사본을 /opt/<접두어>/AGENTS.md 에 둔다

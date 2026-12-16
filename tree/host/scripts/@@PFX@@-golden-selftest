@@ -59,7 +59,6 @@ for label, argname, cmd in [
     ("Codex",         "CODEX_VERSION",         "codex --version"),
     ("Paseo",         "PASEO_VERSION",         "paseo --version"),
     ("Antigravity",   "ANTIGRAVITY_VERSION",   "agy --version"),
-    ("Vercel",        "VERCEL_VERSION",        "vercel --version"),
     ("pnpm",          "PNPM_VERSION",          "pnpm --version"),
     ("Node",          "NODE_VERSION",          "node --version"),
     ("Bun",           "BUN_VERSION",           "bun --version"),

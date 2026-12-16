@@ -8,6 +8,46 @@
 
 ---
 
+## 1.13.0 — 2026-12-16 — 스스로 유지되는 킷(개발 도구·문서·CI) · Golden 1.4.0
+
+### 🏗 구조: 설치 트리 동결 — 공개 저장소만으로 유지 가능
+- 설치 트리(`kit/tree`)를 **정본으로 동결**했습니다. 운영 서버에서 파생하던 옛 렌더 파이프라인(export-kit·패치 283항목·스냅샷)은 은퇴했고, 운영 서버의 변경은 «차이 확인 → `kit/tree` 수정 → 시험 → CHANGELOG» 로 반영합니다(docs/DEVELOPING.md).
+- 릴리스 tarball 의 설치 레이아웃(`VERSION`·`install.sh`·`CHANGELOG.md`·`tree/…`)은 **그대로**이며, 동결 직후 tarball 의 `tree/` 는 1.12.2 와 내용이 같았습니다(이번 릴리스의 변경은 아래 항목뿐).
+- tarball 에 담는 파일 목록을 `kit/FILES.list` 한 곳으로 합쳤습니다. git 이 보존하지 못하는 파일 권한은 `kit/PERMS.list` 로 관리하고 `check-release` 가 검사합니다.
+
+
+### ⚠ 호환 영향
+- **Golden 이미지 번호 1.3.2 → 1.4.0.** `sudo <접두어>-update` 는 설치 단계 60 에서 새 번호의 이미지(`<접두어>-dev:1.4.0`)가 없으므로 **새로 빌드합니다(수십 분·인터넷 필요)**. 빌드가 끝나면 포인터(`GOLDEN_IMAGE`)가 이전 킷 이미지를 가리킬 때만 1.4.0 으로 옮기고, 운영자가 `promote` 로 더 높은 버전을 올렸으면 그대로 둡니다(기존 동작). **회원 컨테이너는 `sudo <접두어>-member-update-all`(또는 `golden update-all`) 전까지 이전 이미지 그대로**입니다. 설치 때 `golden` 모듈을 빼면 빌드하지 않습니다.
+- **Vercel CLI(`vercel`)를 Golden 에서 뺐습니다.** 기본 스킬·에이전트 지침·안내·관리 도구 어디에서도 쓰지 않아서입니다(원본 운영 Golden 0.6.7 과 같은 결정). 새 이미지로 갱신된 회원이 계속 쓰려면 개인 설치: 한 번만 `npx vercel@latest <명령>`, 계속 쓸 때 `npm i -g vercel`(홈 `~/.local` 에 설치 — 이미지가 바뀌어도 남음). 홈의 Vercel 설정·로그인 정보는 이미지 교체로 지워지지 않습니다.
+
+### 🧪 Golden 1.4.0 (원본 운영 Golden 0.6.7 핀 동기화)
+- 핀: uv 0.13.15 · pnpm 12.29.0 · glab 1.139.0 · gh 2.107.0 · XlsxWriter 3.3.6 · Playwright 1.66.0 · Claude Code 2.1.346 · Codex 0.177.4 · Paseo 0.21.3 · Antigravity 1.5.30 · ponytail 5.4.0(`4b36f09`, 스킬 본문 sha256 그대로) · superpowers 7.1.0(`522986d`). SHA256·URL·commit 은 운영 Dockerfile 값 그대로, arm64 값(gh·glab·Antigravity)은 각 상류의 공개 체크섬(gh·glab checksums.txt, GitHub 릴리스 digest)과 대조한 값입니다.
+- 회차 검사 `releases/1.4.0.checks`: 1.3.2 항목 + Vercel 없음(Dockerfile·이미지·회원 준비 스크립트·Golden 도구·mins.conf) · ponytail commit = ARG · 최소 버전·평가한 Paseo.
+- `releases/mins.conf`(새): 사람이 적는 «평가한 값»(최소 버전 `MIN_*`·평가한 Paseo `PASEO_EVALUATED`). 설치 단계 60 이 없을 때만 `mins.conf.seed` 에서 만들고 업데이트는 덮어쓰지 않습니다.
+- `<접두어>-golden changes <버전> [--plan]`(새): `rc` 가 남긴 `Dockerfile.pre-<버전>` 과의 ARG 차이로 `releases/<버전>.changes` 를 자동 작성(있으면 그대로, ARG 밖 변경이면 종료 2 — 사람이 작성).
+
+### 🔁 Golden 원클릭(`update-all`)·`rc`
+- `rc` 자동 채택에 PyPI 4종(python-pptx · lxml · Pillow · XlsxWriter)을 더했고 Vercel 을 뺐습니다.
+- `update-all`: 손으로 vendoring 할 항목(AUTO 밖 새 버전)이 있어도 멈추지 않고 **현재 핀을 유지한 채 «보류됨» 으로 남기고 진행**합니다(출력 · 자동 작성 변경 내용 파일 끝 «보류(…)» 한 줄). 종전 동작은 `--strict-manual`.
+- `update-all` **Paseo 평가 관문**: 업스트림 Paseo 새 버전이 `mins.conf` 의 `PASEO_EVALUATED` 와 다르면 ① 에서 멈춥니다(포인터 불변). 자동 평가 하네스는 넣지 않았습니다(사람이 평가한 뒤 값을 올림).
+
+### 🐛 수정
+- **`<접두어>-update` 가 운영자가 켠 외부 MCP 서비스 목록을 덮어쓰던 것.** 배포 단계(20)가 `managed-mcp/` 를 통째로 동기화하며 `remote-services.json`(`<접두어>-mcp-remote enable` 로 켠 서비스 목록)을 킷의 빈 목록으로 되돌렸습니다. 이제 **이미 있으면 그대로 두고**(처음 설치 때만 놓음) `remote-services.candidates.json` 과 도구는 이전처럼 킷 것으로 갱신합니다. 시험: `tests/deploy_mcp_keep_test.sh`.
+
+### 🛠 개발·릴리스 도구(공개 저장소)
+- 공개 저장소에 `make-kit.sh` 를 포함하고(`bash kit/make-kit.sh`, 출력 기본 `./out`), 범용 `dev/publish-github.sh`(`DEVMARU_GH_REPO`·`--dry-run`·`--no-release`, force push 없음, noreply id 작성자, trailer 없음)를 더해 **공개 저장소만으로 릴리스**할 수 있습니다. `dev/release.sh --publish` 는 소유자 작업 폴더에서는 기존 스크립트를, 공개 저장소에서는 이것을 씁니다.
+- 내부 문자열 검사(`.devmaru-denylist`)가 없으면 `check-release.sh`·`dev/release.sh` 가 눈에 띄는 «검사 안 됨» 경고와 작성 안내를 출력합니다(판정은 그대로). 예시 `dev/denylist.example`.
+- `devmaru-dev scaffold service` 가 compose 에 접두어 토큰(`@@PFX@@`)을 넣고 «남은 일» 을 module 스캐폴드와 같은 형식으로 나열합니다.
+
+### 🧹 공개 문구 정리
+- `managed-mcp/remote-services.candidates.json`: 특정 외부 서비스 후보를 빼고 **빈 목록 + 사용법(`_usage`)·형식 예시(`_example`)** 로 바꿨습니다. `<접두어>-mcp-remote list` 는 후보가 없으면 더하는 방법을 안내합니다.
+- 쓰이지 않던 옛 사본 `managed-mcp/bin/<접두어>-mcp-sync-0.4.7-rc1`(킷에 없는 서비스 주소를 등록하던 원본 서버 시절 파일, 참조 0)을 뺐습니다. 기존 설치에 남은 사본은 지우지 않습니다(배포는 rsync 덮어쓰기라 삭제하지 않음).
+- README(대체 배포처 안내·외부 MCP 후보 문구) · THIRD_PARTY · `docs/OPERATIONS.md`(외부 MCP 예시) · `docs/ACCESS.md` 의 특정 조직·서비스 이름을 일반 문구로 바꿨습니다.
+
+### 📚 문서
+- 새 문서: `docs/DEVELOPING.md`(개발 가이드) · `CONTRIBUTING.md`(기여 규칙) · `RELEASING.md`(릴리스) · `UPDATING.md`(운영자 업데이트) · `PINS.md`(고정 버전 위치) · `tests/README.md`(시험 안내). 사후 지원이 없어도 새 개발자·AI 가 문서만으로 시험·핀 갱신·릴리스를 할 수 있게 하는 것이 목적입니다.
+- 현행화: `ROADMAP.md`(1.12.2 기준으로 정리), `ARCHITECTURE.md`(단계 53·57·58 추가·보안 점검 서술·저장소 밖 파일 참조 제거), `README.md`(문서 표·Uptime Kuma 선택·미검증 표기·스킬 22종 검증 근거), `THIRD_PARTY.md`(PINS 링크), `SUPPORT.md`(지원 범위), `docs/changelog-parts/README.md`(미사용 표기).
+
 ## 1.12.2 — 2026-12-13 — n8n 3.5.6 · 메이저 변경 보호
 
 > **이미 설치된 서버(n8n 2.x):** `<접두어>-update` 를 그냥 실행하면 n8n 은 **지금 이미지(2.x)로 보류**됩니다 — 다른 서비스는 평소처럼 갱신됩니다. 3.x 로 옮기려면 명시 옵션이 필요하고, 그때 백업·검사가 먼저 돕니다(아래). **새 설치**는 처음부터 3.5.6 입니다. n8n 모듈을 쓰지 않는 서버는 영향이 없습니다.

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""devmaru-dev — 킷 개발 도구(표준 라이브러리만, 네트워크 없음).
+
+  devmaru-dev check                       check-release + 시험 일괄(--fast)
+  devmaru-dev test [이름 조각...]          시험 실행(이름 조각이 없으면 전체)
+  devmaru-dev scaffold module <이름>       선택 모듈 뼈대(modules.list 한 줄 · 단계 스크립트 · 시험 틀)  [--stage NN] [--dry-run]
+  devmaru-dev scaffold service <이름>      compose 서비스 뼈대(compose.yml · modules.list · PINS.list 한 줄)  [--dry-run]
+  devmaru-dev pins                        PINS.list 를 읽어 현재 핀 값 표를 출력(최신 버전 조회는 하지 않는다)
+  전역 옵션: --root DIR (저장소 루트, 기본은 이 파일의 상위 폴더 — 시험용)
+"""
+import os, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NAME_RX = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+
+
+def paths(root):
+    kit = os.path.join(root, "kit")
+    return kit if os.path.isdir(kit) else root   # 소유자 작업 폴더·공개 저장소 모두 root/kit 가 킷 디렉터리(공개 저장소에서는 . 를 가리키는 링크)
+
+
+def run(cmd):
+    print("$ " + " ".join(cmd), flush=True)
+    return subprocess.call(cmd)
+
+
+def cmd_check(kit, args):
+    rc = run(["bash", os.path.join(kit, "check-release.sh")])
+    rc2 = run(["bash", os.path.join(kit, "tests", "run-all.sh"), "--fast"])
+    print("== devmaru-dev check: check-release %s · 시험 %s" % ("통과" if rc == 0 else "실패", "통과" if rc2 == 0 else "실패"))
+    return 0 if rc == 0 and rc2 == 0 else 1
+
+
+def cmd_test(kit, args):
+    return run(["bash", os.path.join(kit, "tests", "run-all.sh")] + args)
+
+
+def load_pins(kit):
+    rows = []
+    with open(os.path.join(kit, "PINS.list"), encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.rstrip("\n")
+            if not ln.strip() or ln.startswith("#"):
+                continue
+            name, path, rx = ln.split("|", 2)
+            val = "(파일 없음)"
+            p = os.path.join(kit, path)
+            if os.path.isfile(p):
+                val = "(없음)"
+                with open(p, encoding="utf-8", errors="replace") as g:
+                    for line in g:
+                        m = re.search(rx, line)
+                        if m:
+                            val = m.group(1)
+                            break
+            rows.append((name, re.sub(r"(@sha256:[0-9a-f]{8})[0-9a-f]+", r"\1…", val), path))
+    return rows
+
+
+def cmd_pins(kit, args):
+    rows = load_pins(kit)
+    w1 = max(len(r[0]) for r in rows); w2 = max(len(r[1]) for r in rows)
+    print("%-*s  %-*s  %s" % (w1, "핀", w2, "현재 값", "위치(kit 기준)"))
+    for n, v, p in rows:
+        print("%-*s  %-*s  %s" % (w1, n, w2, v, p))
+    missing = [r[0] for r in rows if r[1].startswith("(")]
+    print("-- %d개 핀%s" % (len(rows), " · 찾지 못한 것: " + ", ".join(missing) if missing else ""))
+    return 0   # 못 찾은 핀은 정보일 뿐 실패가 아니다(주간 점검이 이 출력을 올린다)
+
+
+STAGE_TMPL = """#!/usr/bin/env bash
+# {name} (선택 모듈): TODO 한 줄 설명. 모듈을 고르지 않으면 아무것도 하지 않고 통과한다.
+# 규칙: 단계 스크립트는 «결과: 통과|실패» 를 마지막에 출력한다. 이미 있는 설정은 보존한다(update 때 덮어쓰지 않는다).
+set -uo pipefail
+case " $DEVMARU_MODULES " in *" {name} "*) ;; *) echo "안내: {name} 모듈을 선택하지 않아 건너뜀"; echo "결과: 통과"; exit 0;; esac
+echo "== {name}"
+# TODO: 설치 동작. 접두어는 $PFX, 설치 경로는 /opt/$PFX (렌더링된 tree 에서 온다).
+echo "결과: 통과"
+"""
+TEST_TMPL = """#!/usr/bin/env bash
+# {name} 모듈 시험(뼈대) — 모듈 목록·단계 스크립트 문법. 동작 시험은 아래에 추가한다(운영 경로를 건드리지 않는다).
+set -uo pipefail
+H="$(cd "$(dirname "$0")/.." && pwd)"; P=0; F=0
+ok(){{ P=$((P+1)); echo "  성공: $*"; }}; ng(){{ F=$((F+1)); echo "  실패: $*"; }}
+grep -q '^{name}|' "$H/config/modules.list" && ok "modules.list 에 {name}" || ng "modules.list 에 {name} 없음"
+bash -n "$H/stages/{stage}-{name}.sh" && ok "단계 스크립트 문법" || ng "단계 스크립트 문법"
+echo "통과 $P · 실패 $F"; [ "$F" = 0 ] && echo "결과: 통과" || {{ echo "결과: 실패"; exit 1; }}
+"""
+COMPOSE_TMPL = """# {name} — TODO 설명. 이미지는 반드시 정확한 버전으로 고정한다(latest 금지). 핀 위치는 kit/PINS.list 에도 적는다.
+# 접두어는 토큰 @@PFX@@ 로 쓴다(설치 때 렌더링). 컨테이너 이름은 서비스 이름 그대로, 네트워크는 외부 @@PFX@@-service-net(최근 서비스의 관례).
+services:
+  {name}:
+    image: example/{name}:0.0.0   # TODO 핀: 실제 이미지·태그로 교체(직접 빌드하면 @@PFX@@-{name}:<버전> + build:)
+    container_name: {name}
+    restart: unless-stopped
+    # ports: ["127.0.0.1:PORT:PORT"]   # TODO 내부 포트만(바깥 공개는 Caddy 를 거친다)
+    # volumes: ["/srv/@@PFX@@/services/{name}/data:/data"]   # TODO 데이터 폴더(stages/30-config.sh 에서 install -d)
+    networks:
+      - @@PFX@@-service-net
+
+networks:
+  @@PFX@@-service-net:
+    external: true
+"""
+
+
+def write_new(path, text, dry, mode=0o644):
+    if os.path.exists(path):
+        raise SystemExit("실패: 이미 있습니다: " + path)
+    print(("[dry-run] " if dry else "") + "만듦: " + path)
+    if not dry:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(path, mode)
+
+
+def append_line(path, line, dry):
+    print(("[dry-run] " if dry else "") + "한 줄 추가: %s  ← %s" % (path, line))
+    if not dry:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def has_module(kit, name):
+    with open(os.path.join(kit, "config", "modules.list"), encoding="utf-8") as f:
+        return any(ln.startswith(name + "|") for ln in f)
+
+
+def cmd_scaffold(kit, args):
+    dry = "--dry-run" in args; args = [a for a in args if a != "--dry-run"]
+    stage = None
+    if "--stage" in args:
+        i = args.index("--stage"); stage = args[i + 1]; del args[i:i + 2]
+    if len(args) != 2 or args[0] not in ("module", "service"):
+        raise SystemExit("사용: devmaru-dev scaffold module|service <이름> [--stage NN] [--dry-run]")
+    kind, name = args
+    if not NAME_RX.match(name):
+        raise SystemExit("실패: 이름은 소문자·숫자·하이픈(2~31자, 소문자로 시작)이어야 합니다: " + name)
+    if has_module(kit, name):
+        raise SystemExit("실패: modules.list 에 이미 있는 이름입니다: " + name)
+    ml = os.path.join(kit, "config", "modules.list")
+    if kind == "module":
+        if stage is None:   # 90(verify) 앞의 가장 큰 번호 + 1
+            nums = [int(m.group(1)) for f in os.listdir(os.path.join(kit, "stages")) for m in [re.match(r"(\d\d)-", f)] if m and int(m.group(1)) < 90]
+            stage = "%02d" % (max(nums) + 1 if nums else 59)
+        if not re.match(r"^\d\d$", stage):
+            raise SystemExit("실패: --stage 는 두 자리 숫자")
+        write_new(os.path.join(kit, "stages", "%s-%s.sh" % (stage, name)), STAGE_TMPL.format(name=name), dry, 0o755)
+        write_new(os.path.join(kit, "tests", "%s_test.sh" % name.replace("-", "_")), TEST_TMPL.format(name=name, stage=stage), dry, 0o755)
+        append_line(ml, "%s|host|||0|0||TODO 설명" % name, dry)
+        print("남은 일(손으로): bin/devmaru-install 의 OPTIONAL 목록(33행 근처)과 모듈 설명 사전(452행 근처)에 «%s» 추가 · 렌더링되는 도구는 tree/host/ 에 · 문서(docs/)·README 표 · CHANGELOG" % name)
+    else:
+        write_new(os.path.join(kit, "tree", "compose", name, "compose.yml"), COMPOSE_TMPL.format(name=name), dry)
+        append_line(ml, "%s|compose|%s|%s|180|0||TODO 설명" % (name, name, name), dry)
+        append_line(os.path.join(kit, "PINS.list"), "%s|tree/compose/%s/compose.yml|image: \\S+:(\\S+)" % (name, name), dry)
+        print("남은 일(손으로): compose.yml 의 이미지·포트·볼륨 확정(접두어는 @@PFX@@ 토큰 유지) · bin/devmaru-install 의 OPTIONAL 목록(33행 근처)·모듈 설명 사전(452행 근처)·설치 끝 안내(149행 근처)에 «%s» 추가 · stages/30-config.sh(데이터 폴더·.env 생성) · 프록시가 필요하면 tree/caddy/modules/ 와 stages/50-caddy.sh · tree/host/sbin/@@PFX@@-doctor(has %s && ctr %s)·@@PFX@@-setup-check(LABELS·항목) · PINS.list 의 값은 `devmaru-dev pins` 로 확인 · 시험(tests/build_inputs_test.sh 가 compose 를 검사)·문서(docs/)·README 표·CHANGELOG" % (name, name, name))
+    return 0
+
+
+COMMANDS = {"check": cmd_check, "test": cmd_test, "scaffold": cmd_scaffold, "pins": cmd_pins}
+
+
+def main(argv):
+    root = os.path.dirname(HERE)
+    if len(argv) >= 2 and argv[0] == "--root":
+        root = os.path.abspath(argv[1]); argv = argv[2:]
+    if not argv or argv[0] in ("-h", "--help") or argv[0] not in COMMANDS:
+        print(__doc__); return 0 if argv and argv[0] in ("-h", "--help") else 2
+    return COMMANDS[argv[0]](paths(root), argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

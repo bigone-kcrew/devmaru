@@ -61,7 +61,7 @@ command -v docker >/dev/null 2>&1 || die "docker not found"
 [[ -r "$CONFIG" ]] || die "config not readable: $CONFIG"
 [[ -d "$RELEASES" ]] || die "release directory missing: $RELEASES"
 if [[ "$PLAN" -eq 0 ]]; then
-  [[ -f "$CHANGES_FILE" ]] || die "changes file missing: $CHANGES_FILE (이번 회차 변경 내용을 먼저 적어 둔다 — docs/GOLDEN.md)"
+  [[ -f "$CHANGES_FILE" ]] || die "changes file missing: $CHANGES_FILE (이번 회차 변경 내용을 먼저 적어 둔다 — 핀만 바뀐 회차면 sudo @@PFX@@-golden changes $VERSION · docs/GOLDEN.md)"
 fi
 
 RC_ID="$(docker image inspect "$RC_IMAGE" --format '{{.Id}}' 2>/dev/null || true)"

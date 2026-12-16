@@ -5,6 +5,8 @@
 > 아래 구성요소는 **설치할 때 각 업스트림에서 내려받으며**, 저장소와 릴리스 파일에 포함하지 않습니다.
 >
 > 각 구성요소는 해당 프로젝트의 라이선스를 따릅니다.
+>
+> 고정된 버전·커밋이 어디에 적혀 있는지는 [docs/PINS.md](docs/PINS.md) 를 보세요(값은 해당 파일이 정본이며, 아래 표의 숫자는 일부만 적었습니다).
 
 > ⚠️ **라이선스 열은 «기록» 기준입니다**
 >
@@ -18,12 +20,12 @@
 
 | 구성요소 | 고정 | 라이선스(기록) | 확인 |
 |---|---|---|---|
-| [ponytail](https://github.com/DietrichGebert/ponytail) (스킬) | 커밋 `7801d06` · sha256 | MIT | 대조 필요 |
+| [ponytail](https://github.com/DietrichGebert/ponytail) (스킬) | v5.4.0 · 커밋 `4b36f09` · sha256 | MIT | 대조 필요 |
 | [archify](https://github.com/tt-a1i/archify) (스킬) | v3.3.5 · sha256 | Apache-2.0(v3.3.0 부터 · 이전 MIT, 아카이브에 LICENSE-MIT 동봉) | 대조 필요 |
 | [effective-html](https://github.com/plannotator/effective-html) (스킬 8종) | 커밋 `5ce160a` | MIT | 대조 필요 |
 | [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (스킬 7종) | 커밋 `eceaaca` | MIT | 대조 필요 |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | v0.45.0 · sha256 | Apache-2.0 | 대조 필요 |
-| [superpowers](https://github.com/obra/superpowers) (플러그인) | v7.0.2 · 커밋 `22f0b46` | MIT | 대조 필요 |
+| [superpowers](https://github.com/obra/superpowers) (플러그인) | v7.1.0 · 커밋 `522986d` | MIT | 대조 필요 |
 
 ---
 
@@ -73,5 +75,5 @@
 
 ## 🔌 선택 외부 서비스
 
-ALIO · K-Startup 은 **별도 외부 서비스**이며 이 킷에 포함되지 않습니다.
-관리자가 `<접두어>-mcp-remote enable <이름>` 으로 켜는 **후보**로만 제공합니다.
+외부 공개 MCP 서비스는 **별도 외부 서비스**이며 이 킷에 포함되지 않습니다(킷의 후보 목록은 비어 있습니다).
+관리자가 후보 목록에 더한 뒤 `<접두어>-mcp-remote enable <이름>` 으로 켭니다.

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 보안 취약점
+    url: https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
+    about: 취약점은 공개 이슈로 올리지 말고 저장소 Security 탭의 «Report a vulnerability» 로 비공개 보고해 주세요.

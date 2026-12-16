@@ -16,6 +16,8 @@ domain_check(){ local gi old; gi=$(sed -n 's/^GOLDEN_IMAGE=//p' "$O/config/dev-c
   if [ "$gi" = "$IMG" ]; then echo "경고: 다시 빌드: sudo env GOLDEN_REBUILD=1 python3 $KIT/bin/devmaru-install --config /etc/$PFX/site.env --yes --only 60 → 그다음 sudo $PFX-member-update-all --check · sudo $PFX-member-update-all"
   else echo "경고: 승격한 이미지입니다 — sudo $PFX-golden rc 로 새로 빌드·검증하고 promote 한 뒤 sudo $PFX-member-update-all (docs/GOLDEN.md)"; fi; }
 echo "== Golden 이미지 빌드"
+# 1.13.0: 최소 버전·평가한 Paseo(releases/mins.conf) — 없을 때만 처음 값을 놓는다(운영자가 고친 값은 그대로)
+[ -e "$D/releases/mins.conf" ] || { [ -f "$D/releases/mins.conf.seed" ] && install -m 0644 "$D/releases/mins.conf.seed" "$D/releases/mins.conf" && echo "안내: $D/releases/mins.conf 를 처음 값으로 만들었습니다"; }
 if docker image inspect "$IMG" >/dev/null 2>&1 && [ "${GOLDEN_REBUILD:-0}" != 1 ]; then
   echo "안내: 이미 있음 — $IMG (다시 빌드하려면 GOLDEN_REBUILD=1)"; move_pointer; domain_check; echo "결과: 통과"; exit 0; fi
 echo "  > 1/2 업스트림 재료 내려받기(스킬·플러그인·agent-browser 등)"

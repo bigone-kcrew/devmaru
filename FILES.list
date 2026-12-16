@@ -1,0 +1,19 @@
+# 릴리스 tarball·공개 저장소 release.sh 에 담는 킷 최상위 항목(한 줄에 하나). make-kit.sh·make-repo.sh·release.sh 가 이 파일을 읽는다.
+# 바꾸면 기존 설치의 update 가 기대하는 레이아웃(VERSION·install.sh·CHANGELOG.md·tree/…)이 유지되는지 확인할 것.
+bin
+lib
+stages
+config
+docs
+windows
+tools
+tree
+install.sh
+install-mac.sh
+VERSION
+LICENSE
+README.md
+THIRD_PARTY.md
+AGENTS.md
+CLAUDE.md
+CHANGELOG.md
