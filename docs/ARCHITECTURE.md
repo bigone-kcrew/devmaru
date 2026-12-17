@@ -71,6 +71,7 @@ flowchart LR
 | 55 | **Cockpit**(선택) |
 | 56 | **SMB**(선택 모듈 `smb`) |
 | 57 | **크롤링·스캔 방어**(선택 모듈 `crawlguard`) — 설정·허용 목록, nft·Caddy 조각 적용(기본 monitor)([CRAWLGUARD](CRAWLGUARD.md)) |
+| 59 | **Obsidian 동기화**(선택 모듈 `obsidian`) — `vault-couchdb`(127.0.0.1:5985)·전용 네트워크 `<접두어>-vault-net`·init·H3 자체 점검. 호스트 이름 `vault.<도메인>`(HOST_LABELS `VAULT`), Caddy 조각 `caddy/modules/vault.caddy`(50 단계), vault.env 는 30 단계, 회원 데몬 `<접두어>-vault-<ID>`([OBSIDIAN](OBSIDIAN.md)) |
 | 58 | **AI 에이전트 계정**(선택 모듈 `agent`) — SSH 키 전용 계정·제한 sudo·감사 로그([AGENT](AGENT.md)) |
 | 60 | **Golden** — 업스트림 재료 다운로드(`golden/fetch-upstream.sh`, 버전 ·<br>커밋 · sha256 고정) → 이미지 빌드 |
 | 65 | **MCP 의존성** — 관리형 MCP 서버 `npm ci`(Golden 이미지로 실행) |

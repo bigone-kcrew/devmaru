@@ -146,7 +146,7 @@ r = http("GET", "/members", {"Cookie": sck, "X-Admin-Client-IP": "203.0.113.7", 
 chk("회원 목록 200·ID 링크·이메일은 목록에 없음(T7)", r["status"] == 200 and 'href="/member/alice"' in r["body"] and "alice@example.com" not in r["body"] and "이메일" not in r["body"] and "<th>상태</th>" in r["body"])
 chk("XSS: 회원 이름의 <script> 이스케이프", "<script>alert" not in r["body"] and "&lt;script&gt;alert(1)&lt;/script&gt;" in r["body"] and "<img src=x" not in r["body"])
 chk("세션 ID 가 도우미로 전달(웹이 판단하지 않음)", [c for c in CALLS if c["op"] == "member.list"][-1]["sid"] == SID and all(c["sid"] == SID for c in CALLS[-2:]))
-chk("None 값은 -", "<td>-</td>" in r["body"])
+chk("None 값은 -", '">-</td>' in r["body"] and "<td>-</td>" in re.sub(r' data-label="[^"]*"', "", r["body"]))
 csrf_s = get_csrf(r)
 r = http("GET", "/stepup", {"Cookie": sck}); chk("step-up 화면", r["status"] == 200 and 'name="code"' in r["body"] and "30초" in r["body"])
 chk("step-up 화면은 로그인과 같은 가운데 카드(.card 안에 제목·안내·폼, 폼에 narrow 없음)", re.search(r'<div class="card"><h1>재확인</h1>(?:(?!</div>).)*<form method="post" action="/stepup" autocomplete="off">', r["body"], re.S) is not None and 'class="narrow"' not in r["body"])
@@ -193,6 +193,10 @@ csps = {r["h"].get("content-security-policy", "") for r in ALL}
 chk("CSP default-src 'self'·frame-ancestors none, 모든 응답 동일", len(csps) == 1 and "default-src 'self'" in csps.copy().pop() and "frame-ancestors 'none'" in csps.copy().pop() and "unsafe-inline" not in csps.copy().pop())
 pages = [r["body"] for r in ALL if r["h"].get("content-type", "").startswith("text/html") and r["body"]]
 chk("인라인 스크립트·스타일·이벤트 속성 0건", pages and not any(re.search(r"<script(?![^>]*\bsrc=)|<style|<[^>]*\sstyle=|<[^>]*\son[a-z]+=", p) for p in pages))
+chk("1.14 파비콘(data: SVG)·theme-color 라이트/다크 2개·제목 «화면명 · 브랜드 관리», 모든 HTML", pages and all('<link rel="icon" href="data:image/svg+xml,' in p and p.count('name="theme-color"') == 2 and re.search(r"<title>[^<]+ · [^<]+ 관리</title>", p) for p in pages))
+chk("1.14 CSP 가 data: 이미지(파비콘)만 추가로 허용·script/style 은 self 뿐", "img-src 'self' data:" in csps.copy().pop() and "script-src 'self';" in csps.copy().pop() and "style-src 'self';" in csps.copy().pop())
+rm = http("GET", "/members", {"Cookie": sck, "X-Admin-Client-IP": "203.0.113.7", "X-Admin-Via": "lan"})["body"]
+chk("1.14 현재 메뉴 aria-current(서버 렌더)·표는 data-label 카드 표시", rm.count('aria-current="page"') == 1 and '<a href="/members" aria-current="page">회원</a>' in rm and 'class="scroll cards"' in rm and 'data-label="ID"' in rm)
 css, js = http("GET", "/static/admin.css"), http("GET", "/static/admin.js")
 chk("정적 파일 내장·형식", css["status"] == 200 and css["h"]["content-type"].startswith("text/css") and js["status"] == 200 and "javascript" in js["h"]["content-type"])
 cssx = css["body"].replace("url(/static/pretendard.woff2)", "")      # 같은 출처 글꼴 하나만 허용
@@ -265,6 +269,8 @@ chk("웹 프로세스 생존", proc.poll() is None)
 proc.terminate(); proc.wait(5); OUT.close(); ERR.close()
 logs = open(OUT.name).read() + open(ERR.name).read()
 bodies = "".join(r["body"] for r in ALL)
+_cssjs = css["body"] + js["body"] + "".join(pages)
+chk("1.14 화면·CSS·JS 에 특정 운영 환경 단어 0건(브랜드는 설치 값만)", not re.search("|".join(("kun" + "ion", "k-" + "union", "ai-" + "club", "AI " + "Club", "kstar" + "tup")), _cssjs, re.I))
 chk("로그에 비밀번호·코드·세션 ID·CSRF 0건", not any(x in logs for x in (PW, CODE, SC, SID, csrf0, "Traceback")))
 chk("화면에 비밀번호·코드·세션 ID 0건", not any(x in bodies for x in (PW, CODE, SC, SID)))
 chk("로그는 고정 문구뿐(줄 수 적음)", 0 < len(logs.splitlines()) < 400)

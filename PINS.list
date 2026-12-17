@@ -40,3 +40,8 @@ postgres/image|tree/compose/postgres/compose.yml|image: \S*postgres:(\S+)
 postgres/base|tree/images/postgres/Dockerfile|^ARG PG_BASE=(\S+)
 postgres/pgvector|tree/images/postgres/Dockerfile|^ARG PGVECTOR_REF=(\S+)
 postgres/pg_bigm|tree/images/postgres/Dockerfile|^ARG PG_BIGM_REF=(\S+)
+# --- obsidian 모듈(vault) — 이미지는 태그+digest 로 고정. 갱신 절차: docs/OBSIDIAN.md ---
+vault/couchdb|tree/host/libexec/@@PFX@@-vault/couchdb.compose.yml|image: couchdb:(\S+)
+vault/livesync-cli|tree/host/libexec/@@PFX@@-vault/vault-common.sh|:-ghcr\.io/vrtmrz/livesync-cli:([^}]+)\}
+vault/deno|tree/host/sbin/@@PFX@@-vault-setup-uri|:-denoland/deno:([^}]+)\}
+vault/livesync-generator|tree/host/sbin/@@PFX@@-vault-setup-uri|^GEN_SHA=([0-9a-f]{40})

@@ -47,6 +47,7 @@
 | `managed-mcp/remote-services.json`(켜 둔 외부 MCP 서비스 목록) | 1.13.0 부터 **유지**(이미 있으면 덮어쓰지 않음). 같은 폴더의 `remote-services.candidates.json`·도구는 킷 것으로 덮어씀 |
 | 킷에서 **삭제된** 옛 파일 | **서버에 남음** — 배포 동기화(rsync)에 `--delete` 가 없습니다. 쓰지 않는 옛 도구는 손으로 지우세요 |
 | Golden 이미지(단계 60) | 새 `GOLDEN_VERSION`(예: 1.4.0)의 이미지(`<접두어>-dev:<버전>`)가 없으면 **업데이트 중에 새로 빌드**합니다(수십 분·인터넷 필요, `golden` 모듈을 뺀 설치는 빌드 안 함). 포인터(`GOLDEN_IMAGE`)는 이전 킷 이미지를 가리킬 때만 새 버전으로 옮기고, 운영자가 `promote` 로 **더 높은 버전**을 올렸으면 그대로 둡니다. `releases/mins.conf` 는 없을 때만 만듭니다 |
+| 1.14.0 obsidian 모듈 | `MODULES` 에 없으면 **아무것도 바뀌지 않음**(도구·훅 파일만 추가, 회원 컨테이너 재생성·Golden 재빌드 없음, 폴더·컨테이너·Caddy 조각·타이머 없음). 켜기는 업데이트와 별도 — [OBSIDIAN](OBSIDIAN.md) |
 | 실행 중인 회원 컨테이너 | 바뀌지 않음 — `member-update-all`(또는 `golden update-all`) 필요 |
 
 `<접두어>-update` 는 받은 킷을 설치 때와 같은 고정 위치 `/opt/devmaru-kit`(접두어와 무관한 이름)에 두고 읽습니다(현재 버전 = `/opt/devmaru-kit/VERSION`). 그 폴더를 지우거나 옮기면 현재 버전을 `0.0.0` 으로 읽습니다.
@@ -61,6 +62,8 @@
 | 서비스 하나 | `service-update` 가 실패 시 자동 롤백. 수동: `<접두어>-rollback/<서비스>:<시각>` 이미지 태그와 `/var/backups/<접두어>/service-update/` 백업 |
 | n8n 3.x → 2.x | n8n 보호가 만든 `/var/backups/<접두어>/n8n-pre-…/` 백업에서 복원([N8N](N8N.md)) |
 | Golden | `sudo <접두어>-golden rollback`(마지막 승격 이전 포인터) |
+
+> ⚠ **`obsidian` 모듈을 켠 서버를 `obsidian` 모듈이 없는 버전(예: 1.13.0)으로 되돌릴 때**는 먼저 모듈을 끄세요: `site.env` 의 `MODULES` 에서 `obsidian` 을 빼고 설치기를 다시 실행(회원 데몬과 `vault-couchdb` 가 멈추고 Caddy 조각이 깔끔히 빠집니다). 그냥 `update --force` 로 되돌리면 옛 버전은 이 모듈을 몰라 vault 컨테이너가 계속 돌고 vault 호스트의 Caddy 조각이 사라집니다(데이터는 보존). 시험 VM 에서 확인한 동작입니다.
 
 ## 5. 사후 지원이 없을 때
 

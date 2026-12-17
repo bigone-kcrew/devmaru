@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.13.0 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.14.0 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.13.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.13.0) |
+| **릴리스** | [v1.14.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.14.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
@@ -58,6 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 | **자동화·파일** | n8n · SFTPGo(웹/SFTP 파일 서비스) |
 | **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 — Core 스킬과 켜 둔 도구 목록은 설치가 채웁니다(`<접두어>-portal-sync`). 선택 설치용 Catalog 스킬은 포함하지 않아 비어 있습니다 |
 | **크롤링·스캔 방어** | 선택 모듈 `crawlguard`(기본 꺼짐) — IP 별 연결 한도·자동 차단·AI 학습 크롤러 거절, 켜면 monitor(기록만)로 시작 ([설명](docs/CRAWLGUARD.md)) |
+| **Obsidian 노트 동기화** | 선택 모듈 `obsidian`(기본 꺼짐, 회원별 옵트인) — 폰·PC 의 Obsidian 과 `~/vault` 실시간 동기화(CouchDB + Self-hosted LiveSync, E2EE) ([설명](docs/OBSIDIAN.md)) |
 | **운영 도구** | `doctor` · `update` · restic 백업(선택, 정기 타이머는 기본 꺼짐) · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
 
 모든 서비스는 **선택**할 수 있습니다. (필수: PostgreSQL · Caddy · Golden · 포털)
@@ -306,7 +307,7 @@ flowchart TB
 | [접근 정책](docs/ACCESS.md) | workspace·공유 공간 읽기/쓰기 권한 |
 | [라이브 서버 이관](docs/MIGRATE-LIVE.md) | 큰 데이터를 두 서버가 켜진 채 rsync 로 옮기고 짧게 전환(IP 교체·함정 목록) |
 | [회원 안내 전달](docs/ONBOARDING.md) | 초기 비밀번호·Paseo QR 전달 채널 — 1회 열람 링크(새 설치 기본)·화면·메일·webhook·출력용 |
-| [메일](docs/MAIL.md) · [SMB](docs/SMB.md) · [n8n](docs/N8N.md) | 선택 모듈 안내 |
+| [메일](docs/MAIL.md) · [SMB](docs/SMB.md) · [n8n](docs/N8N.md) · [Obsidian](docs/OBSIDIAN.md) | 선택 모듈 안내 |
 | [AI 관리자](docs/ADMIN-AGENT.md) · [`AGENTS.md`](AGENTS.md) | Claude Code·Codex 로 설치·운영 |
 | [로드맵](docs/ROADMAP.md) · [변경 내역](CHANGELOG.md) | 앞으로의 계획 · 버전별 변경 |
 | [서드파티 목록](THIRD_PARTY.md) | 내려받아 쓰는 구성요소와 라이선스 |

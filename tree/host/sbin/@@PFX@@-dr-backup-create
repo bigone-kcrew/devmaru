@@ -9,6 +9,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 STAGE="$STAGE_BASE/$STAMP"
 
 cleanup() {
+  [ "${VSTOP:-0}" = 1 ] && docker start vault-couchdb >/dev/null 2>&1   # obsidian: 중지 복사 도중 중단돼도 CouchDB 를 되살린다
   rm -rf "$STAGE"
 }
 trap cleanup EXIT
@@ -193,6 +194,21 @@ install -d "$STAGE/n8n"
 
 pass "Let's Encrypt and n8n data staged"
 
+# ---- Obsidian vault(선택 모듈 obsidian, 1.14.0): 모듈을 켠 적 있는 서버만. CouchDB 데이터 디렉터리를 «중지 복사»(1차 rsync 는 실행 중, 2차는 정지 상태 — 정지는 보통 수 초)하고 레지스트리를 담는다.
+# 회원 비밀(CouchDB 비밀번호·E2EE 암호문·복구 코드 = /opt/@@PFX@@/config/vaults/)과 관리자 자격(env/vault.env)은 아래 config-extra·config 에서 같은 DR 로 들어간다 — 원본 운영 환경처럼 따로 보관하지 않는다(DR 암호 = 신뢰 경계, docs/OBSIDIAN.md).
+VD=/srv/@@PFX@@/services/vault/couchdb/data
+if [ -d "$VD" ]; then
+  install -d "$STAGE/vault"
+  [ -f /opt/@@PFX@@/config/vaults.json ] && cp -a /opt/@@PFX@@/config/vaults.json "$STAGE/vault/vaults.json"
+  rsync -a "$VD/" "$STAGE/vault/couchdb-data/"
+  if docker inspect vault-couchdb >/dev/null 2>&1; then VSTOP=1; docker stop vault-couchdb >/dev/null || fail "vault-couchdb stop failed"; fi
+  rsync -a --delete "$VD/" "$STAGE/vault/couchdb-data/" || fail "vault CouchDB data copy failed"
+  if [ "${VSTOP:-0}" = 1 ]; then docker start vault-couchdb >/dev/null && VSTOP=0 || fail "vault-couchdb start failed (sudo docker start vault-couchdb)"; fi
+  pass "obsidian vault CouchDB data staged (중지 복사)"
+else
+  echo "SKIP: obsidian 모듈을 켠 적이 없어 건너뜀"
+fi
+
 echo
 echo '[7a/8] EXTRA STATE (2026-11-04)'
 
@@ -215,9 +231,9 @@ have_container() { docker inspect "$1" >/dev/null 2>&1; }
 
 # ---- config-extra: DR 이 빠뜨리던 설정·토큰·회원 메타 (restic 은 암호화되어 있다)
 install -d "$STAGE/config-extra"
-for d in mcp-tokens members memory agent-defaults; do
+for d in mcp-tokens members memory agent-defaults vaults; do
   if [ -d "/opt/@@PFX@@/config/$d" ]; then
-    rsync -a --exclude='*.bak*' --exclude='*.pre-*' \
+    rsync -a --exclude='*.bak*' --exclude='*.pre-*' --exclude='uri-pass.keep' \
       "/opt/@@PFX@@/config/$d/" "$STAGE/config-extra/$d/"
   fi
 done

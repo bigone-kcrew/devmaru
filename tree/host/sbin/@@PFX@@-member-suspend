@@ -17,6 +17,7 @@ DOCKER, USERMOD, LOGINCTL, PKILL = "/usr/bin/docker", "/usr/sbin/usermod", "/usr
 CURL, SMBPASSWD, PDBEDIT, SYSTEMCTL = "/usr/bin/curl", "/usr/bin/smbpasswd", "/usr/bin/pdbedit", "/usr/bin/systemctl"
 FLOCK, GETENT, ID_BIN = "/usr/bin/flock", "/usr/bin/getent", "/usr/bin/id"
 PASEO_CADDY, SITE_CADDY, APP_SYNC = "/usr/local/sbin/@@PFX@@-paseo-caddy", "/usr/local/sbin/@@PFX@@-site-caddy", "/usr/local/sbin/@@PFX@@-app-sync"
+VAULT_ADMIN, VAULT_REGISTRY = "/usr/local/sbin/@@PFX@@-vault-admin", "/opt/@@PFX@@/config/vaults.json"   # obsidian 모듈(1.14.0)
 MEMBER_LINK = "/usr/local/sbin/@@PFX@@-member-link"
 MEMBER_PASSWORD = "/usr/local/sbin/@@PFX@@-member-password"
 STATE_DIR, META_DIR, ENV_FILE = "/var/lib/@@PFX@@/admin/members", "/opt/@@PFX@@/config/members", "/opt/@@PFX@@/config/dev-container.env"
@@ -165,13 +166,21 @@ def app_rows():
     return [f for f in (l.split() for l in out.splitlines()) if len(f) >= 3 and APP_RE.fullmatch(f[0])]
 
 
+def cap_vault(id_):      # obsidian 모듈(1.14.0): 레지스트리에 있고 보관(retired)이 아니면 {"enabled": 동기화 데몬 사용 여부}
+    if not tool(VAULT_ADMIN) or not os.path.exists(VAULT_REGISTRY): return None
+    try: ent = next((e for e in json.load(open(VAULT_REGISTRY, encoding="utf-8")) if e.get("id") == id_), None)
+    except (OSError, ValueError): raise Fail("vault 레지스트리를 읽을 수 없습니다")
+    if not ent or ent.get("retired"): return None
+    return {"enabled": bool(ent.get("enabled"))}
+
+
 def cap_apps(id_):
     if not tool(APP_SYNC): return None
     return [f[0] for f in app_rows() if f[1] == id_ and f[2] == "active"]
 
 
 CAPS = {"account": cap_account, "container": cap_container, "sftpgo": cap_sftpgo, "samba": cap_samba, "db": cap_db,
-        "rootless": cap_rootless, "paseo": cap_paseo, "site": cap_site, "apps": cap_apps}
+        "vault": cap_vault, "rootless": cap_rootless, "paseo": cap_paseo, "site": cap_site, "apps": cap_apps}
 
 
 def getprev(st, name):
@@ -206,6 +215,13 @@ def s_container(st):
     if c is None: return "skip", "컨테이너 없음"
     if not c: return "skip", "원래 꺼져 있음"
     sh([DOCKER, "stop", "dev-" + st["id"]]); return "ok", ""
+
+
+def s_vault(st):      # obsidian 모듈(1.14.0)
+    p = getprev(st, "vault")
+    if p is None: return "skip", "vault 없음"
+    if not p["enabled"]: return "skip", "원래 꺼져 있음"
+    sh([VAULT_ADMIN, "disable", st["id"]]); return "ok", ""
 
 
 def s_sftpgo(st):
@@ -277,7 +293,7 @@ def s_links(st):
     sh([MEMBER_LINK, "revoke", st["id"], "--quiet"]); return "ok", ""
 
 
-SUSPEND = [("marker", s_marker), ("account", s_account), ("sessions", s_sessions), ("container", s_container), ("sftpgo", s_sftpgo),
+SUSPEND = [("marker", s_marker), ("account", s_account), ("sessions", s_sessions), ("container", s_container), ("vault", s_vault), ("sftpgo", s_sftpgo),
            ("samba", s_samba), ("db", s_db), ("rootless", s_rootless), ("paseo", s_paseo), ("site", s_site), ("apps", s_apps), ("links", s_links)]
 
 
@@ -285,6 +301,12 @@ SUSPEND = [("marker", s_marker), ("account", s_account), ("sessions", s_sessions
 def r_container(st):
     if st["prev"].get("container") is not True: return "skip", "원래 꺼져 있었거나 없음"
     sh([DOCKER, "start", "dev-" + st["id"]]); return "ok", ""
+
+
+def r_vault(st):      # obsidian 모듈(1.14.0): 정지 전에 켜져 있던 것만 켠다
+    p = st["prev"].get("vault")
+    if not p or not p["enabled"]: return "skip", "원래 꺼져 있었거나 없음"
+    sh([VAULT_ADMIN, "enable", st["id"]]); return "ok", ""
 
 
 def r_sftpgo(st):
@@ -359,7 +381,7 @@ def r_marker(st):
     return "ok", ""
 
 
-RESUME = [("container", r_container), ("sftpgo", r_sftpgo), ("samba", r_samba), ("db", r_db), ("rootless", r_rootless),
+RESUME = [("container", r_container), ("vault", r_vault), ("sftpgo", r_sftpgo), ("samba", r_samba), ("db", r_db), ("rootless", r_rootless),
           ("paseo", r_paseo), ("site", r_site), ("apps", r_apps), ("account", r_account), ("links", r_links), ("marker", r_marker)]
 
 

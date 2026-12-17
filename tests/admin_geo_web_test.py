@@ -297,7 +297,7 @@ chk("⑬ 모드 변경 폼 2열(wide2): 왼쪽 모드 라디오·오른쪽 국�
 chk("⑬ 한계 문구에 «한계·범위 한계» 중복 없음", "한계·범위</b> 한계" not in g["body"] and "한계·범위</b> 국가 판정" in g["body"])
 chk("⑬ world: 선택된 국가 없음 · 합계 한 줄", "선택된 국가 없음" in g["body"] and "합계 123개 구간" in g["body"])
 put_state(mode="kr+", extra=["JP"]); g2 = http("GET", "/geo", {"Cookie": CK}); put_state()
-chk("⑬ kr+: 선택 국가(KR·JP)별 대역 수 표, 미선택(US)은 없음", all(t in g2["body"] for t in ('<td class="mono">JP</td><td>2</td><td>1</td>', '<td class="mono">KR</td><td>3</td><td>1</td>', "합계 123개 구간")) and '>US</td>' not in g2["body"])
+chk("⑬ kr+: 선택 국가(KR·JP)별 대역 수 표, 미선택(US)은 없음", all(t in re.sub(r' data-label="[^"]*"', "", g2["body"]) for t in ('<td class="mono">JP</td><td>2</td><td>1</td>', '<td class="mono">KR</td><td>3</td><td>1</td>', "합계 123개 구간")) and '>US</td>' not in g2["body"])
 chk("⑪ 인라인 스크립트·핸들러·style 없음", not re.search(r"<script(?![^>]*\bsrc=)", g["body"]) and not re.search(r"\son[a-z]+=", g["body"]) and " style=" not in g["body"])
 anon = http("GET", "/geo"); chk("⑪ 로그인 없이 /geo → 로그인으로", anon["status"] == 303 and anon["h"].get("location") == "/login")
 chk("⑪ GET 으로 변경 불가(405)", all(http("GET", p_, {"Cookie": CK})["status"] == 405 for p_ in ("/geo/plan", "/geo/set", "/geo/list", "/geo/refresh")))

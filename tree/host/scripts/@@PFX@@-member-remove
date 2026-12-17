@@ -82,6 +82,11 @@ if [[ -f "/etc/caddy/members.d/${USERNAME}.caddy" ]]; then
 fi
 
 # 멤버 PostgreSQL 보관(90일 뒤 덤프 후 정리): role 을 잠그고 보관 표시를 남긴다. 실패해도 삭제는 계속한다.
+# Obsidian vault 보관(선택 모듈 obsidian): 데몬 정지·접근 차단(DB·폴더·비밀은 보관, 지우지 않음). 레지스트리에 항목이 있을 때만. 실패해도 삭제는 계속한다.
+if [[ -x /usr/local/sbin/@@PFX@@-vault-admin ]] \
+   && python3 -I -c 'import json,sys; sys.exit(0 if any(e.get("id")==sys.argv[2] for e in json.load(open(sys.argv[1]))) else 1)' /opt/@@PFX@@/config/vaults.json "$USERNAME" 2>/dev/null; then
+  /usr/local/sbin/@@PFX@@-vault-admin retire "$USERNAME" || echo "WARNING: vault retire failed (run: sudo @@PFX@@-vault-admin retire $USERNAME)"
+fi
 if [[ -x /usr/local/sbin/@@PFX@@-db-retire ]]; then
   /usr/local/sbin/@@PFX@@-db-retire "$USERNAME" || echo "WARNING: PostgreSQL retire failed (run: sudo @@PFX@@-db-retire $USERNAME)"
 fi

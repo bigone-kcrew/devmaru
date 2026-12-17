@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# 사용: LIVESYNC_HOST/USER/PASS/DB (env) @@PFX@@-vault-setup-uri <id> --out <dir> [--no-e2ee] [--recovery-code-env]
+# 기본 = 변형 (b): E2EE 켬(공식 산출 그대로, 난독화는 공식 기본)+pathNormalizationVersion=1. --no-e2ee = 변형 (a): E2EE·경로난독화 끔(보조).
+# 공식 생성기를 일회용 Deno 컨테이너에서 실행. 산출: <dir>/{uri,uri-pass,recovery,uri-until}  (uri-until = 최종 URI 의 실제 usableUntil: ms epoch 또는 none)
+# 보안 검토 H2: ① 의존성은 «비밀 없는» 1단계(네트워크 있음, deno cache --frozen + 고정 setup-uri/deno.lock, 호출자 uid)에서만 내려받아 캐시에 둔다.
+#   ② 비밀이 든 2단계는 --network none·--user 65534·읽기 전용 루트·캡 전부 제거·--cached-only --frozen 으로 돌고, 비밀은 환경변수·인자·파일이 아니라 stdin 으로만 넣는다.
+#   (docker 그룹 = root 동등이므로 이 격리는 «원격 npm 코드가 비밀을 밖으로 못 보내게» 하는 것이 목적이다.) 2단계에서 DB 접속은 하지 않는다(생성만).
+set -euo pipefail
+DENO_IMAGE=${DENO_IMAGE:-denoland/deno:2.5.6@sha256:3ea71953ff50e3ff15c377ead1a8521f624e2f43d27713675a8bed7b33f166aa}
+GEN_SHA=6258b54b765d6f1c933d45c762b7b85de79e2b22   # obsidian-livesync main (생성기 마지막 변경 b35ac63)
+LIB_DIR=${LIB_DIR:-/usr/local/libexec/@@PFX@@-vault}
+declare -A H=([generate_setup_uri.ts]=2d01e896296b84fdd55db1ec8c23302035c1d561020e3e41adb13d36d6ff01f9
+              [livesync-commonlib.ts]=85e2eb57d0b1032c0520fed40c285e57f5e30eb0f1b4bbd0a5d87a6f7d10d7da)
+id=${1:?id}; shift; out=; e2ee=1
+while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift 2;; --no-e2ee) e2ee=0; shift;; *) echo "알 수 없는 인자: $1" >&2; exit 2;; esac; done
+[ -n "$out" ] || { echo "--out 필요" >&2; exit 2; }
+[[ $id =~ ^[a-z0-9_-]+$ ]] || { echo "id 형식 오류" >&2; exit 2; }
+for v in LIVESYNC_HOST LIVESYNC_USER LIVESYNC_PASS LIVESYNC_DB; do [ -n "${!v:-}" ] || { echo "$v 필요" >&2; exit 2; }; done
+mkdir -p "$LIB_DIR" "$out"; chmod 700 "$out"
+for f in "${!H[@]}"; do
+  [ -f "$LIB_DIR/$f" ] || curl -fsS -o "$LIB_DIR/$f" "https://raw.githubusercontent.com/vrtmrz/obsidian-livesync/$GEN_SHA/utils/setup/$f"
+  [ "$(sha256sum "$LIB_DIR/$f" | cut -d' ' -f1)" = "${H[$f]}" ] || { echo "해시 불일치: $f" >&2; exit 1; }
+done
+SRC=$(dirname "$(readlink -f "$0")")/../setup-uri
+cp "$SRC/gen.ts" "$LIB_DIR/gen.ts" 2>/dev/null || [ -f "$LIB_DIR/gen.ts" ] || { echo "gen.ts 없음" >&2; exit 1; }
+cp "$SRC/deno.lock" "$LIB_DIR/deno.lock" 2>/dev/null || [ -f "$LIB_DIR/deno.lock" ] || { echo "deno.lock 없음" >&2; exit 1; }
+CACHE=$LIB_DIR/deno-cache; mkdir -p "$CACHE"
+chmod a+rx "$LIB_DIR" "$CACHE"; chmod a+r "$LIB_DIR"/*.ts "$LIB_DIR/deno.lock"   # 2단계는 uid 65534 로 읽는다
+SAFE=(--rm --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 256 -e DENO_DIR=/cache)
+# 1단계(비밀 없음): 고정 lock 으로만 의존성 캐시. 환경에 비밀이 없는 컨테이너(-e 없음)이므로 호출자 환경은 넘어가지 않는다.
+docker run "${SAFE[@]}" --user "$(id -u):$(id -g)" -v "$LIB_DIR:/gen:ro" -v "$CACHE:/cache" "$DENO_IMAGE" \
+  cache --frozen --lock=/gen/deno.lock /gen/gen.ts >/dev/null 2>&1 || { echo "의존성 캐시 실패(deno.lock 불일치 또는 네트워크)" >&2; exit 1; }
+chmod -R a+rX "$CACHE"
+# 2단계(비밀 있음): 네트워크 없음. 입력은 stdin 의 KEY=VALUE 줄.
+passphrase=${LIVESYNC_PASSPHRASE:-$(head -c24 /dev/urandom | base64 | tr '+/' '-_' | tr -d =)}
+res=$({
+  for v in LIVESYNC_HOST LIVESYNC_USER LIVESYNC_PASS LIVESYNC_DB uri_mode id_recovery_code; do [ -z "${!v:-}" ] || printf '%s=%s\n' "$v" "${!v}"; done
+  printf 'LIVESYNC_PASSPHRASE=%s\n' "$passphrase"
+  [ "$e2ee" = 1 ] || printf 'ENCRYPT=false\n'
+} | docker run -i "${SAFE[@]}" --network none --user 65534 --read-only --tmpfs /tmp \
+  -v "$LIB_DIR:/gen:ro" -v "$CACHE:/cache:ro" "$DENO_IMAGE" \
+  run --cached-only --frozen --lock=/gen/deno.lock --allow-env --allow-read=/gen,/cache /gen/gen.ts)
+umask 077
+while IFS= read -r line; do
+  case ${line%%=*} in uri|uri-pass|recovery|usable-until) printf '%s\n' "${line#*=}" > "$out/${line%%=*}";; esac
+done <<<"$res"
+[ -f "$out/usable-until" ] && mv -f "$out/usable-until" "$out/uri-until"
+[ -s "$out/uri" ] || { echo "생성 실패(uri 없음)" >&2; exit 1; }
+echo "generated e2ee=$e2ee files=$out/{uri,uri-pass,recovery}"

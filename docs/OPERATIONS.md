@@ -377,6 +377,9 @@ sudo <접두어>-help            # 관리 명령 요약
 ### 선택 모듈: 크롤링·스캔 방어 `crawlguard`
 스캐너·과도한 크롤링을 막는 선택 모듈(기본 꺼짐). 켜면 **monitor(기록만)** 로 시작하고 72시간 뒤 사람이 `sudo <접두어>-crawlguard mode enforce` 로 올립니다. 켜기·끄기·한도·면제·주의점: [CRAWLGUARD.md](CRAWLGUARD.md).
 
+### 선택 모듈: Obsidian 노트 동기화 `obsidian`
+회원 폰·PC 의 Obsidian 과 `~/vault` 를 동기화하는 선택 모듈(기본 꺼짐, 회원별 옵트인). 명령: `<접두어>-member-vault-setup <ID>` → `<접두어>-member-recreate-one <ID>` → `<접두어>-vault-admin enable <ID>` → `<접두어>-vault-deliver <ID>`, 운영 `vault-admin status|disable|conflicts|rotate|rotate-credentials|retire|purge|pass-show|pass-clear`, 정리 `<접두어>-vault-compact`(타이머는 수동으로 켬). 끄기는 **정지만**(데이터 보존). 켜기·끄기·전달·**복원 런북(resync 포함)**·안내 페이지 `/open`·URI 암호문 임시 보관·E2EE 암호문이 DR 에 같이 들어가는 점은 [OBSIDIAN](OBSIDIAN.md).
+
 ### 호스트 uid 1000 이 회원일 때 `<접두어>-uid-move`
 파일 서비스(SFTPGo)는 uid 1000 으로 돌기 때문에 호스트 uid 1000 이 회원이면 그 회원이 전원 데이터에 접근합니다(`doctor` 가 경고).
 1. `sudo <접두어>-uid-move plan [<회원ID>]` — 대상·새 uid 후보·트리별 바꿀 파일 수·프로세스(컨테이너 밖 포함)·컨테이너 상태·최근 백업(읽기 전용).

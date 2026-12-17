@@ -30,7 +30,7 @@ QUESTIONS = [  # (키, 설명, 기본값 함수)
     ("TZ", "시간대", lambda v: default_tz()),
 ]
 OPTIONAL_VARS = {"N8N_WORKFLOWS": "none", "WORKSPACE_OTHERS": "none", "SHARED_DEFAULT": "rw", "GOLDEN_VOICE": "0", "GOLDEN_OFFICE": "1", "TLS_MODE": "acme", "SSH_PORT": "22", "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "ADMIN_LOCAL_PORT": "8444", "ADMIN_LAN_ADDR": "", "ADMIN_RETENTION_DAYS": "7", "ADMIN_ARCHIVE_KEEP_DAYS": "30", "ADMIN_AUTO_DELETE": "0"}   # 설정 파일에서만 바꾸는 옵션(음성 모델 포함·사무 문서 도구 제외·인증서 방식 internal)
-OPTIONAL = ["n8n", "files", "kordoc", "markitdown", "crawl4ai", "ollama", "uptime-kuma", "cockpit", "backup", "mail", "smb", "agent", "admin", "crawlguard"]
+OPTIONAL = ["n8n", "files", "kordoc", "markitdown", "crawl4ai", "ollama", "uptime-kuma", "cockpit", "backup", "mail", "smb", "agent", "admin", "crawlguard", "obsidian"]
 DEPS = {"smb": ["files"]}   # 선택하면 같이 켜지는 모듈(mail 은 n8n 불필요 — MAIL_MODE=n8n 일 때만 n8n 이 같이 켜진다)
 MAIL_KEYS = ["MAIL_MODE", "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_SECURITY", "MAIL_SMTP_USER", "MAIL_FROM", "MAIL_SMTP_VERIFY", "MAIL_TEST_SEND", "MAIL_LINK_ONLY", "MAIL_PASEO", "MAIL_SHOW_SSH"]   # 비밀 아님(site.env 에 기록). 비밀번호는 /etc/<접두어>/secrets/
 ETC = "/etc"   # 시험이 바꿀 수 있게 상수로 둔다
@@ -38,12 +38,13 @@ ONBOARD_CHANNELS = ["screen", "smtp", "n8n", "link", "webhook", "print"]   # 회
 WEBHOOK_FORMATS = ["generic", "slack", "discord", "telegram"]
 ONBOARD_KEYS = ["ONBOARD_CHANNELS", "ONBOARD_LINK_TTL_HOURS", "ONBOARD_LINK_PORT", "ONBOARD_WEBHOOK_FORMAT", "ONBOARD_WEBHOOK_URL_FILE", "ONBOARD_WEBHOOK_TELEGRAM_FILE", "ONBOARD_WEBHOOK_ALLOW_HTTP", "ONBOARD_WEBHOOK_INCLUDE_LINK", "INITIAL_PASSWORD_DAYS", "RESET_PASSWORD_HOURS", "ADMIN_USERS", "MEMBER_SECRET_KEEP"]   # 비밀 아님(경로만). 주소·토큰은 /etc/<접두어>/secrets/
 ADMIN_KEYS = ["ADMIN_WEB_PORT", "ADMIN_LOCAL_PORT", "ADMIN_LAN_ADDR", "ADMIN_WEB_CIDRS", "OPS_CIDRS", "ADMIN_RETENTION_DAYS", "ADMIN_ARCHIVE_KEEP_DAYS", "ADMIN_AUTO_DELETE"]   # 웹 관리 화면(admin 모듈) 설정 — 비밀 아님
+VAULT_KEYS = ["VAULT_AUTO_PROVISION"]   # obsidian 모듈: 새 회원에게 vault 자동 발급(1 이면 켬, 없으면 0) — 비밀 아님. 모듈을 켜지 않은 서버의 site.env 에는 쓰이지 않는다
 CHANNEL_KEYS = ["UPDATE_CHANNEL", "CHANNEL_URL", "CHANNEL_PUBKEYS"]   # 검증된 latest 채널(1.12.0) — 비밀 아님(주소·공개키 파일 경로). 이름의 _URL·KEY 때문에 «비밀 키» 규칙에 걸리므로 목록에 있어야 업데이트 때 남는다
 DEFAULT_OPTIONAL = "n8n files kordoc markitdown crawl4ai backup"
 CORE = ["postgres", "caddy", "golden", "portal"]
 
 STAGE_TITLES = {"00": "사전 점검", "10": "패키지 설치", "20": "파일 배포·네트워크", "30": "설정·비밀 생성", "40": "서비스 기동", "45": "파일 서비스 연동", "47": "API 카탈로그", "48": "n8n 워크플로 템플릿",
-                "50": "웹 서버(Caddy) 설정", "52": "메일 자동 발송 연동", "53": "회원 안내 전달 채널", "54": "웹 관리 화면", "55": "Cockpit 설정", "56": "SMB(QUIC) 설정", "57": "크롤링 방어(선택)", "58": "AI 에이전트 계정", "60": "Golden 이미지 빌드", "65": "관리형 MCP 의존성", "70": "포털 배치", "80": "백업 준비", "85": "주기 작업 켜기", "90": "최종 점검"}
+                "50": "웹 서버(Caddy) 설정", "52": "메일 자동 발송 연동", "53": "회원 안내 전달 채널", "54": "웹 관리 화면", "55": "Cockpit 설정", "56": "SMB(QUIC) 설정", "57": "크롤링 방어(선택)", "59": "Obsidian 동기화(선택)", "58": "AI 에이전트 계정", "60": "Golden 이미지 빌드", "65": "관리형 MCP 의존성", "70": "포털 배치", "80": "백업 준비", "85": "주기 작업 켜기", "90": "최종 점검"}
 def title(s): return STAGE_TITLES.get(s[:2], s)
 
 def default_ssh_port():
@@ -163,6 +164,7 @@ def checklist(v):
         L.append(("SMB(네트워크 드라이브)", f"DNS 에 {h('SMB')} 가 이 서버를 가리켜야 하고 방화벽에서 전송 포트({tr})를 열어야 합니다 · Windows 11 24H2 이상에서 \\\\{h('SMB')}\\<회원ID> · 자체 서명 인증서(TLS_MODE=internal)면 /srv/{pfx}/samba/tls/cert.pem 을 클라이언트의 «신뢰할 수 있는 루트»에 등록 · 실제 Windows 접속은 설치기가 시험하지 못했습니다 (docs/SMB.md)"))
     if "agent" in mods: L.append(("AI 에이전트", f"계정 {pfx}-agent 는 키가 없어 로그인할 수 없습니다 — sudo {pfx}-agent-key add <공개키 파일> 로 등록 · 기록 sudo {pfx}-agent-audit · docs/AGENT.md"))
     if "crawlguard" in mods: L.append(("크롤링 방어", f"지금은 monitor(기록만, 아무것도 막지 않음)입니다 — 상태 sudo {pfx}-crawlguard status · 기록 /var/lib/{pfx}/crawlguard/judge.jsonl · 72시간 이상 지켜본 뒤 sudo {pfx}-crawlguard mode enforce · docs/CRAWLGUARD.md"))
+    if "obsidian" in mods: L.append(("Obsidian 동기화", f"https://{h('VAULT')}/ (DNS 에 {h('VAULT')} 가 이 서버를 가리켜야 함) — 회원 연결은 회원별로 직접: sudo {pfx}-member-vault-setup <ID> → sudo {pfx}-member-recreate-one <ID> → sudo {pfx}-vault-admin enable <ID> → sudo {pfx}-vault-deliver <ID> · 관리자 자격·E2EE 암호문은 {O}/config/env/vault.env · {O}/config/vaults/ — DR 백업에 들어갑니다 · docs/OBSIDIAN.md"))
     if "backup" in mods:
         try: _bt = subprocess.run(["systemctl", "is-enabled", "--quiet", f"{pfx}-backup-weekly.timer"], capture_output=True, timeout=5).returncode == 0   # 1.9.4: 켜져 있으면 «꺼져 있다» 고 하지 않는다
         except (OSError, subprocess.SubprocessError): _bt = False
@@ -326,7 +328,7 @@ def site_extra_lines(site, known):
 
 def write_site(v, site):
     os.makedirs(os.path.dirname(site), exist_ok=True)
-    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS + CHANNEL_KEYS
+    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS + VAULT_KEYS + CHANNEL_KEYS
     extra = site_extra_lines(site, set(keys))   # 쓰기 전에 읽는다(open(..., "w") 가 비우기 전에)
     with open(site, "w") as f:
         f.write(f"# {v['BRAND']} 설치 설정 — devmaru-install 이 만들었다. 비밀은 여기 없다.\n")
@@ -453,7 +455,8 @@ MODULE_INFO = {
     "mail": ("메일 자동 발송(SMTP 직접 — n8n 불필요, 회원 등록 때 초기 비밀번호·Paseo QR)", False), "smb": ("SMB over QUIC 네트워크 드라이브(files 필요)", False),
     "admin": ("웹 관리 화면(admin.<도메인> · 리눅스 비밀번호 + TOTP, 설치 뒤 sudo <접두어>-admin-setup totp-enroll)", False),
     "agent": ("AI 에이전트 전용 계정(SSH 키 전용·읽기성 명령만 sudo·감사 로그)", False),
-    "crawlguard": ("크롤링·스캔 방어(nft 한도·자동 차단·robots) — 켜면 monitor(기록만), 72시간 뒤 enforce 는 직접", False)}
+    "crawlguard": ("크롤링·스캔 방어(nft 한도·자동 차단·robots) — 켜면 monitor(기록만), 72시간 뒤 enforce 는 직접", False),
+    "obsidian": ("Obsidian 노트 동기화(CouchDB + Self-hosted LiveSync, vault.<도메인>) — 회원별로 따로 켬, 기본 꺼짐", False)}
 
 class Run:
     def __init__(self): self.events = []; self.cv = threading.Condition(); self.state = "idle"; self.thread = None

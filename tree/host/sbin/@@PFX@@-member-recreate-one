@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# @@PFX@@-member-recreate-one <id> [--skip-busy] [--check]   (root)
+# 회원 1명의 dev 컨테이너만 지우고 Golden 이미지로 다시 만든다 — @@PFX@@-dev-container-create(~/vault 바인드 마운트 — /srv/@@PFX@@/vaults 가 있을 때)를
+# 그 회원에게만 적용하려는 용도. 절차·순서·명령은 @@PFX@@-member-update-all 의 회원 1명 블록과 같다([0/5]~[5/5]).
+#   --check      아무것도 바꾸지 않고(락·스냅샷도 없음) 현재 마운트와 새 컨테이너가 받을 vault 마운트를 비교해 출력
+#   --skip-busy  update-all 과 같은 표기. 작업 중(tmux 세션 있음)이면 건드리지 않고 종료 코드 3.
+#                (플래그 없이 실행해도 작업 중이면 똑같이 거부한다 — 작업 중인 회원을 끊는 경로는 만들지 않았다.)
+# 종료 코드: 0 성공/check 완료 · 1 실패 · 2 사용법·알 수 없는 id·컨테이너 없음 · 3 작업 중 · 75 정비 락 사용 중
+# 안전: docker rm 은 dev-<id> 하나에만. 지우기 전에 docker inspect JSON 을 /var/lib/@@PFX@@/member-recreate/<id>-<TS>.json(0600) 로 저장.
+#       실패하면 수동 복구 명령을 출력하고 다른 회원은 건드리지 않은 채 비0 으로 끝난다.
+# 시험용 환경 변수(RECREATE_*)는 root 에서는 VAULT_TEST_MODE=1 없이 거부한다.
+set -uo pipefail
+CONFIG_FILE=${RECREATE_CONFIG:-/opt/@@PFX@@/config/dev-container.env}
+SCRIPTS=${RECREATE_SCRIPTS:-/opt/@@PFX@@/scripts}
+MEMBERS_DIR=${RECREATE_MEMBERS_DIR:-/opt/@@PFX@@/config/members}
+CADDY_SYNC=${RECREATE_CADDY_SYNC:-/usr/local/sbin/@@PFX@@-paseo-caddy-sync}
+SNAP_DIR=${RECREATE_SNAP_DIR:-/var/lib/@@PFX@@/member-recreate}
+VAULT_BASE=${VAULT_BASE:-/srv/@@PFX@@/vaults}
+HOME_BASE=${RECREATE_HOME_BASE:-/home}
+CONTAINER_CREATE=$SCRIPTS/@@PFX@@-dev-container-create
+USAGE="Usage: @@PFX@@-member-recreate-one <id> [--skip-busy] [--check]"
+
+ID=""; CHECK=0; SKIP_BUSY=0
+for a in "$@"; do
+  case $a in
+    --check) CHECK=1;; --skip-busy) SKIP_BUSY=1;;
+    -*) echo "$USAGE" >&2; exit 2;;
+    *) [[ -z $ID ]] || { echo "ERROR: id 는 하나만 받는다(한 번에 1명)" >&2; echo "$USAGE" >&2; exit 2; }; ID=$a;;
+  esac
+done
+[[ -n $ID ]] || { echo "$USAGE" >&2; exit 2; }
+[[ $ID =~ ^[a-z][a-z0-9_-]{1,31}$ ]] || { echo "ERROR: invalid id: $ID" >&2; exit 2; }
+
+if [[ $EUID -eq 0 && ${VAULT_TEST_MODE:-} != 1 ]] && compgen -e | grep -q '^RECREATE_\|^VAULT_BASE$'; then
+  echo "ERROR: root 에서는 시험용 환경 변수를 쓸 수 없음(VAULT_TEST_MODE=1 필요)" >&2; exit 1
+fi
+if [[ $EUID -ne 0 && ${VAULT_TEST_MODE:-} != 1 ]]; then
+  echo "ERROR: run as root: sudo @@PFX@@-member-recreate-one <id> [--skip-busy] [--check]" >&2; exit 1
+fi
+
+C="dev-$ID"; TS=$(date +%Y%m%d-%H%M%S); SNAP="$SNAP_DIR/$ID-$TS.json"
+# 정비 락(update-all 과 같은 라이브러리·같은 방식). 읽기 전용 --check 는 잡지 않는다.
+if (( ! CHECK )) && [[ -r $SCRIPTS/@@PFX@@-maint-lib.sh ]]; then . "$SCRIPTS/@@PFX@@-maint-lib.sh"; maint_lock member-recreate-one; fi
+
+[[ -r $CONFIG_FILE ]] || { echo "ERROR: config file not found or unreadable: $CONFIG_FILE" >&2; exit 1; }
+# shellcheck disable=SC1090
+source "$CONFIG_FILE"
+for v in GOLDEN_IMAGE USER_ROOT_BASE; do [[ -n ${!v:-} ]] || { echo "ERROR: required config variable is missing: $v" >&2; exit 1; }; done
+[[ -x $CONTAINER_CREATE ]] || { echo "ERROR: container creator not found or not executable: $CONTAINER_CREATE" >&2; exit 1; }
+docker info >/dev/null 2>&1 || { echo "ERROR: Docker daemon is not available" >&2; exit 1; }
+docker image inspect "$GOLDEN_IMAGE" >/dev/null 2>&1 || { echo "ERROR: Golden Image not found: $GOLDEN_IMAGE" >&2; exit 1; }
+GOLDEN_ID=$(docker image inspect "$GOLDEN_IMAGE" --format '{{.Id}}')
+
+# 알 수 없는 id·제외·정지·컨테이너 없음은 거부(아무것도 건드리지 않음)
+for x in ${UPDATE_EXCLUDE_USERS:-}; do [[ $x == "$ID" ]] && { echo "ERROR: $ID 는 UPDATE_EXCLUDE_USERS 에 있어 대상이 아니다" >&2; exit 2; }; done
+[[ -d $USER_ROOT_BASE/$ID ]] && id "$ID" >/dev/null 2>&1 || { echo "ERROR: unknown member: $ID" >&2; exit 2; }
+[[ ! -e $MEMBERS_DIR/$ID.suspended ]] || { echo "ERROR: $ID 는 정지 회원이라 건드리지 않는다" >&2; exit 2; }
+docker container inspect "$C" >/dev/null 2>&1 || { echo "ERROR: $C 컨테이너가 없다(이 도구는 기존 컨테이너를 다시 만드는 용도)" >&2; exit 2; }
+
+HOST_UID=$(id -u "$ID"); HOST_GID=$(id -g "$ID")
+# update-all 의 tmux_now: 지우기 직전의 tmux 세션 수
+tmux_now() {
+  [[ "$(docker inspect "$C" --format '{{.State.Status}}' 2>/dev/null)" == running ]] || { echo 0; return 0; }
+  { docker exec "$C" setpriv --reuid="$HOST_UID" --regid="$HOST_GID" --init-groups -- env HOME="/home/$ID" USER="$ID" LOGNAME="$ID" tmux list-sessions 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | wc -l
+}
+
+STATE=$(docker inspect "$C" --format '{{.State.Status}}'); IMG=$(docker inspect "$C" --format '{{.Image}}')
+TMUX_N=$(tmux_now)
+MOUNTS=$(docker inspect "$C" --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' | sed '/^$/d')
+VAULT_SRC="$VAULT_BASE/$ID"; VAULT_MP="$HOME_BASE/$ID/vault"
+have_vault=no; grep -qx "$VAULT_MP" <<<"$MOUNTS" && have_vault=yes
+creator_vault=no; grep -q 'VAULT_SRC' "$CONTAINER_CREATE" && creator_vault=yes
+
+if (( CHECK )); then
+  echo "== @@PFX@@-member-recreate-one --check (아무것도 바꾸지 않음) =="
+  echo "member:    $ID   container: $C   state: $STATE   tmux: $TMUX_N"
+  echo "image:     $IMG $([[ $IMG == "$GOLDEN_ID" ]] && echo '(= Golden)' || echo "(Golden: $GOLDEN_ID)")"
+  echo "현재 마운트 목적지:"; sed 's/^/  /' <<<"$MOUNTS"
+  echo "vault 마운트(새 컨테이너): $VAULT_SRC -> $VAULT_MP   (현재 컨테이너에 있음: $have_vault)"
+  echo "설치된 @@PFX@@-dev-container-create 에 vault 마운트 코드: $creator_vault"
+  [[ $creator_vault == yes ]] || echo "  주의: 1.14.0 이전 생성기라 다시 만들어도 vault 마운트가 생기지 않는다"
+  [[ $have_vault == yes ]] && echo "  이미 vault 마운트가 있다 — 다시 만들 필요 없음"
+  if (( TMUX_N > 0 )); then echo "결과: BUSY — 실행하면 거부(종료 코드 3)"; else echo "결과: READY — 실행 시 [0/5]~[5/5] 로 $C 만 다시 만든다"; fi
+  exit 0
+fi
+
+if (( TMUX_N > 0 )); then
+  echo "Waiting (busy, not touched): $ID  (tmux 세션 $TMUX_N 개) — 나중에 다시 실행하세요."
+  exit 3
+fi
+
+# ---- 실패 시 수동 복구 안내(다른 회원은 건드리지 않았다) ----
+recover() {   # $1=단계 $2=사유
+  echo >&2; echo "ERROR: [$1] $2 ($ID)" >&2
+  echo "다른 회원은 건드리지 않았고, 계정·홈·workspace 는 그대로다. 수동 복구(root):" >&2
+  echo "  docker ps -a --filter name=^$C\$                 # 상태 확인" >&2
+  echo "  $CONTAINER_CREATE $ID      # 컨테이너가 없으면 다시 만들기" >&2
+  echo "  docker start $C && /usr/local/sbin/@@PFX@@-paseo-caddy-sync" >&2
+  echo "  docker exec $C id $ID                             # 회원 환경 확인" >&2
+  [[ -s $SNAP ]] && echo "  이전 컨테이너 설정 스냅샷: $SNAP (참고용 — 원본은 이미 삭제됨)" >&2
+  exit 1
+}
+
+echo "=============================================="
+echo " Recreate one member container: $ID"
+echo "=============================================="
+OLD_IMAGE=$(docker inspect "$C" --format '{{.Config.Image}}')
+echo "Old image: $OLD_IMAGE $IMG"
+
+( umask 077; install -d -m 0700 "$SNAP_DIR" && docker inspect "$C" > "$SNAP" ) && [[ -s $SNAP ]] && chmod 600 "$SNAP" \
+  || { echo "ERROR: 스냅샷을 저장하지 못했다 — 컨테이너를 건드리지 않았다" >&2; exit 1; }
+echo "Snapshot: $SNAP"
+
+echo "[0/5] Prepare agent configuration..."
+"$SCRIPTS/@@PFX@@-agent-config-provision" "$ID" || { echo "ERROR: agent config provisioning failed for $ID. Existing container has not been removed." >&2; exit 1; }
+/usr/bin/python3 -I "$SCRIPTS/@@PFX@@-safedir.py" mkdirs "/home/$ID" "$ID" 0750 .@@PFX@@ .@@PFX@@/agent-config || { echo "ERROR: ~/.@@PFX@@ 를 만들 수 없음(회원이 심볼릭 링크로 바꿨나?). Existing container has not been removed." >&2; exit 1; }
+"$SCRIPTS/@@PFX@@-agent-config-link" "$ID" || { echo "ERROR: agent config link preparation failed for $ID. Existing container has not been removed." >&2; exit 1; }
+echo OK
+
+# 점검 뒤 작업을 시작한 회원을 끊지 않도록 지우기 직전에 한 번 더 본다
+if (( $(tmux_now) > 0 )); then echo "Waiting (busy, not touched): $ID"; exit 3; fi
+
+echo "[1/5] Remove old container..."
+docker rm -f "$C" >/dev/null || recover 1/5 "failed to remove $C"
+echo OK
+echo "[2/5] Create container from Golden Image..."
+"$CONTAINER_CREATE" "$ID" || recover 2/5 "container creation failed"
+echo OK
+echo "[3/5] Start container..."
+docker start "$C" >/dev/null || recover 3/5 "failed to start $C"
+echo OK
+echo "[4/5] Wait for member environment..."
+READY_ENV=0
+for _ in $(seq 1 45); do docker exec "$C" id "$ID" >/dev/null 2>&1 && { READY_ENV=1; break; }; sleep "${RECREATE_WAIT_SLEEP:-2}"; done
+[[ $READY_ENV == 1 ]] || recover 4/5 "member environment did not initialize"
+echo OK
+"$CADDY_SYNC" || echo "WARNING: Paseo Caddy IP sync failed (run: sudo @@PFX@@-paseo-caddy-sync)"
+echo "[5/5] Verify Golden Image and bootstrap..."
+NEW=$(docker inspect "$C" --format '{{.Image}}')
+[[ $NEW == "$GOLDEN_ID" ]] || recover 5/5 "unexpected image ID (expected $GOLDEN_ID, actual $NEW)"
+PRIV=(setpriv --reuid="$HOST_UID" --regid="$HOST_GID" --init-groups -- env HOME="/home/$ID" USER="$ID" LOGNAME="$ID")
+docker exec "$C" "${PRIV[@]}" /usr/local/bin/@@PFX@@-user-bootstrap || recover 5/5 "user bootstrap failed"
+docker exec "$C" "${PRIV[@]}" bash -lc '
+  test -d "$HOME/.claude/skills" && test -d "$HOME/.agents/skills" &&
+  test -f "$HOME/.@@PFX@@/agent-config/CLAUDE.md" && test -f "$HOME/.@@PFX@@/agent-config/AGENTS.md" &&
+  test -L "$HOME/.claude/CLAUDE.md" && test -L "$HOME/.codex/AGENTS.md" &&
+  test -f "$HOME/.claude/CLAUDE.md" && test -f "$HOME/.codex/AGENTS.md" &&
+  test -r /opt/@@PFX@@/api-catalog/data/catalog.json && test -x /usr/local/bin/api-catalog-search &&
+  command -v claude >/dev/null && command -v codex >/dev/null && command -v paseo >/dev/null && command -v kordoc-api >/dev/null
+' || recover 5/5 "bootstrap verification failed"
+# vault 마운트가 실제로 생겼는지(모듈을 켠 서버(vaults 폴더 있음)만 마운트된다 — 아니면 경고만)
+docker inspect "$C" --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' | grep -qx "$VAULT_MP" \
+  && echo "vault mount: OK ($VAULT_MP)" || echo "WARNING: $VAULT_MP 마운트가 없다 — 설치된 @@PFX@@-dev-container-create  와 /srv/@@PFX@@/vaults 폴더를 확인"
+echo OK
+echo; echo "$ID: PASS (Linux account·home·workspace 보존)"

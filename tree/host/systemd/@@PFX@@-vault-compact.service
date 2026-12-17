@@ -1,0 +1,12 @@
+[Unit]
+Description=Obsidian vault CouchDB 주간 compaction (정비 락이면 건너뜀)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-vault-compact
+# 75 = 건너뜀(정비 락 사용 중) — 실패로 보지 않는다
+SuccessExitStatus=75
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=3h

@@ -1,0 +1,563 @@
+#!/usr/bin/env bash
+# @@PFX@@-vault-admin (관리자, root) — vault 운영 도구.
+#   status [id]      레지스트리 요약 + 컨테이너 상태 + 사이드카 상태(status.json 의 시각·개수만). 비밀·파일명·내용 없음.
+#   enable <id>      동기화 컨테이너 @@PFX@@-vault-<id> 기동. 첫 enable 은 vault 폴더가 비어 있어야 한다(먼저 pull). 재시작은 비어 있지 않아도 됨.
+#   disable <id>     컨테이너 정지(폴더·DB·비밀 유지), 레지스트리 enabled=false.
+#   conflicts <id>   충돌 경로 조회: 별도 임시 DB 폴더에서 CLI sync → ls(접두어 없이, `*`=충돌) → info. 임시 폴더는 지운다.
+#   rotate <id>      Setup URI «파일»만 다시 만든다(같은 복구 코드·같은 CouchDB 비밀번호). 아무것도 폐기하지 않는다: 이미 나간 메일·URI·암호문은 계속 쓸 수 있다. 저장 위치만 출력.
+#   rotate-credentials <id> [--resume|--rollback] [--channel stdout|webhook] [--to ADDR] [--passphrase-fd N]
+#                    접속 자격 회전(유출 의심·회원 변경 때): CouchDB 비밀번호 v_<id> 를 새 무작위 값으로 바꿔 «기존 모든 기기·URI 를 끊고», 서버 데몬은 DB 재구축 없이 새 자격으로 이어 붙이고,
+#                    새 Setup URI 를 @@PFX@@-vault-deliver 로 전달한다(옵션은 deliver 로 그대로). E2EE 암호문·복구 코드·DB·vault 파일은 그대로(E2EE 암호문 변경은 docs/OBSIDIAN.md).
+#                    중간에 끊기면 상태 파일 rotate.state 가 남아 새 회전을 거부한다 → --resume(이어서) 또는 --rollback(옛 비밀번호로 복원).
+#   retire <id>      접근 차단 후 보관: _security 에서 회원 제거 + CouchDB 사용자 삭제 + 레지스트리 retired:true. DB·폴더·비밀 파일은 지우지 않는다. 멱등.
+#   pass-show <id> --passphrase-fd N   보관 중인 URI 암호문(Setup URI 열 때 입력하는 일회용 문구)을 «fd N 에만» 쓴다(stdout 비어 있음). rc 0 성공 · 1 없음/만료 · 2 잘못된 id·사용법.
+#   pass-clear <id>  보관 중인 URI 암호문 삭제(멱등, rc 0). 보관 파일 $VAULT_CONFIG_DIR/vaults/<id>/uri-pass.keep(0600, URI 만료 때까지, 값 비표시). status 는 pass_saved_until=<epoch> 만.
+#                    보관하는 때: 회원 발급(@@PFX@@-member-vault-setup)·@@PFX@@-vault-deliver 성공 뒤만 — 전달·표시되지 않은 쌍(rotate·enable 의 regen_uri)은 저장하지 않는다. rotate-credentials 는 옛 보관분을 지운다.
+#                    disable 은 유지, retire 는 삭제. 아무 명령이나 실행할 때 만료분을 지운다(주 1회 compact 도 지움).
+#   purge <id> [--plan] --yes   «보관(retired)» vault 를 영구 삭제해 같은 회원 ID 를 다시 쓸 수 있게 한다(시험 계정 반복용). 되돌릴 수 없음.
+#                    삭제: CouchDB DB vault-<id>(+남은 사용자 문서) · 폴더 $VAULT_ROOT/<id> · 비밀·실행 상태 $VAULT_CONFIG_DIR/vaults/<id> · 레지스트리 항목(맨 마지막).
+#                    거부(rc 1): 보관 상태 아님 · 시스템 회원 계정(getent)이 아직 있음 · 데몬 @@PFX@@-vault-<id> 실행 중 · 폴더/비밀 경로가 안전 조건(심볼릭 링크 아님·정확히 root/<id>)에 어긋남.
+#                    --plan 은 지울 것만 출력(변경 없음, rc 0). --plan·--yes 둘 다 없으면 rc 2. 정비 락이 잡혀 있으면 rc 75. 멱등·재개 가능(중간에 끊기면 같은 명령을 다시).
+#                    DR·members 백업에는 옛 데이터가 남아 있을 수 있다 — purge 는 백업을 건드리지 않는다.
+#   resolve          미구현(rc 2)
+# 환경: @@PFX@@-member-vault-setup 과 같다(VAULT_ROOT VAULT_CONFIG_DIR VAULT_ADMIN_ENV VAULT_COUCH_URL) + VAULT_PUBLIC_URL VAULT_INTERNAL_URL(데몬이 쓰는 CouchDB 주소, 기본 http://vault-couchdb:5984)
+#       VAULT_NET(기본 @@PFX@@-vault-net) VAULT_CPREFIX(컨테이너 접두어, 기본 @@PFX@@-vault-) VAULT_STATUS_INTERVAL VAULT_DMEM(기본 256m)
+#       시험용(root 에서는 VAULT_TEST_MODE=1 없이 거부): VAULT_CHOWN VAULT_SETUP_URI_BIN VAULT_SCRIPTS VAULT_COMPOSE
+set +x
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+for f in "$HERE/../lib/vault-common.sh" /usr/local/libexec/@@PFX@@-vault/vault-common.sh; do [ -r "$f" ] && { . "$f"; break; }; done
+type vault_load_admin >/dev/null 2>&1 || { echo "ERROR: vault-common.sh 를 찾을 수 없음" >&2; exit 1; }
+vault_override_check "$EUID" || exit 1
+VLOG_TAG=vault-admin
+usage() { echo "usage: @@PFX@@-vault-admin status [id] | enable <id> | disable <id> | conflicts <id> | rotate <id> | rotate-credentials <id> [옵션] | retire <id> | purge <id> [--plan] --yes | pass-show <id> --passphrase-fd N | pass-clear <id> | resolve (미구현)" >&2; exit 2; }
+rotate_help() { cat <<'HELP'
+@@PFX@@-vault-admin rotate <id>
+  Setup URI 파일($VAULT_CONFIG_DIR/vaults/<id>/uri, uri-pass)만 다시 만든다. CouchDB 비밀번호는 그대로이므로 «아무것도 폐기하지 않는다»
+  (이미 전달한 URI·암호문·연결된 기기는 계속 동작). 유출 대응에는 rotate-credentials 를 쓸 것.
+HELP
+}
+rotate_credentials_help() { cat <<'HELP'
+@@PFX@@-vault-admin rotate-credentials <id> [--resume|--rollback] [--channel stdout|webhook] [--to ADDR] [--passphrase-fd N]
+  접속 자격 회전(유출 의심·회원 변경 후). CouchDB 사용자 v_<id> 의 비밀번호를 새 무작위 값(24바이트)으로 바꾼다.
+  - 기존에 연결된 모든 기기(폰·PC)와 이전 Setup URI·메일은 인증 실패로 끊긴다(쿠키 세션 포함).
+  - 서버 동기화 데몬 @@PFX@@-vault-<id> 만 정지→설정 갱신→재기동한다(로컬 DB·vault 파일 유지, 재구축 없음).
+  - 새 Setup URI 를 @@PFX@@-vault-deliver 로 전달한다(채널 옵션은 그대로 전달, 기본 stdout).
+  - E2EE 암호문·복구 코드·DB·vault 파일은 그대로. E2EE 암호문 변경은 자동화하지 않음(docs/OBSIDIAN.md).
+  - 실패 처리: CouchDB 교체 전 실패=변경 없음 / 데몬·검증 실패=옛 비밀번호로 자동 복원(rc 1) / 복원도 실패=rc 2 와 수동 명령 /
+    전달만 실패=회전은 완료(rc 3), 다시 전달: @@PFX@@-vault-deliver <id> ... 
+  - 상태 파일 $VAULT_CONFIG_DIR/vaults/<id>/rotate.state 가 남아 있으면 새 회전을 거부한다: --resume 으로 이어서, --rollback 으로 복원.
+  - 정비 락(@@PFX@@-maint-lib.sh)을 잡는다. 비밀번호·URI·암호문은 어떤 출력·로그·argv 에도 쓰지 않는다.
+HELP
+}
+purge_help() { cat <<'HELP'
+@@PFX@@-vault-admin purge <id> [--plan] --yes
+  보관(retired)된 vault 를 영구 삭제한다(DB·폴더·비밀·레지스트리 항목). 같은 ID 를 다시 발급할 수 있게 된다. 되돌릴 수 없다.
+  --plan: 지울 것만 보여 주고 아무것도 바꾸지 않는다. --yes 없이(--plan 도 없이) 실행하면 거부(rc 2).
+  rc: 0 성공 · 1 거부/실패(한 줄 사유) · 2 사용법 · 75 정비 락 사용 중. 백업(DR·members)에 남은 옛 데이터는 지우지 않는다.
+HELP
+}
+[ $# -ge 1 ] || usage
+CMD=$1; shift
+pass_keep_purge_all   # 만료된 URI 암호문 보관분 정리(아무 호출에서나)
+
+CHOWN=${VAULT_CHOWN:-chown}
+NET=${VAULT_NET:-@@PFX@@-vault-net}; CPREFIX=${VAULT_CPREFIX:-@@PFX@@-vault-}
+PUBLIC=${VAULT_PUBLIC_URL:-https://@@VAULT_HOST@@}; INTERNAL=${VAULT_INTERNAL_URL:-http://vault-couchdb:5984}
+SETUP_URI=${VAULT_SETUP_URI_BIN:-$HERE/@@PFX@@-vault-setup-uri}; [ -x "$SETUP_URI" ] || SETUP_URI=/usr/local/libexec/@@PFX@@-vault/@@PFX@@-vault-setup-uri
+SCRIPTS=${VAULT_SCRIPTS:-$HERE/../sidecar}; [ -r "$SCRIPTS/vault-entry.sh" ] || SCRIPTS=/usr/local/libexec/@@PFX@@-vault
+COMPOSE=${VAULT_COMPOSE:-$HERE/../compose/vault.compose.tmpl}; [ -r "$COMPOSE" ] || COMPOSE=/usr/local/libexec/@@PFX@@-vault/vault.compose.tmpl
+
+# 공통 준비: 활성(비-retired) 레지스트리 항목 → 전역 ID FOLDER DB CUSER SDIR RUN CNAME MUID
+load_vault() {
+  ID=$1; valid_id "$ID" || exit 1
+  reg has "$ID" || die "레지스트리에 없음: $ID"
+  [ "$(reg get "$ID" retired 2>/dev/null)" = True ] && die "보관(retired)된 vault 입니다: $ID"
+  FOLDER=$(reg get "$ID" path) || die "레지스트리에 path 없음"
+  DB=vault-$ID; CUSER=v_$ID; SDIR=$VAULT_CONFIG_DIR/vaults/$ID; RUN=$SDIR/run; CNAME=$CPREFIX$ID
+  [ -d "$FOLDER" ] || die "vault 폴더 없음: $FOLDER"
+  [ -r "$SDIR/couch-password" ] || die "비밀 디렉터리를 읽을 수 없음: $SDIR"
+  MUID=$(stat -c %u "$FOLDER"); MGID=$(stat -c %g "$FOLDER")
+}
+# 새 Setup URI(같은 복구 코드·같은 암호문)를 SDIR/uri, uri-pass 로 저장. 값은 출력하지 않는다.
+regen_uri() {
+  local tmp; tmp=$(mktemp -d "$SDIR/gen.XXXXXX") || die "임시 디렉터리 생성 실패"
+  [ -x "$SETUP_URI" ] || { rm -rf "$tmp"; die "@@PFX@@-vault-setup-uri 를 찾을 수 없음"; }
+  LIVESYNC_HOST=$PUBLIC LIVESYNC_USER=$CUSER LIVESYNC_PASS=$(cat "$SDIR/couch-password") LIVESYNC_DB=$DB \
+    LIVESYNC_PASSPHRASE=$(cat "$SDIR/e2ee-passphrase") id_recovery_code=$(cat "$SDIR/recovery") uri_mode=ephemeral \
+    "$SETUP_URI" "$ID" --out "$tmp" >/dev/null 2>"$tmp/.err" \
+    || { echo "래퍼 오류(원문 비표시): $(safe_err "$tmp/.err")" >&2; rm -rf "$tmp"; die "Setup URI 생성 실패"; }
+  cmp -s "$tmp/recovery" "$SDIR/recovery" || { rm -rf "$tmp"; die "복구 코드가 달라짐(키가 바뀔 뻔했음) — 중단"; }
+  mv -f "$tmp/uri" "$SDIR/uri"; mv -f "$tmp/uri-pass" "$SDIR/uri-pass"; chmod 600 "$SDIR/uri" "$SDIR/uri-pass"; rm -rf "$tmp"
+}
+vcompose() {
+  VAULT_CLI_IMAGE=$VAULT_CLI_IMAGE VAULT_CNAME=$CNAME VAULT_UID=$MUID VAULT_GID=$MGID VAULT_COUCH_USER=$CUSER VAULT_DB=$DB \
+  VAULT_COUCH_INT_URL=$INTERNAL VAULT_PUBLIC_URL=$PUBLIC VAULT_RUN=$RUN VAULT_FOLDER=$FOLDER VAULT_SCRIPTS=$SCRIPTS VAULT_NET=$NET \
+  docker compose -p "$CNAME" -f "$COMPOSE" "$@"
+}
+# disable·retire 공통: 컨테이너가 있으면 정지(없으면 통과)
+stop_daemon() { command -v docker >/dev/null && docker inspect "$CNAME" >/dev/null 2>&1 && { docker stop -t 30 "$CNAME" >/dev/null || die "정지 실패: $CNAME"; return 0; }; return 0; }
+running() { [ "$(docker inspect -f '{{.State.Running}}' "$CNAME" 2>/dev/null)" = true ]; }
+
+case $CMD in
+status)
+  if [ $# -ge 1 ]; then valid_id "$1" || exit 1; reg has "$1" || die "레지스트리에 없음: $1"; fi
+  reg list x | { [ $# -ge 1 ] && grep -P "^$1\t" || cat; } | while IFS=$'\t' read -r id label en ret db; do
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$label" "$en" "$ret" "$db"
+    [ "$ret" = retired ] && continue
+    cs=$(docker inspect -f '{{.State.Status}}' "$CPREFIX$id" 2>/dev/null || echo none)
+    p=$(reg get "$id" path 2>/dev/null)
+    sj=$(python3 -I - "$p/.ai-vault/status.json" "$(reg get "$id" quota_warn_gb 2>/dev/null)" <<'PY'
+import sys, json, datetime
+try: d = json.load(open(sys.argv[1]))
+except Exception: print("status.json 없음"); sys.exit()
+def age(t):
+    if not t: return "-"
+    return "%ds 전" % (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)).total_seconds()
+# L7: 용량은 경고만(CouchDB 는 DB 별 쿼터를 강제하지 못함). quota_warn_gb 는 레지스트리 값.
+db_ = d.get("disk_bytes")
+try: qw = db_ is not None and db_ > float(sys.argv[2]) * 1024**3
+except ValueError: qw = False
+print("last_check=%s last_sync_ok=%s conflicts=%s docs=%s daemon=%s couch_ok=%s disk_bytes=%s quota_warn=%s" % (age(d.get("last_check")), age(d.get("last_sync_ok")), d.get("conflicts_count"), d.get("db_docs"), d.get("daemon_pid_alive"), d.get("couch_ok"), db_, str(bool(qw)).lower()))
+PY
+)
+    printf '  container=%s  %s\n' "$cs" "$sj"
+    cr=$(reg get "$id" creds_rotated_at 2>/dev/null) && printf '  creds_rotated_at=%s\n' "$cr"
+    pu=$(pass_keep_until "$VAULT_CONFIG_DIR/vaults/$id") && printf '  pass_saved_until=%s\n' "$pu"
+  done
+  # M4: E2EE 암호문·복구 코드는 설정 트리($VAULT_CONFIG_DIR/vaults)에만 있고, 노트 데이터($VAULT_ROOT)와 다른 트리다 — 같은 백업 세트에 넣지 말 것
+  echo "참고: E2EE 암호문·복구 코드는 $VAULT_CONFIG_DIR/vaults/<id>/ 에만 있음(데이터 $VAULT_ROOT 와 다른 트리) — 같은 백업 세트에 넣지 마세요."
+  ;;
+enable)
+  [ $# -eq 1 ] || usage
+  load_vault "$1"
+  command -v docker >/dev/null || die "docker 없음"
+  if running; then reg setenabled "$ID" true; echo "SKIP  이미 실행 중: $CNAME"; exit 0; fi
+  FIRST=0; [ -e "$RUN/cfg/.synced" ] || FIRST=1
+  if [ $FIRST = 1 ] && [ -n "$(ls -A "$FOLDER")" ]; then
+    die "첫 enable 은 vault 폴더가 비어 있어야 합니다(먼저 서버에서 pull). 폴더 내용을 확인·이동한 뒤 다시 실행하세요: $FOLDER"
+  fi
+  echo "===== ENABLE $ID (uid=$MUID first=$FIRST) ====="
+  install -d -m 700 "$RUN" "$RUN/cfg" "$RUN/db" "$RUN/sec" || die "run 디렉터리 생성 실패"
+  "$CHOWN" "$MUID:$MGID" "$RUN/cfg" "$RUN/db" "$RUN/sec" || die "run 디렉터리 소유자 설정 실패"
+  # 컨테이너(회원 uid)가 읽을 비밀 복사본: root 전용 상위 디렉터리 안, 파일 0400 회원 uid. 값은 출력하지 않는다.
+  put() { rm -f "$RUN/sec/$2"; ( umask 277; cat "$1" > "$RUN/sec/$2" ) && "$CHOWN" "$MUID:$MGID" "$RUN/sec/$2"; }
+  put "$SDIR/couch-password" couch-password || die "비밀 복사 실패"
+  if [ $FIRST = 1 ]; then regen_uri; put "$SDIR/uri" uri && put "$SDIR/uri-pass" uri-pass || die "비밀 복사 실패"
+  else rm -f "$RUN/sec/uri" "$RUN/sec/uri-pass"; fi
+  vcompose up -d >/dev/null 2>"$RUN/.compose.err" || { echo "compose 오류(원문 비표시): $(safe_err "$RUN/.compose.err")" >&2; die "컨테이너 기동 실패"; }
+  rm -f "$RUN/.compose.err"
+  for _ in $(seq 60); do [ -e "$RUN/cfg/.synced" ] && break; running || break; sleep 1; done
+  if [ -e "$RUN/cfg/.synced" ] && running; then echo "OK    첫 pull 완료·데몬 동작 중: $CNAME"
+  else echo "FAIL  기동 확인 실패. 마지막 로그:" >&2; docker logs --tail 8 "$CNAME" 2>&1 | cut -c1-200 >&2; die "enable 실패(컨테이너는 남겨 둠, 원인 확인 후 disable)"; fi
+  # C10: 회원용 ai-vault status 를 숨김 폴더(동기화 제외)에 설치. 없으면 경고만(동기화에는 영향 없음).
+  AIV=""; for f in "$HERE/../skill/ai-vault" /usr/local/libexec/@@PFX@@-vault/ai-vault; do [ -r "$f" ] && { AIV=$f; break; }; done
+  if [ -n "$AIV" ]; then
+    install -d -m 700 "$FOLDER/.ai-vault" && "$CHOWN" "$MUID:$MGID" "$FOLDER/.ai-vault" \
+      && install -m 755 "$AIV" "$FOLDER/.ai-vault/ai-vault" && "$CHOWN" "$MUID:$MGID" "$FOLDER/.ai-vault/ai-vault" \
+      && echo "OK    ai-vault 설치: $FOLDER/.ai-vault/ai-vault" || echo "WARN  ai-vault 설치 실패(동기화는 정상)" >&2
+  else echo "WARN  skill/ai-vault 를 찾지 못해 설치하지 않음" >&2; fi
+  # D5: 스킬(SKILL.md + references/)도 같은 숨김 폴더에 둔다 — Golden 이미지에는 넣지 않는다. 서버 AGENTS.md 가 «~/vault/.ai-vault/SKILL.md 가 있으면 읽어라» 라고 안내한다.
+  SK=""; for f in "$HERE/../skill" /usr/local/libexec/@@PFX@@-vault/skill; do [ -r "$f/SKILL.md" ] && { SK=$f; break; }; done
+  if [ -n "$SK" ] && [ -d "$FOLDER/.ai-vault" ]; then
+    { install -m 644 "$SK/SKILL.md" "$FOLDER/.ai-vault/SKILL.md" && install -d -m 700 "$FOLDER/.ai-vault/references" \
+      && install -m 644 "$SK"/references/*.md "$FOLDER/.ai-vault/references/" \
+      && "$CHOWN" -R "$MUID:$MGID" "$FOLDER/.ai-vault/SKILL.md" "$FOLDER/.ai-vault/references"; } \
+      && echo "OK    스킬 설치: $FOLDER/.ai-vault/SKILL.md" || echo "WARN  스킬 설치 실패(동기화는 정상)" >&2
+  else echo "WARN  스킬 파일을 찾지 못해 설치하지 않음" >&2; fi
+  reg setenabled "$ID" true || die "레지스트리 갱신 실패"
+  vlog "enabled $ID"; echo "RESULT PASS"
+  ;;
+disable)
+  [ $# -eq 1 ] || usage
+  load_vault "$1"
+  stop_daemon
+  reg setenabled "$ID" false || die "레지스트리 갱신 실패"
+  vlog "disabled $ID"; echo "OK    $CNAME 정지(폴더·DB·비밀 유지)"; echo "RESULT PASS"
+  ;;
+rotate)
+  case ${1:-} in -h|--help) rotate_help; echo; purge_help; exit 0;; esac
+  [ $# -eq 1 ] || usage
+  load_vault "$1"
+  regen_uri
+  vlog "rotated $ID"
+  echo "OK    새 Setup URI 저장: $SDIR/uri (암호문 $SDIR/uri-pass, root 전용 0600). 값은 출력하지 않습니다."
+  echo "      URI 파일만 다시 만들었습니다 — 아무것도 폐기하지 않습니다(복구 코드·E2EE 암호문·CouchDB 비밀번호 그대로: 이미 나간 URI·메일·기기는 계속 동작)."
+  echo "      유출 대응·기기 끊기는 '@@PFX@@-vault-admin rotate-credentials $ID' 를 쓰세요."
+  echo "RESULT PASS"
+  ;;
+rotate-credentials)
+  case ${1:-} in -h|--help) rotate_credentials_help; exit 0;; esac
+  [ $# -ge 1 ] || usage
+  load_vault "$1"; shift
+  MODE=new; DARGS=(); CH=stdout; PFD=""
+  while [ $# -gt 0 ]; do case $1 in
+    --resume) MODE=resume; shift;;
+    --rollback) MODE=rollback; shift;;
+    -h|--help) rotate_credentials_help; exit 0;;
+    --channel|--to|--passphrase-fd) [ $# -ge 2 ] || usage; DARGS+=("$1" "$2")
+      [ "$1" = --channel ] && CH=$2; [ "$1" = --passphrase-fd ] && PFD=$2; shift 2;;
+    *) echo "알 수 없는 옵션: $1" >&2; usage;;
+  esac; done
+  case $CH in stdout|webhook) ;; *) die "--channel 은 stdout 또는 webhook";; esac
+  if [ -n "$PFD" ]; then   # 전달 단계에서 실패하지 않게 회전을 시작하기 전에 확인
+    [ "$CH" = webhook ] || die "--passphrase-fd 는 --channel webhook 에서만"
+    [[ $PFD =~ ^([3-9]|[1-9][0-9]{1,2})$ ]] && { : >&"$PFD"; } 2>/dev/null || die "--passphrase-fd 값은 3 이상이고 열려 있어야 함"
+  fi
+  command -v docker >/dev/null || die "docker 없음"
+  LIB=${VAULT_MAINT_LIB:-/opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh}
+  [ -r "$LIB" ] || die "정비 락 라이브러리를 읽을 수 없음($LIB) — 락 없이는 실행하지 않음"
+  . "$LIB"; maint_lock vault-rotate-credentials     # 다른 정비·백업이 실행 중이면 안내 후 exit 75
+  vault_load_admin
+  NEWF=$SDIR/couch-password.new; PREVF=$SDIR/couch-password.prev; STATE=$SDIR/rotate.state
+  DELIVER=$HERE/@@PFX@@-vault-deliver; [ -x "$DELIVER" ] || DELIVER=/usr/local/sbin/@@PFX@@-vault-deliver
+  tf() { case ",${VAULT_TEST_FAIL:-}," in *",$1,"*) return 0;; esac; return 1; }   # 시험용 실패 주입(새 변수 없음 — 기존 VAULT_TEST_FAIL)
+  getst() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null | tail -n1; }
+  setst() {   # setst PHASE (나머지 필드는 유지)
+    local wr sec dc cf st; wr=$(getst was_running); sec=$(getst sec); dc=$(getst docs); cf=$(getst conflicts); st=$(getst started)
+    ( umask 077; printf 'phase=%s\nwas_running=%s\nsec=%s\ndocs=%s\nconflicts=%s\nstarted=%s\n' "$1" "${wr:-0}" "$sec" "$dc" "$cf" "${st:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" > "$STATE.tmp" ) && mv -f "$STATE.tmp" "$STATE"
+  }
+  vcode() { printf 'user = "%s:%s"\n' "$CUSER" "$(cat "$1")" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 15 "$VAULT_COUCH_URL/$DB" 2>/dev/null; true; }
+  secsum() { couch GET "/$DB/_security"; [ "$CODE" = 200 ] || return 1; printf '%s' "$BODY" | python3 -I -c 'import sys,json,hashlib;print(hashlib.sha256(json.dumps(json.load(sys.stdin),sort_keys=True).encode()).hexdigest())'; }
+  docs_now() { couch GET "/$DB"; [ "$CODE" = 200 ] && printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["doc_count"])'; }
+  sjget() { python3 -I - "$FOLDER/.ai-vault/status.json" "$1" <<'PY'
+import sys, json, datetime
+try: v = json.load(open(sys.argv[1])).get(sys.argv[2])
+except Exception: v = None
+if sys.argv[2] == "last_sync_ok":
+    v = int(datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()) if v else 0
+print("" if v is None else v)
+PY
+  }
+  setpw() {   # setpw 비밀번호파일 : _users 문서의 비밀번호를 그 값으로(CouchDB 가 다시 해시). 문서·비밀번호는 stdin 설정(-K -)으로만 나간다.
+    tf rotate-couch && [ "$1" = "$NEWF" ] && { CODE=500; return 1; }
+    couch GET "/_users/org.couchdb.user:$CUSER"; [ "$CODE" = 200 ] || return 1
+    local doc; doc=$(printf '%s' "$BODY" | python3 -I -c 'import sys,json
+d=json.load(sys.stdin)
+for k in ("derived_key","salt","iterations","password_scheme","pbkdf2_prf"): d.pop(k, None)
+d["password"]=open(sys.argv[1]).read().strip(); print(json.dumps(d))' "$1") || return 1
+    couch PUT "/_users/org.couchdb.user:$CUSER" "$doc"; unset doc; [ "$CODE" = 201 ]
+  }
+  # waitpw 파일 기대코드 — 잘못된 비밀번호로 반복 접속하지 않는다: CouchDB 로그인 잠금(사용자+IP 5회 실패)에 이 도구가 걸리면 옛 비밀번호 복원 확인까지 막힌다. 최대 2번만.
+  waitpw() { [ "$(vcode "$1")" = "$2" ] && return 0; sleep 1; [ "$(vcode "$1")" = "$2" ]; }
+  have_ct() { docker inspect "$CNAME" >/dev/null 2>&1; }
+  putsec() { [ -d "$RUN/sec" ] || return 0; rm -f "$RUN/sec/couch-password"; ( umask 277; cat "$1" > "$RUN/sec/couch-password" ) && "$CHOWN" "$MUID:$MGID" "$RUN/sec/couch-password"; }
+  # 데몬 설정(s.json) 다시 쓰기 — vault-entry.sh 의 첫 시작 경로(init-settings → setup → 패치)와 같은 절차를 «새 비밀번호»로, 단 로컬 DB(run/db)와 .synced 는 그대로 둔다.
+  # 데몬용 Setup URI 는 처음부터 «내부 주소»(VAULT_INTERNAL_URL)로 만들어 remote-set 이 필요 없다 → 평문 접속 문자열이 argv 에 나오지 않는다(암호화된 URI 만 인자, 암호문은 stdin).
+  # 일회용 컨테이너(같은 이미지, 네트워크 없음)에서 s.json.new 로 만든 뒤 mv 로 교체(중간 실패 때 옛 s.json 유지).
+  rewrite_cfg() {   # rewrite_cfg 새파일
+    local t=$RUN/rot rc
+    rm -rf "$t"; install -d -m 700 "$t" "$t/v" || return 1
+    LIVESYNC_HOST=$INTERNAL LIVESYNC_USER=$CUSER LIVESYNC_PASS=$(cat "$1") LIVESYNC_DB=$DB \
+      LIVESYNC_PASSPHRASE=$(cat "$SDIR/e2ee-passphrase") id_recovery_code=$(cat "$SDIR/recovery") uri_mode=ephemeral \
+      "$SETUP_URI" "$ID" --out "$t/g" >/dev/null 2>"$t/.err" \
+      || { echo "래퍼 오류(원문 비표시): $(safe_err "$t/.err")" >&2; return 1; }
+    cmp -s "$t/g/recovery" "$SDIR/recovery" || { echo "복구 코드가 달라짐 — 중단" >&2; return 1; }
+    cp "$t/g/uri" "$t/g/uri-pass" "$t/" && rm -rf "$t/g" "$t/.err"
+    cat > "$t/rot.sh" <<'ROT'
+set -eu
+LS=livesync-cli; A="--settings /cfg/s.json.new --vault /vault"
+rm -f /cfg/s.json.new
+$LS init-settings /cfg/s.json.new >/dev/null
+$LS $A setup "$(cat /rot/uri)" </rot/uri-pass >/dev/null
+sed -i -e 's/"liveSync": false/"liveSync": true/' -e 's/"useIgnoreFiles": false/"useIgnoreFiles": true/' -e 's#"ignoreFiles": "[^"]*"#"ignoreFiles": ".livesync/ignore"#' /cfg/s.json.new
+grep -q '"liveSync": true' /cfg/s.json.new && grep -q '"useIgnoreFiles": true' /cfg/s.json.new
+$LS $A remote-ls | grep -q "@${HOSTPART}/"
+mv -f /cfg/s.json.new /cfg/s.json
+ROT
+    "$CHOWN" -R "$MUID:$MGID" "$t" && chmod 400 "$t/uri" "$t/uri-pass" || return 1
+    docker run --rm --user "$MUID:$MGID" --memory 512m --network none -e "HOSTPART=${INTERNAL#*://}" -v "$RUN/cfg:/cfg" -v "$RUN/db:/data" -v "$t/v:/vault" -v "$t:/rot:ro" \
+      --entrypoint /bin/sh "$VAULT_CLI_IMAGE" /rot/rot.sh >"$t/out" 2>&1; rc=$?
+    [ $rc -eq 0 ] || echo "설정 갱신 컨테이너 실패(rc=$rc, 원문 비표시)" >&2
+    rm -rf "$t"; return $rc
+  }
+  wait_daemon() {   # wait_daemon 시작시각(epoch) RestartCount: 첫 sync 완료(.synced 갱신)·실행 중·last_sync_ok 갱신·재시작 없음
+    local t0=$1 rc0=$2 lim=$(( ${VAULT_STATUS_INTERVAL:-60} * 2 + 60 )) i
+    [ "${INJ:-0}" = 1 ] && tf rotate-daemon && { echo "(시험) 데몬 기동 실패 주입" >&2; return 1; }
+    for ((i=0; i<lim; i+=2)); do
+      if running && [ "$RUN/cfg/.synced" -nt "$RUN/cfg/.rot.marker" ] && [ "$(sjget last_sync_ok)" -ge "$t0" ] 2>/dev/null; then
+        [ "$(docker inspect -f '{{.RestartCount}}' "$CNAME")" = "$rc0" ] && return 0; return 1
+      fi
+      [ "$(docker inspect -f '{{.State.Status}}' "$CNAME" 2>/dev/null)" = exited ] && return 1
+      sleep 2
+    done
+    return 1
+  }
+  start_daemon() {   # start_daemon → 전역 T0 RC0 설정 후 docker start + wait_daemon
+    rm -f "$RUN/cfg/.rot.marker"; : > "$RUN/cfg/.rot.marker"; RC0=$(docker inspect -f '{{.RestartCount}}' "$CNAME"); T0=$(date +%s)
+    docker start "$CNAME" >/dev/null || return 1
+    wait_daemon "$T0" "$RC0"
+  }
+  cleanup_rot() { rm -f -- "$NEWF" "$PREVF" "$STATE" "$STATE.tmp" "$RUN/cfg/s.json.prev" "$RUN/cfg/.rot.marker"; rm -rf "$RUN/rot"; }
+  # 옛 상태로 복원(CouchDB 옛 비밀번호 → 데몬 설정·비밀 복사본 → 재기동). 성공 0.
+  restore_old() {
+    local ok=0 i wr; wr=$(getst was_running)
+    if [ "$(vcode "$PREVF")" = 200 ]; then ok=1
+    else for i in 1 2 3; do
+        tf rotate-rollback-couch || { setpw "$PREVF" && waitpw "$PREVF" 200 && { ok=1; break; }; }
+        sleep 2; done; fi
+    [ $ok = 1 ] || return 1
+    if [ -r "$RUN/cfg/s.json" ]; then
+      have_ct && stop_daemon
+      [ -e "$RUN/cfg/s.json.prev" ] && { cp -f "$RUN/cfg/s.json.prev" "$RUN/cfg/s.json" && "$CHOWN" "$MUID:$MGID" "$RUN/cfg/s.json" || return 1; }
+      putsec "$PREVF" || return 1
+      if [ "$wr" = 1 ] && have_ct; then start_daemon || return 1; fi
+    fi
+    return 0
+  }
+  fail_rb() {   # fail_rb 사유 — 자동 복원 시도 후 종료(rc 1=복원됨, rc 2=복원 실패)
+    INJ=0   # 시험용 데몬 실패 주입은 «앞으로 가는» 기동에만
+    echo "FAIL  $1 — 옛 비밀번호로 되돌립니다" >&2; vlog "rotate-credentials FAIL $ID: $1"
+    if restore_old; then cleanup_rot; echo "OK    복원 완료: 비밀번호·데몬 설정이 회전 전 그대로(기존 연결 유지). 새 비밀번호는 폐기" >&2; vlog "rotate-credentials rolled-back $ID"; exit "${RBRC:-1}"; fi
+    echo "FAIL  자동 복원도 실패 — 상태 파일 유지($STATE). 수동 복구:" >&2
+    echo "      1) 다시 시도: sudo @@PFX@@-vault-admin rotate-credentials $ID --rollback" >&2
+    echo "      2) 그래도 안 되면 CouchDB 사용자 $CUSER 의 비밀번호를 $PREVF 의 값으로 되돌리고(_users 문서 password), $RUN/sec/couch-password 도 같은 값으로," >&2
+    echo "         데몬 설정은 $RUN/cfg/s.json.prev 를 s.json 으로 복사한 뒤 'docker start $CNAME' (옛 값은 $SDIR/couch-password 에도 있음)" >&2
+    vlog "rotate-credentials ROLLBACK-FAILED $ID"; exit 2
+  }
+  trap 'rm -rf "$RUN/rot"' EXIT
+
+  echo "===== 0. PRECHECK ($MODE) ====="
+  couch GET /_up; [ "$CODE" = 200 ] || die "CouchDB 응답 없음 또는 관리자 인증 실패(HTTP $CODE)"
+  couch GET "/_users/org.couchdb.user:$CUSER"; [ "$CODE" = 200 ] || die "CouchDB 사용자 $CUSER 를 확인하지 못함(HTTP $CODE)"
+  couch GET "/$DB"; [ "$CODE" = 200 ] || die "DB $DB 를 확인하지 못함(HTTP $CODE)"
+  HAVE_CFG=0; [ -r "$RUN/cfg/s.json" ] && HAVE_CFG=1
+  case $MODE in
+  new)
+    [ ! -e "$STATE" ] && [ ! -e "$NEWF" ] && [ ! -e "$PREVF" ] || die "이전 회전이 끝나지 않았음($STATE) — 이어서: @@PFX@@-vault-admin rotate-credentials $ID --resume / 되돌리기: --rollback"
+    WR=0; running && WR=1
+    SEC0=$(secsum) || die "_security 를 읽지 못함"; DOCS0=$(docs_now) || die "DB 정보를 읽지 못함"
+    CONF0=""; [ $WR = 1 ] && CONF0=$(sjget conflicts_count)
+    ( umask 077; python3 -I -c 'import sys,base64;sys.stdout.write(base64.urlsafe_b64encode(open("/dev/urandom","rb").read(24)).decode().rstrip("="))' > "$NEWF" ) && [ "$(wc -c < "$NEWF")" -ge 32 ] || { rm -f "$NEWF"; die "새 비밀번호 생성 실패"; }
+    ( umask 077; cp "$SDIR/couch-password" "$PREVF" ) || { rm -f "$NEWF" "$PREVF"; die "옛 비밀번호 보관 실패"; }
+    ( umask 077; printf 'phase=begin\nwas_running=%s\nsec=%s\ndocs=%s\nconflicts=%s\nstarted=%s\n' "$WR" "$SEC0" "$DOCS0" "$CONF0" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE" ) || { rm -f "$NEWF" "$PREVF"; die "상태 파일 기록 실패"; }
+    [ "$(vcode "$PREVF")" = 200 ] || { cleanup_rot; die "현재 비밀번호로 접속되지 않음 — 회전 중단(변경 없음)"; }
+    echo "PASS  새 비밀번호 준비(24바이트), 옛 값 보관, 데몬 실행중=$WR";;
+  resume|rollback)
+    [ -e "$STATE" ] || die "진행 중인 회전이 없음(rotate.state 없음)"
+    [ "$(getst phase)" = promoted ] || { [ -s "$NEWF" ] && [ -s "$PREVF" ] || die "상태 파일은 있는데 비밀번호 파일이 없음 — 수동 확인 필요: $SDIR"; }
+    echo "PASS  이전 회전 상태 phase=$(getst phase)";;
+  esac
+  SEC0=$(getst sec); DOCS0=$(getst docs); CONF0=$(getst conflicts); WR=$(getst was_running)
+
+  if [ $MODE = rollback ]; then
+    [ "$(getst phase)" != promoted ] || die "이미 새 비밀번호로 승격됨 — 되돌릴 수 없음. 회전을 마치려면 --resume"
+    echo "===== 되돌리기 ====="; RBRC=0; fail_rb "사용자 요청(--rollback)"
+  fi
+
+  if [ "$(getst phase)" != promoted ]; then
+    echo; echo "===== 1. CouchDB 비밀번호 교체 ====="
+    if [ "$(vcode "$NEWF")" = 200 ]; then echo "SKIP  이미 새 비밀번호가 적용돼 있음(재개)"
+    else
+      setpw "$NEWF"; pc=$CODE; applied=0
+      { [ "$pc" = 201 ] || [ "$pc" = 000 ]; } && waitpw "$NEWF" 200 && applied=1   # 시간 초과(000)는 적용됐을 수 있어 한 번 확인
+      if [ $applied = 0 ]; then
+        if [ "$(vcode "$PREVF")" = 200 ]; then cleanup_rot; die "CouchDB 비밀번호 교체 실패(HTTP $pc) — 아무것도 바뀌지 않았음"; fi
+        fail_rb "CouchDB 비밀번호 교체 뒤 어느 비밀번호로도 접속되지 않음(HTTP $pc)"
+      fi
+    fi
+    setst couch-new; echo "OK    $CUSER 비밀번호 교체(이 순간부터 옛 비밀번호·옛 세션은 거부됨)"
+    tf rotate-crash && { echo "(시험) 비정상 종료 주입" >&2; exit 99; }
+
+    echo; echo "===== 2. 서버 데몬 설정 갱신(재구축 없음) ====="
+    if [ $HAVE_CFG = 1 ]; then
+      have_ct && stop_daemon
+      [ -e "$RUN/cfg/s.json.prev" ] || { cp "$RUN/cfg/s.json" "$RUN/cfg/s.json.prev" && "$CHOWN" "$MUID:$MGID" "$RUN/cfg/s.json.prev" && chmod 600 "$RUN/cfg/s.json.prev"; } || fail_rb "설정 백업 실패"
+      rewrite_cfg "$NEWF" || fail_rb "데몬 설정의 비밀번호 교체 실패"
+      putsec "$NEWF" || fail_rb "데몬 비밀 복사본 갱신 실패"
+      if [ "$WR" = 1 ] && have_ct; then INJ=1; start_daemon || fail_rb "데몬이 새 자격으로 동기화하지 못함"; INJ=0; echo "OK    데몬 재기동·첫 동기화·상태 갱신 확인"
+      else echo "OK    설정만 갱신(데몬은 원래 꺼져 있어 기동하지 않음 — 다음 enable 때 적용)"; fi
+    else echo "SKIP  데몬 설정 없음(아직 enable 한 적 없음)"; fi
+    setst daemon-new
+
+    echo; echo "===== 3. 검증 ====="
+    tf rotate-verify && fail_rb "(시험) 검증 실패 주입"
+    [ "$(vcode "$PREVF")" = 401 ] || fail_rb "옛 비밀번호가 아직 통함"
+    [ "$(vcode "$NEWF")" = 200 ] || fail_rb "새 비밀번호로 접속되지 않음"
+    [ "$(secsum)" = "$SEC0" ] || fail_rb "_security 가 바뀜"
+    D1=$(docs_now) || fail_rb "DB 정보를 읽지 못함"
+    [ "$D1" -ge "$DOCS0" ] || fail_rb "DB 문서 수가 줄었음($DOCS0→$D1)"
+    if [ $HAVE_CFG = 1 ] && [ "$WR" = 1 ]; then
+      running || fail_rb "데몬이 실행 중이 아님"
+      C1=$(sjget conflicts_count); [ -z "$CONF0" ] || [ "$C1" = "$CONF0" ] || fail_rb "충돌 개수가 바뀜($CONF0→$C1)"
+    fi
+    echo "OK    옛 비밀번호 401·새 비밀번호 200·_security 동일·문서 수 유지($DOCS0→$D1)·데몬 동기화·충돌 수 동일"
+  else echo "SKIP  1~3 단계는 이미 완료(promoted) — 승격 마무리부터"; fi
+
+  echo; echo "===== 4. 승격 ====="
+  setst promoted
+  [ ! -e "$NEWF" ] || mv -f "$NEWF" "$SDIR/couch-password"; chmod 600 "$SDIR/couch-password"
+  reg setfield "$ID" creds_rotated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || echo "경고: 레지스트리 creds_rotated_at 기록 실패" >&2
+  rm -f -- "$PREVF" "$RUN/cfg/s.json.prev" "$RUN/cfg/.rot.marker"
+  rm -f -- "$SDIR/uri-pass.keep"   # 옛 자격의 URI 암호문은 이제 쓸모없다(새 쌍은 아래 deliver 성공 때 보관)
+  ( regen_uri ) || echo "경고: 새 Setup URI 파일 생성 실패 — deliver 단계에서 다시 시도합니다" >&2
+  rm -f -- "$STATE"; vlog "rotate-credentials done $ID"
+  echo "OK    새 비밀번호가 정본(couch-password), 옛 값·백업 삭제, 레지스트리 creds_rotated_at 기록"
+
+  echo; echo "===== 5. 전달(@@PFX@@-vault-deliver) ====="
+  [ -x "$DELIVER" ] || { echo "FAIL  @@PFX@@-vault-deliver 를 찾을 수 없음" >&2; echo "      회전은 완료됐습니다. 전달: sudo @@PFX@@-vault-deliver $ID" >&2; exit 3; }
+  "$DELIVER" "$ID" ${DARGS[@]+"${DARGS[@]}"}; drc=$?
+  if [ $drc -ne 0 ]; then
+    echo "FAIL  Setup URI 전달 실패(rc=$drc). 회전 자체는 «완료»되어 새 자격이 활성입니다(기존 기기는 이미 끊김)." >&2
+    echo "      URI 를 다시 보내려면(옵션은 처음과 같게): sudo @@PFX@@-vault-deliver $ID ${DARGS[*]:-}" >&2
+    echo "      URI 파일만 새로 만들려면: sudo @@PFX@@-vault-admin rotate $ID" >&2
+    vlog "rotate-credentials deliver-failed $ID rc=$drc"; exit 3
+  fi
+  echo
+  echo "요약: vault $ID 의 접속 자격을 회전했습니다."
+  echo "  기존 연결된 모든 기기는 인증 실패로 끊깁니다 → 새 URI 로 'Use a Setup URI' 를 다시 하세요(데이터는 서버에 그대로, '가져오기(fetch)' 선택)."
+  echo "  E2EE 암호문·복구 코드는 그대로입니다(URI 암호문은 새로 발급됨)."
+  echo "RESULT PASS"
+  ;;
+conflicts)
+  [ $# -eq 1 ] || usage
+  load_vault "$1"
+  [ -r "$RUN/cfg/s.json" ] || die "동기화 설정이 없음(먼저 enable): $RUN/cfg/s.json"
+  T=$(mktemp -d "$SDIR/conflicts.XXXXXX") || die "임시 디렉터리 생성 실패"
+  trap 'rm -rf "$T"' EXIT
+  mkdir "$T/cfg" "$T/db" "$T/v"; ( umask 077; cp "$RUN/cfg/s.json" "$T/cfg/s.json" )
+  cli() { docker run --rm --user "$(id -u):$(id -g)" --memory 512m --network "$NET" -v "$T/cfg:/cfg" -v "$T/db:/data" -v "$T/v:/vault" "$VAULT_CLI_IMAGE" --settings /cfg/s.json --vault /vault "$@"; }
+  cli sync >"$T/sync.out" 2>&1 || { echo "sync 오류(원문 비표시): $(safe_err "$T/sync.out")" >&2; die "별도 DB 폴더 sync 실패"; }
+  cli ls >"$T/ls.out" 2>/dev/null
+  n=0
+  while IFS=$'\t' read -r path size mtime rev; do
+    case $rev in *'*') n=$((n+1)); echo "CONFLICT  $path"; cli info "$path" 2>/dev/null | grep -iE 'conflict|revision' | cut -c1-200 | sed 's/^/          /';; esac
+  done <"$T/ls.out"
+  echo "충돌 파일 $n 건 (vault $ID)"
+  vlog "conflicts $ID n=$n"
+  ;;
+retire)
+  [ $# -eq 1 ] || usage
+  ID=$1; valid_id "$ID" || exit 1
+  DB=vault-$ID; CUSER=v_$ID; CNAME=$CPREFIX$ID; SDIR=$VAULT_CONFIG_DIR/vaults/$ID
+  vault_load_admin
+  reg has "$ID" || die "레지스트리에 없음: $ID"
+  couch GET /_up; [ "$CODE" = 200 ] || die "CouchDB 응답 없음 또는 관리자 인증 실패(HTTP $CODE)"
+  # 0) 데몬 컨테이너 정지(없으면 통과) — 접근 차단 뒤에도 로컬 DB 로 계속 도는 것을 막는다
+  stop_daemon
+  # 1) _security: members 가 «비어 있으면» CouchDB 는 모든 인증 사용자에게 DB 를 열어 준다. 그래서 이름만 비우지 않고
+  #    아무도 갖지 않는 역할을 둬서 관리자 외 접근을 막는다. 404(확실히 없음)만 통과, 000/5xx 등은 실패(차단을 확인 못 함).
+  couch GET "/$DB"
+  if [ "$CODE" = 200 ]; then
+    couch PUT "/$DB/_security" '{"admins":{"names":[],"roles":[]},"members":{"names":[],"roles":["_vault_retired"]}}'
+    [ "$CODE" = 200 ] || die "_security 갱신 실패(HTTP $CODE)"
+    echo "OK    $DB 접근 차단(members 에 사용자 없음, DB 보존)"
+  elif [ "$CODE" = 404 ]; then echo "SKIP  $DB 없음(HTTP 404, 확인됨)"
+  else die "DB 상태를 확인하지 못함(HTTP $CODE) — 접근 차단 미확인, retire 중단(레지스트리 변경 없음)"; fi
+  # 2) 사용자 문서 삭제(404 면 통과, 그 밖의 비-200 은 실패)
+  couch GET "/_users/org.couchdb.user:$CUSER"
+  if [ "$CODE" = 200 ]; then
+    rev=$(printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["_rev"])')
+    couch DELETE "/_users/org.couchdb.user:$CUSER?rev=$rev"; [[ $CODE == 200 ]] || die "사용자 삭제 실패(HTTP $CODE)"
+    echo "OK    사용자 $CUSER 삭제"
+  elif [ "$CODE" = 404 ]; then echo "SKIP  사용자 $CUSER 없음(HTTP 404, 확인됨)"
+  else die "사용자 상태를 확인하지 못함(HTTP $CODE) — retire 중단(레지스트리 변경 없음)"; fi
+  # 3) 불필요해진 Setup URI·암호문 삭제(M5). 복구 코드·E2EE 암호문·CouchDB 비밀번호는 보관.
+  rm -f -- "$SDIR/uri" "$SDIR/uri-pass" "$SDIR/uri-pass.keep" "$SDIR/run/sec/uri" "$SDIR/run/sec/uri-pass"
+  # 4) 레지스트리 표시(이미 retired 면 시각 유지). 보관 폴더의 소유 uid·gid 를 기록(없을 때만; ID 재사용 거부 근거)
+  fp=$(reg get "$ID" path 2>/dev/null)
+  if [ -n "$fp" ] && [ -d "$fp" ]; then reg retire "$ID" "$(stat -c %u "$fp")" "$(stat -c %g "$fp")" || die "레지스트리 갱신 실패"
+  else reg retire "$ID" || die "레지스트리 갱신 실패"; fi
+  vlog "retired $ID"
+  echo "OK    레지스트리 retired:true (DB·폴더·복구 코드·E2EE 암호문은 보관, 삭제하지 않음; Setup URI 는 삭제)"
+  echo "RESULT PASS"
+  ;;
+purge)
+  ID=""; PLAN=0; YES=0
+  while [ $# -gt 0 ]; do case $1 in
+    --plan) PLAN=1; shift;; --yes) YES=1; shift;;
+    -*) usage;; *) [ -n "$ID" ] && usage; ID=$1; shift;;
+  esac; done
+  [ -n "$ID" ] || usage
+  valid_id "$ID" || exit 2
+  [ "$PLAN" = 1 ] || [ "$YES" = 1 ] || { echo "ERROR: 영구 삭제입니다 — 지울 것은 --plan, 실행은 --yes 가 필요합니다" >&2; exit 2; }
+  DB=vault-$ID; CUSER=v_$ID; CNAME=$CPREFIX$ID; SDIR=$VAULT_CONFIG_DIR/vaults/$ID; FOLDER=$VAULT_ROOT/$ID
+  # 안전한 삭제 대상 확인: 없으면 rc 1(건너뜀), 있으면 진짜 디렉터리(심볼릭 링크 아님)이고 realpath 가 정확히 «부모 realpath/<id>» 여야 한다(어긋나면 die).
+  safe_dir() {   # safe_dir 경로 부모경로 설명
+    [ -e "$1" ] || [ -L "$1" ] || return 1
+    [ ! -L "$1" ] && [ -d "$1" ] || die "$3 경로가 심볼릭 링크이거나 디렉터리가 아님: $1"
+    local rp rpar; rp=$(realpath -e -- "$1") && rpar=$(realpath -e -- "$2") || die "$3 경로를 확인할 수 없음: $1"
+    [ "$rp" = "$rpar/$ID" ] && [ "$(dirname "$rp")" = "$rpar" ] || die "$3 경로가 예상 위치가 아님: $1"
+    return 0
+  }
+  pcheck() {   # 사전 점검(락 안에서 다시 호출). 변경 없음.
+    reg has "$ID" || die "레지스트리에 없음: $ID"
+    [ "$(reg get "$ID" retired 2>/dev/null)" = True ] || die "보관 상태가 아닙니다: $ID (먼저 retire)"
+    local rp; rp=$(reg get "$ID" path 2>/dev/null) || rp=""
+    [ -z "$rp" ] || [ "$rp" = "$FOLDER" ] || die "레지스트리 폴더 경로가 예상과 다름: $rp"
+    [ -z "$(getent passwd "$ID" 2>/dev/null)" ] || die "회원 계정이 아직 있습니다: $ID"
+    if command -v docker >/dev/null 2>&1; then
+      local names; names=$(docker ps --format '{{.Names}}' 2>/dev/null) || die "docker 상태를 확인하지 못함"
+      printf '%s\n' "$names" | grep -qxF -- "$CNAME" && die "데몬이 실행 중입니다: $CNAME (먼저 disable)"
+    fi
+    safe_dir "$FOLDER" "$VAULT_ROOT" "vault 폴더" || true
+    safe_dir "$SDIR" "$VAULT_CONFIG_DIR/vaults" "비밀 디렉터리" || true
+    return 0
+  }
+  sz() { [ -e "$1" ] && du -sb --one-file-system -- "$1" 2>/dev/null | cut -f1 || echo 0; }
+  if [ "$PLAN" = 1 ]; then
+    pcheck
+    echo "PLAN purge $ID (변경 없음)"
+    echo "  CouchDB DB: $DB (+ 사용자 문서 org.couchdb.user:$CUSER 가 남아 있으면)"
+    docs=?; if [ -r "$VAULT_ADMIN_ENV" ]; then vault_load_admin; couch GET "/$DB"
+      [ "$CODE" = 200 ] && docs=$(printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin).get("doc_count","?"))' 2>/dev/null || echo ?); [ "$CODE" = 404 ] && docs=없음; fi
+    echo "    문서 수: $docs"
+    echo "  폴더: $FOLDER ($(sz "$FOLDER") 바이트)"
+    echo "  비밀·실행 상태: $SDIR ($(sz "$SDIR") 바이트)"
+    echo "  레지스트리 항목: $ID ($VAULT_REGISTRY, 맨 마지막에 삭제)"
+    echo "  참고: DR·members 백업의 옛 데이터는 그대로 남음. 실행: @@PFX@@-vault-admin purge $ID --yes"
+    exit 0
+  fi
+  pcheck
+  LIB=${VAULT_MAINT_LIB:-/opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh}
+  [ -r "$LIB" ] || die "정비 락 라이브러리를 읽을 수 없음($LIB) — 락 없이는 실행하지 않음"
+  . "$LIB"; maint_lock vault-purge     # 바쁘면 exit 75
+  echo "[1/5] 사전 점검"
+  pcheck; vault_load_admin
+  couch GET /_up; [ "$CODE" = 200 ] || die "CouchDB 응답 없음 또는 관리자 인증 실패(HTTP $CODE)"
+  echo "      OK 보관 상태·회원 계정 없음·데몬 없음·경로 안전"
+  vlog "purge $ID start"
+  echo "[2/5] CouchDB DB·사용자 삭제"
+  couch DELETE "/$DB"
+  case $CODE in 200|202) echo "      DB $DB 삭제";; 404) echo "      DB $DB 이미 없음";; *) die "DB 삭제 실패(HTTP $CODE)";; esac
+  couch GET "/_users/org.couchdb.user:$CUSER"
+  if [ "$CODE" = 200 ]; then
+    rev=$(printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["_rev"])') || die "사용자 문서 rev 를 읽지 못함"
+    couch DELETE "/_users/org.couchdb.user:$CUSER?rev=$rev"; [ "$CODE" = 200 ] || die "사용자 삭제 실패(HTTP $CODE)"
+    echo "      사용자 $CUSER 삭제"
+  elif [ "$CODE" = 404 ]; then echo "      사용자 $CUSER 이미 없음"
+  else die "사용자 상태를 확인하지 못함(HTTP $CODE)"; fi
+  vlog "purge $ID couch ok"
+  echo "[3/5] 폴더 삭제"
+  # 폴더 소유 uid 가 이미 없을 수 있다 → root 로 rm -rf. 경로는 safe_dir 로 방금 다시 확인한다.
+  if safe_dir "$FOLDER" "$VAULT_ROOT" "vault 폴더"; then rm -rf --one-file-system -- "$FOLDER" || die "폴더 삭제 실패: $FOLDER"; [ ! -e "$FOLDER" ] || die "폴더가 남아 있음: $FOLDER"; echo "      삭제: $FOLDER"
+  else echo "      이미 없음: $FOLDER"; fi
+  vlog "purge $ID folder ok"
+  echo "[4/5] 비밀·실행 상태 삭제"
+  if safe_dir "$SDIR" "$VAULT_CONFIG_DIR/vaults" "비밀 디렉터리"; then rm -rf --one-file-system -- "$SDIR" || die "비밀 디렉터리 삭제 실패: $SDIR"; [ ! -e "$SDIR" ] || die "비밀 디렉터리가 남아 있음: $SDIR"; echo "      삭제: $SDIR"
+  else echo "      이미 없음: $SDIR"; fi
+  vlog "purge $ID secrets ok"
+  echo "[5/5] 레지스트리 항목 삭제"
+  reg del "$ID" || die "레지스트리 항목 삭제 실패"
+  reg has "$ID" && die "레지스트리 항목이 남아 있음"
+  vlog "purge $ID ok"
+  echo "OK purge $ID"
+  ;;
+pass-show)
+  [ $# -eq 3 ] && [ "$2" = --passphrase-fd ] || usage
+  valid_id "$1" || exit 2; reg has "$1" || { echo "레지스트리에 없음: $1" >&2; exit 2; }
+  PFD=$3; SDIR=$VAULT_CONFIG_DIR/vaults/$1
+  [[ $PFD =~ ^([3-9]|[1-9][0-9]{1,2})$ ]] && { : >&"$PFD"; } 2>/dev/null || { echo "--passphrase-fd 값은 3 이상이고 열려 있어야 함" >&2; exit 2; }
+  pass_keep_until "$SDIR" >/dev/null || { echo "보관된 URI 암호문이 없거나 만료됨" >&2; exit 1; }
+  sed -n 2p "$SDIR/uri-pass.keep" | tr -d '\r\n' >&"$PFD" || exit 2
+  vlog "pass-show $1"
+  ;;
+pass-clear)
+  [ $# -eq 1 ] || usage
+  valid_id "$1" || exit 2
+  rm -f -- "$VAULT_CONFIG_DIR/vaults/$1/uri-pass.keep"; vlog "pass-clear $1"; echo "OK    URI 암호문 보관분 삭제(없었으면 그대로)"
+  ;;
+resolve) echo "not implemented" >&2; exit 2;;
+-h|--help) rotate_help; echo; rotate_credentials_help; usage;;
+*) echo "알 수 없는 명령: $CMD" >&2; usage;;
+esac

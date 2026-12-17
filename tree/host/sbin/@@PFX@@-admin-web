@@ -144,12 +144,52 @@ details.act[open]{width:min(100%,30rem)}details.act form{padding:.2rem 1rem 1rem
 .secret{display:block;font-size:1.15rem;padding:.9rem 1.1rem;color:hsl(var(--term-fg));background:hsl(var(--term-bg));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);user-select:all;word-break:break-all}
 .secret:before{content:"$ ";color:hsl(var(--term-prompt))}
 @media (max-width:34rem){header{flex-direction:column;align-items:flex-start;gap:.3rem}.card{margin:1.5rem auto;padding:1.25rem}h1{font-size:1.4rem}dl.kv{grid-template-columns:1fr}dl.kv dt{border-bottom:0;padding-bottom:0}dl.kv dd{padding-top:.15rem}form.wide2 .cols{grid-template-columns:1fr}}
+/* 공통 화면 정리(shadcn 어휘: Button h-9/h-8·Card·Badge·Alert 왼쪽 강조·Input h-9·Collapsible·Empty — 기존 변수만) */
+h1+.hint{margin:-.7rem 0 1.2rem}
+:where(a,summary,button,input,select):focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+input:not([type=radio]):not([type=checkbox]):focus-visible,select:focus-visible{outline:0}
+button{height:2.25rem}input:not([type=radio]):not([type=checkbox]),select{height:2.25rem}
+button.sm,.c-a button{height:2rem;padding:0 .8rem;font-size:.85rem}
+button.destructive:focus-visible{box-shadow:0 0 0 2px hsl(var(--background)),0 0 0 4px hsl(var(--destructive))}
+input:disabled,select:disabled{opacity:.55;cursor:not-allowed;background:hsl(var(--muted)/.5)}
+.msg{border-left:3px solid hsl(var(--muted-foreground)/.55)}.msg.warn{border-left-color:hsl(var(--warn))}.msg.err{border-left-color:hsl(var(--destructive))}.msg.ok{border-left-color:hsl(var(--ok))}
+.empty{margin:0 0 1rem;padding:1.4rem 1rem;border:1px dashed hsl(var(--border));border-radius:calc(var(--radius) + 2px);text-align:center;color:hsl(var(--muted-foreground));font-size:.9rem}
+.vg:empty{display:none}.vf .hint+.vb,.vg:empty+.vb{margin-top:.9rem}
+details.act{min-width:0;border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.04)}details.act[open]{border-radius:calc(var(--radius) + 2px)}
+details.act summary{height:2.25rem;padding:0 1rem;border-radius:inherit;transition:background-color .15s}details.act summary:hover{background:hsl(var(--accent))}details.act[open] summary{border-radius:calc(var(--radius) + 2px) calc(var(--radius) + 2px) 0 0}
+td details.act:not([open]){display:inline-block}td details.act summary{height:2rem;padding:0 .8rem;font-size:.85rem}
+h3{font-size:.95rem;font-weight:600;margin:1.4rem 0 .5rem;letter-spacing:-.01em}
+.scroll+.term,.vf+.hint,.vf+.vf{margin-top:.8rem}.vm .c-id .hint{font-weight:400}a.tg{text-decoration:none;color:inherit}a.tg:hover{background:hsl(var(--accent))}
+.scroll+dl.kv,.scroll+.scroll,dl.kv+.scroll,.scroll+.hint,.vlist+.hint,dl.kv+.hint{margin-top:.8rem}
+th{white-space:nowrap}th,td{padding:.65rem .85rem}
+/* 행 목록 + «관리 ▾» 패널(행마다 동작이 있는 화면용) */
+.vlist{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));overflow:hidden;margin-bottom:1rem}
+.vr{display:grid;grid-template-columns:minmax(7rem,1.2fr) 8rem minmax(0,3fr) minmax(9rem,12rem);gap:.4rem 1rem;align-items:center;padding:.75rem 1rem}
+.vh{padding-top:.6rem;padding-bottom:.6rem;font-size:.8rem;color:hsl(var(--muted-foreground));background:hsl(var(--muted)/.5);border-bottom:1px solid hsl(var(--border))}
+.vm+.vm{border-top:1px solid hsl(var(--border))}.vm summary{list-style:none;cursor:pointer}.vm summary::-webkit-details-marker{display:none}.vm summary:hover{background:hsl(var(--accent)/.6)}
+.vm .c-id{font-weight:600;overflow-wrap:anywhere}.vm .c-id a{color:inherit;text-decoration:none}.vm .c-id a:hover{text-decoration:underline}.vm .c-v .hint{margin:.3rem 0 0}.vm .c-v .hint+.hint{margin-top:.15rem}
+.c-a{display:flex;gap:.6rem;justify-content:flex-end;align-items:center}
+.tg{display:inline-flex;align-items:center;height:2rem;padding:0 .75rem;border:1px solid hsl(var(--input));border-radius:calc(var(--radius) - 2px);font-size:.85rem;font-weight:550;white-space:nowrap}.tg:after{content:"▾";margin-left:.4rem;font-size:.7rem}
+details[open]>summary .tg:after{content:"▴"}details[open]>summary{background:hsl(var(--accent)/.5)}
+.vp{display:grid;gap:1rem;padding:1rem;border-top:1px solid hsl(var(--border));background:hsl(var(--muted)/.35)}
+.vf{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);padding:1rem 1.1rem}
+.vf h3{margin:0 0 .4rem;font-size:.95rem}.vf .hint{margin:.2rem 0 0}.vf .msg{margin:.4rem 0 .6rem}
+.vg{display:grid;grid-template-columns:12rem minmax(0,28rem);gap:.7rem 1rem;align-items:center;margin:.9rem 0 1rem}.vg label{margin:0}
+.vb{display:flex;justify-content:flex-start}.vb button{min-width:9rem}
+.vdanger{border-color:hsl(var(--destructive)/.55);box-shadow:0 0 0 1px hsl(var(--destructive)/.18)}.vdanger h3{color:hsl(var(--destructive))}
+@media (max-width:700px){header{align-items:stretch;gap:.4rem;padding:.5rem .75rem}header nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -.25rem;padding:0 .25rem}header nav::-webkit-scrollbar{display:none}header nav a,header nav button,header nav form{flex:none}main{padding:1.25rem .9rem 2.5rem}.line{flex-wrap:wrap}.line>input{flex:1 1 100%}.line>button{width:100%}
+.vh{display:none}.vr{grid-template-columns:minmax(0,1fr) auto;padding:.8rem}.vr .c-acc{grid-column:2;grid-row:1;justify-self:end}.vr .c-v{grid-column:1/-1}.vr .c-a{grid-column:1/-1;justify-content:flex-start}.vg{grid-template-columns:1fr;gap:.35rem}.vb button{width:100%}.vp{padding:.7rem}
+.cards{border:0;background:transparent;overflow:visible}.cards table{display:block;min-width:0}.cards thead{display:none}.cards tbody{display:grid;gap:.7rem}
+.cards tr{display:block;padding:.35rem .9rem;border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card))}
+.cards td{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.4rem 0;border:0;white-space:normal;text-align:right}
+.cards td:before{content:attr(data-label);flex:none;color:hsl(var(--muted-foreground));font-size:.8rem;text-align:left}.cards td[data-label=""]:before{display:none}.cards td[data-label=""]{justify-content:flex-start}
+.cards tr:hover{background:hsl(var(--card))}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 """
 JS = r"""
 (function(){var r=document.documentElement;function cur(){return r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}
 document.querySelectorAll('[data-theme-toggle]').forEach(function(b){b.addEventListener('click',function(){var n=cur()==='dark'?'light':'dark';r.setAttribute('data-theme',n);try{localStorage.setItem('adm-theme',n)}catch(e){}})})})();
-document.querySelectorAll('header nav a').forEach(function(a){if(a.getAttribute('href')===location.pathname)a.setAttribute('aria-current','page')});
+document.querySelectorAll('header nav a').forEach(function(a){if(a.getAttribute('href')===location.pathname)a.setAttribute('aria-current','page')});(function(){var n=document.querySelector('header nav'),c=n&&n.querySelector('a[aria-current]');if(c&&n.scrollWidth>n.clientWidth)n.scrollLeft=c.offsetLeft-(n.clientWidth-c.offsetWidth)/2})();
 function paint(el,text){while(el.firstChild)el.removeChild(el.firstChild);text.split('\n').forEach(function(l,i,all){if(i===all.length-1&&l==='')return;var s=document.createElement('span');var c='ln';if(/^\[\d+\/\d+\]/.test(l))c+=' step';else if(/^(OK|성공)/.test(l))c+=' ok';else if(/^(경고|WARN)/.test(l))c+=' warn';else if(/^(실패|FAIL|오류|ERROR)/.test(l))c+=' err';else if(/^(=+|-+)$/.test(l.trim()))c+=' dim';s.className=c;s.textContent=l===''?' ':l;el.appendChild(s)})}
 document.querySelectorAll('pre.log').forEach(function(p){paint(p,p.textContent)});
 document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){var t=document.getElementById(b.dataset.copy).textContent;if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨'},function(){b.textContent='복사 실패 - 직접 선택하세요'})}else{b.textContent='이 브라우저는 복사를 지원하지 않습니다 - 직접 선택하세요'}})});
@@ -181,9 +221,26 @@ THEME_BTN = ('<button type="button" class="icon" data-theme-toggle aria-label="�
              '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>'
              '<svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>')
 
+def p1_cards(html):
+    """표(.scroll > table)마다 td 에 data-label(머리글 글자)을 달고 «cards» 표시 — 좁은 화면에서 행이 카드로 바뀐다(CSS). td 개수가 머리글과 다르면(colspan 등) 그대로 둔다."""
+    def tab(m):
+        if m[2].count("<tr>") > 15: return m[0]      # 긴 기록 표(감사 이벤트 등)는 카드로 바꾸면 화면이 수십 배 길어진다 — 가로 스크롤 표로 둔다
+        heads = [E(re.sub(r"<[^>]+>", "", h).strip()) for h in re.findall(r"<th[^>]*>(.*?)</th>", m[1], re.S)]
+        def row(r):
+            if r[1].count("<td") != len(heads): return r[0]
+            it = iter(heads); return "<tr>" + re.sub(r"<td(?=[ >])", lambda _: f'<td data-label="{next(it)}"', r[1]) + "</tr>"
+        return '<div class="scroll cards"><table>' + m[1] + "<tbody>" + re.sub(r"<tr>(.*?)</tr>", row, m[2], flags=re.S) + "</tbody></table></div>"
+    return re.sub(r'<div class="scroll"><table>(<thead>.*?</thead>)<tbody>(.*?)</tbody></table></div>', tab, html, flags=re.S)
+PAGE_NAV = {"회원": "/members", "회원 등록": "/members/new", "상태": "/status", "웹 공개": "/publish", "Golden": "/golden", "서비스": "/service", "디스크 정리": "/disk", "접속 지역": "/geo", "시스템 설정": "/system", "재확인": "/stepup"}
+FAVICON = "data:image/svg+xml," + __import__("urllib.parse").parse.quote("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='#171717'/><path d='M16 16L9 9M16 16L23 10M16 16L16 24' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/><g fill='#fff'><circle cx='16' cy='16' r='3'/><circle cx='9' cy='9' r='2'/><circle cx='23' cy='10' r='2'/><circle cx='16' cy='24' r='2'/></g><circle cx='25.5' cy='25.5' r='4.5' fill='#f5b13d' stroke='#171717' stroke-width='1.5'/></svg>")
 def page(title, body, nav=""):
+    cur = PAGE_NAV.get(title) or ("/members" if title.startswith("회원 ") else None)      # 현재 화면 메뉴 강조(서버에서 — JavaScript 없이도 보인다)
+    if cur: nav = nav.replace(f'<a href="{cur}">', f'<a href="{cur}" aria-current="page">', 1)
+    body = p1_cards(body)
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta name="robots" content="noindex,nofollow"><title>{E(title)} · {E(BRAND)}</title><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/admin.css">'
+            f'<meta name="robots" content="noindex,nofollow"><title>{E(title)} · {E(BRAND)} 관리</title><link rel="icon" href="{FAVICON}">'
+            f'<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">'
+            f'<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/admin.css">'
             f'<script src="/static/admin.js" defer></script></head><body><header><span class="brand"><i></i>{E(BRAND)} 관리</span><nav>{nav}{THEME_BTN}</nav></header>'
             f'<main>{body}</main></body></html>').encode()
 
@@ -573,10 +630,33 @@ def status_body(token, ov, doc, ev, note="", setup=None):
     else: out += table(("시각(UTC)", "종류", "작업", "사용자", "결과", "사유", "경로"), [f'<tr><td>{E(tm(e.get("ts")))}</td><td>{E(e.get("event"))}</td><td class="mono">{E(e.get("op") or "-")}</td><td>{E(e.get("user") or "-")}</td><td>{E(e.get("result") or "-")}</td><td>{E(e.get("reason") or "-")}</td><td>{E(e.get("via") or "-")}</td></tr>' for e in evs[:50]], "기록이 없습니다.") + '<p class="hint">최근 50건(인자 값·접속 IP 는 보여 주지 않습니다).</p>'
     return out
 
-def pub_btn(token, act, app, label):
-    return (f'<form class="inline" method="post" action="/publish/app"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="act" value="{E(act)}"><input type="hidden" name="app" value="{E(app)}">'
-            f'<button type="submit" class="ghost">{E(label)}</button></form>')
-
+def p1_vform(token, path, title, hint, fields, btn, cls="secondary", warn="", box=""):
+    """행 패널 안의 폼 1개: 제목 → (위험이면 경고 먼저) → 설명 → 라벨|입력 2열 → 단추(마지막). fields = [(id, 라벨, 입력 html)]. 숨은 값은 입력 html 에 그대로."""
+    g = "".join(f'<label for="{i}">{l}</label>{h}' for i, l, h in fields)
+    return (f'<form method="post" action="{path}" autocomplete="off" class="vf{box}"><input type="hidden" name="csrf" value="{E(token)}"><h3>{E(title)}</h3>{warn}<p class="hint">{E(hint)}</p>'
+            f'<div class="vg">{g}</div><div class="vb"><button type="submit" class="{cls}">{E(btn)}</button></div></form>')
+def p1_app_row(token, a):
+    """공개 앱 1행: 이름·회원 / 상태 / 포트·접근·만료 / 동작(중단 해제 단추 또는 «관리 ▾» 패널: 운영 지정·해제, 공개 중단). 동작·필드는 기존 /publish/app 폼과 같다."""
+    n = a.get("name"); mem = a.get("member")
+    if not (isinstance(n, str) and isinstance(mem, str)): return ""
+    e = E(n); killed = a.get("state") == "killed"; keep = a.get("keep") is True
+    st = badge("중단됨", "bad") if killed else badge(a.get("state"), "ok" if a.get("state") == "active" else "warn")
+    ex = badge("운영(만료 없음)", "ok") if keep else E(a.get("expires") or "-")
+    hid = lambda act: f'<input type="hidden" name="act" value="{act}"><input type="hidden" name="app" value="{e}">'
+    ps = [p1_vform(token, "/publish/app", "운영 해제" if keep else "운영 지정(만료 없음)", "운영 앱은 만료 없이 유지합니다. 해제하면 기본 기간 규칙으로 돌아갑니다." if keep else "만료 없이 유지합니다. 나중에 «운영 해제» 로 되돌릴 수 있습니다.", [], "운영 해제" if keep else "운영 지정", warn=hid("unkeep" if keep else "keep"))]
+    if not killed:
+        ps.append(p1_vform(token, "/publish/app", "앱 공개 중단", "이 앱의 공개를 중단합니다(해제하면 다시 열립니다).", [], "공개 중단", "destructive",
+                           '<p class="msg err" role="alert"><b>위험</b> — 이 앱의 주소가 바로 닫힙니다.</p>' + hid("kill"), " vdanger"))
+    quick = f'<button type="submit" form="vun-{e}" class="secondary">중단 해제</button>' if killed else ""
+    uf = f'<form id="vun-{e}" method="post" action="/publish/app"><input type="hidden" name="csrf" value="{E(token)}">{hid("unkill")}</form>' if killed else ""
+    cells = (f'<span class="c-id">{e}<div class="hint"><a href="/member/{E(mem)}">{E(mem)}</a></div></span><span class="c-acc">{st}</span>'
+             f'<span class="c-v"><div class="hint">포트 {E(num(a.get("port")))} · 접근 {E(a.get("access"))}</div><div class="hint">만료 {ex}</div></span><span class="c-a">{quick}<span class="tg">관리</span></span>')
+    return f'<div class="vm"><details><summary class="vr">{cells}</summary><div class="vp">{"".join(ps)}</div></details>{uf}</div>'
+def p1_pub_apps(token, apps):
+    rows = [x for x in (p1_app_row(token, a) for a in apps.get("apps") or []) if x]
+    if not rows: return '<p class="empty">공개 중인 앱이 없습니다.</p>'
+    head = "".join(f"<span>{h}</span>" for h in ("앱 · 회원", "상태", "포트·접근·만료", "동작"))
+    return f'<div class="vlist"><div class="vh vr" aria-hidden="true">{head}</div>{"".join(rows)}</div>'
 def site_state(b):
     if not isinstance(b, dict): return badge("공개 안 됨")
     t = SITE_B.get(b.get("state"), ("알 수 없음", "warn"))
@@ -607,16 +687,9 @@ def publish_body(token, site, apps, members, note=""):
     out += "<h2>앱</h2>"
     if not isinstance(apps, dict): return out + msg("앱 목록을 읽지 못했습니다(app-sync 도구가 없거나 응답 오류).", True)
     for u in apps.get("unparsed") or []: out += msg("해석하지 못한 출력: " + u)
-    rows = []
-    for a in apps.get("apps") or []:
-        n, killed = a.get("name"), a.get("state") == "killed"
-        acts = ((pub_btn(token, "unkill", n, "중단 해제") if killed else life_form(token, "", "kill", "중단", "이 앱의 공개를 중단합니다(해제하면 다시 열립니다).", f'<input type="hidden" name="act" value="kill"><input type="hidden" name="app" value="{E(n)}">', step=False, path="/publish/app", cls=" danger", uid="a" + str(n)))
-                + (pub_btn(token, "unkeep", n, "운영 해제") if a.get("keep") else pub_btn(token, "keep", n, "운영 지정")))
-        rows.append(f'<tr><td class="mono">{E(n)}</td><td><a href="/member/{E(a.get("member"))}">{E(a.get("member"))}</a></td><td>{badge("중단됨", "bad") if killed else badge(a.get("state"), "ok" if a.get("state") == "active" else "warn")}</td>'
-                    f'<td>{E(num(a.get("port")))}</td><td>{E(a.get("access"))}</td><td>{badge("운영(만료 없음)", "ok") if a.get("keep") else E(a.get("expires") or "-")}</td><td><div class="actions">{acts}</div></td></tr>')
-    out += table(("앱", "회원", "상태", "포트", "접근", "만료", ""), rows, "공개 중인 앱이 없습니다.")
+    out += p1_pub_apps(token, apps)
     pol = (pub or {}).get("policy") or {}
-    return out + ('<p class="hint">«운영 지정» 은 만료 없이 유지합니다. 목록은 최대 20초 전 값일 수 있습니다.' + (f' 정책: 회원당 최대 {num(pol.get("max_apps"))}개 · 기본 {num(pol.get("default_days"))}일.' if pol.get("max_apps") is not None else "") + "</p>")
+    return out + ('<p class="hint">«운영 지정»·«공개 중단» 은 행의 «관리» 패널에서 합니다(운영 지정은 만료 없이 유지). 목록은 최대 20초 전 값일 수 있습니다.' + (f' 정책: 회원당 최대 {num(pol.get("max_apps"))}개 · 기본 {num(pol.get("default_days"))}일.' if pol.get("max_apps") is not None else "") + "</p>")
 
 def site_section(token, mid, site):
     out = "<h2>웹 공개</h2>"

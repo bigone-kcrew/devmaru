@@ -1,0 +1,48 @@
+#!/bin/sh
+# ai-vault status: ~/vault/.ai-vault/status.json 만 읽어 동기화 상태를 요약한다(노트 내용·경로는 읽지도 출력하지도 않음).
+# 종료 코드: 0 정상 · 1 STALE/동기화 지연/충돌 · 2 상태 파일 없음·손상·사용법 오류. 의존: sh + python3(Golden 에 있음).
+# 상태 파일 위치 재정의(시험용): AI_VAULT_DIR (기본 $HOME/vault/.ai-vault)
+[ "$1" = status ] && [ $# -eq 1 ] || { echo "usage: ai-vault status" >&2; exit 2; }
+F="${AI_VAULT_DIR:-$HOME/vault/.ai-vault}/status.json"
+[ -r "$F" ] || { echo "상태 파일 없음: vault 동기화가 켜지지 않았거나 아직 첫 점검 전입니다." >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 없음" >&2; exit 2; }
+exec python3 -I - "$F" <<'PY'
+import sys, json, datetime as dt
+STALE = 5  # 분
+try:
+    s = json.load(open(sys.argv[1]))
+    assert isinstance(s, dict)
+except Exception:
+    print("상태 파일 손상(읽을 수 없음).", file=sys.stderr); sys.exit(2)
+now = dt.datetime.now(dt.timezone.utc)
+def ago(k):
+    try:
+        t = dt.datetime.strptime(s[k], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+        return max(0, int((now - t).total_seconds() // 60)), s[k]
+    except Exception:
+        return None, None
+chk, chk_t = ago("last_check"); ok, ok_t = ago("last_sync_ok")
+bad = False
+if chk is None:
+    print("상태 파일 손상(last_check 없음).", file=sys.stderr); sys.exit(2)
+print("마지막 점검: %s (%d분 전)" % (chk_t, chk))
+if chk > STALE:
+    print("STALE: 상태 점검이 %d분 넘게 멈췄습니다(동기화 컨테이너 확인 필요)." % STALE); bad = True
+if ok is None:
+    print("마지막 동기화 성공: 없음"); bad = True
+else:
+    print("마지막 동기화 성공: %s (지연 %d분)" % (ok_t, ok))
+    if ok > STALE and chk <= STALE:
+        print("지연: CouchDB 응답이나 데몬이 %d분 넘게 확인되지 않았습니다." % STALE); bad = True
+n = s.get("conflicts_count")
+if isinstance(n, int):
+    print("충돌: %d건" % n)
+    if n > 0:
+        print("충돌은 해소하지 말고 사용자에게 알리세요."); bad = True
+else:
+    print("충돌: 알 수 없음")
+d = s.get("disk_bytes")
+if isinstance(d, (int, float)):
+    print("디스크: %.1f MB" % (d / 1048576))
+sys.exit(1 if bad else 0)
+PY

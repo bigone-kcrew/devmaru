@@ -47,6 +47,9 @@
 |---|---|---|---|
 | [PostgreSQL](https://www.postgresql.org) · [pgvector](https://github.com/pgvector/pgvector) · [pg_bigm](https://github.com/pgbigm/pg_bigm) | 이미지 · 소스 태그 | 각 라이선스 | 설치 서버에서 빌드 |
 | [n8n](https://github.com/n8n-io/n8n) · [SFTPGo](https://github.com/drakkan/sftpgo) · [Uptime Kuma](https://github.com/louislam/uptime-kuma) · [Ollama](https://ollama.com) | 이미지 태그 | 각 라이선스 | 설치 서버가 직접 받음 |
+| [Apache CouchDB](https://couchdb.apache.org) (obsidian 모듈) | 이미지 `couchdb:3.5.4@sha256:7a230ebf…` | Apache-2.0 | 대조 필요 |
+| [Self-hosted LiveSync · livesync-cli](https://github.com/vrtmrz/obsidian-livesync) (obsidian 모듈) | 이미지 `ghcr.io/vrtmrz/livesync-cli:1.0.56-cli@sha256:74abb9af…` · 설치 때 내려받는 `generate_setup_uri.ts`·`livesync-commonlib.ts`(커밋 `6258b54`·sha256 고정) | MIT | 대조 필요 |
+| [Deno](https://github.com/denoland/deno) (obsidian 모듈, Setup URI 생성기 실행용) | 이미지 `denoland/deno:2.5.6@sha256:3ea71953…` · `deno.lock` 이 잠그는 npm 의존성(라이선스 대조 **안 함**) | MIT | 대조 필요 |
 | [Caddy](https://caddyserver.com) · [Docker](https://www.docker.com) · [Cockpit](https://cockpit-project.org) · [restic](https://restic.net) | 패키지 | 각 라이선스 | 설치 서버가 직접 받음 |
 
 ---

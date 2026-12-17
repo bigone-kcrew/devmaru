@@ -121,6 +121,7 @@ root = sys.argv[1]
 ALLOW = {"tst-member-rootless-provision": "회원 rootless 데몬 설치(CLI 전용·도우미 미호출)",
          "tst-member-command": "rootless docker compose(CLI 전용)", "tst-member-list": "docker exec 인자(컨테이너 안)",
          "tst-site-note": "site-sync 타이머 전용(도우미 미호출)",
+         "tst-member-recreate-one": "docker exec 인자(컨테이너 안 setpriv — PRIV 배열, CLI 전용·도우미 미호출)",
          "tst-app-sync": "도우미 app.kill/unkill/keep/unkeep·app.list 가 부름 — run_member 가 host setpriv. 1.8.4 부터 도우미 유닛에 User= 가 없어 CAP_SETUID 유지(admin_install_test·admin-app-vm-test.py)"}
 bad = []
 for d, _, fs in os.walk(root):

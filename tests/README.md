@@ -58,3 +58,7 @@ dev/devmaru-dev check                     # check-release + run-all --fast
 
 ---
 구현 상태 확인: `ls kit/tests/run-all.sh kit/tests/NOT-STANDALONE.list kit/tests/SLOW.list dev/devmaru-dev` — `SLOW.list` 가 없으면 `--fast` 는 아무것도 제외하지 않습니다.
+
+## 6. VM·docker 전용 시험 (`tests/docker/`, run-all 대상 아님)
+
+`obsidian-{couchdb,security,sync,setup-uri,member-setup,restore}.sh` — 실제 docker·CouchDB·livesync-cli 가 필요해 장비(VM)에서 직접 실행합니다: `bash kit/tests/docker/obsidian-<이름>.sh`(일회용 컨테이너만 만들고 끝나면 지움. restore 는 rsync 도 필요). **root 가 아닌 docker 그룹 사용자로 실행하세요** — root 에서는 도구가 시험용 환경 변수를 거부합니다(M2). 이미 같은 시험이 남긴 `~/vtask*` 폴더·네트워크가 있으면 먼저 지웁니다. 렌더한 도구를 원본 키트 모양으로 배치하는 `obsidian_layout.sh` 를 씁니다. 오프라인 시험은 `obsidian_{stage,hooks,deliver,skill,recreate,open,passkeep,purge,folderok}_test.sh`(`obsidian_open_test.sh` 는 `obsidian_open_page.js` 를 node 로 돌리며 node 가 없으면 그 부분만 건너뜀).

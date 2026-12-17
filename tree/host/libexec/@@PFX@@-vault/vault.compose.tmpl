@@ -1,0 +1,32 @@
+# @@PFX@@-vault-<id>: 회원 vault 동기화 컨테이너(공식 livesync-cli 데몬 + 상태 사이드카). @@PFX@@-vault-admin enable 이 환경 변수를 채워
+#   docker compose -p <프로젝트> -f 이 파일 up -d  로 띄운다(직접 실행하지 말 것). 변수는 전부 필수(:?)이며 기본값이 없는 것은 admin 이 넣는다.
+# 비밀은 환경 변수·인자로 넣지 않는다: VAULT_RUN/sec(루트 전용 상위 디렉터리 안, 파일은 회원 uid 0400)를 /run/secrets 로 읽기 전용 마운트.
+# 이미지를 다시 빌드할 수 없으므로 엔트리포인트·사이드카 스크립트를 읽기 전용으로 얹는다.
+services:
+  vault:
+    image: ${VAULT_CLI_IMAGE:?}
+    container_name: ${VAULT_CNAME:?}
+    user: "${VAULT_UID:?}:${VAULT_GID:-${VAULT_UID:?}}"
+    entrypoint: ["/bin/sh", "/opt/ai-vault/vault-entry.sh"]
+    environment:
+      VAULT_COUCH_USER: ${VAULT_COUCH_USER:?}
+      VAULT_DB: ${VAULT_DB:?}
+      VAULT_COUCH_URL: ${VAULT_COUCH_INT_URL:?}
+      VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:?}
+      VAULT_STATUS_INTERVAL: ${VAULT_STATUS_INTERVAL:-60}
+    volumes:
+      - ${VAULT_RUN:?}/cfg:/cfg          # settings(s.json: 접속 정보 포함, 회원 uid 0700, 회원 컨테이너에는 마운트하지 않음)
+      - ${VAULT_RUN:?}/db:/data          # 로컬 DB(vault 폴더와 다른 볼륨)
+      - ${VAULT_FOLDER:?}:/vault         # 회원 vault 폴더(dev-<id> 의 ~/vault 와 같은 폴더)
+      - ${VAULT_RUN:?}/sec:/run/secrets:ro
+      - ${VAULT_SCRIPTS:?}/vault-entry.sh:/opt/ai-vault/vault-entry.sh:ro
+      - ${VAULT_SCRIPTS:?}/vault-status.sh:/opt/ai-vault/vault-status.sh:ro
+    mem_limit: ${VAULT_DMEM:-256m}
+    cpus: 0.5
+    stop_grace_period: 30s
+    restart: unless-stopped
+    networks: [svc]
+networks:
+  svc:
+    external: true
+    name: ${VAULT_NET:-@@PFX@@-vault-net}

@@ -105,6 +105,6 @@ o=$(MODS="caddy crawlguard" CGJSON="$T/bad.json" dr); chk "문제: 표 없음·�
 o=$(MODS="caddy" CGJSON="$T/bad.json" dr); chk "모듈 꺼짐 → 출력 없음" bash -c "[ -z \"\$1\" ]" _ "$o"
 echo "== 모듈 목록·설치기"
 chk "modules.list 에 crawlguard(host·선택·기본 끔)" grep -q '^crawlguard|host|||0|0||' "$H/kit/config/modules.list"
-chk "devmaru-install: OPTIONAL 에 있고 DEFAULT_OPTIONAL 에는 없다(기본 끔)" bash -c "grep -q '\"admin\", \"crawlguard\"\]' '$H/kit/bin/devmaru-install' && ! grep '^DEFAULT_OPTIONAL' '$H/kit/bin/devmaru-install' | grep -q crawlguard && grep -q '\"crawlguard\": (' '$H/kit/bin/devmaru-install'"
+chk "devmaru-install: OPTIONAL 에 있고 DEFAULT_OPTIONAL 에는 없다(기본 끔)" bash -c "grep -q '\"admin\", \"crawlguard\"[],]' '$H/kit/bin/devmaru-install' && ! grep '^DEFAULT_OPTIONAL' '$H/kit/bin/devmaru-install' | grep -q crawlguard && grep -q '\"crawlguard\": (' '$H/kit/bin/devmaru-install'"
 chk "devmaru-install 문법" python3 -m py_compile "$H/kit/bin/devmaru-install"
 finish

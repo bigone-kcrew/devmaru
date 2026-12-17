@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# @@PFX@@-vault-deliver (관리자, root) — 회원에게 Obsidian 연결 정보(Setup URI)를 전달한다(C14). 링크 서비스는 쓰지 않는다.
+#   @@PFX@@-vault-deliver <id> [--channel stdout|webhook] [--to ADDRESS] [--passphrase-fd N]
+# 유효기간은 생성기가 돌려주는 실제 usableUntil(uri-until)이며 옵션으로 정하지 않는다(실측 길이는 RESULT.md).
+# 공통: 새 Setup URI 를 일회성으로 생성(같은 복구 코드·E2EE 암호문 재사용, 디스크에는 임시 폴더에만 씀).
+#   stdout(기본): URI 와 «URI 암호문» 을 관리자 터미널에 한 번만 출력 + 비밀 아닌 연결 정보(서버·DB). 암호문은 URI 와 «다른 경로» 로 전달.
+#   webhook: n8n 웹훅(메일)으로 URI 만 POST — 암호문은 보내지 않고 관리자 터미널에만 출력.
+#     설정 파일 VAULT_DELIVER_ENV(기본 /opt/@@PFX@@/config/vault-deliver.env; root 소유·0600/0640·심볼릭 링크 아님):
+#       VAULT_DELIVER_WEBHOOK_URL=… VAULT_DELIVER_WEBHOOK_TOKEN=… [VAULT_DELIVER_MAIL_TO=…] [VAULT_OPEN_PAGE=0|1]   (--to 가 우선; OPEN_PAGE=1 이면 본문에 open_url=<서버>/open#<URI> 추가, 기본 0)
+#     https 만 허용(루프백·점 없는 내부 이름은 http 허용), 토큰은 curl -K - (stdin) 로만 전달, 리다이렉트 안 따름, 2xx 아니면 실패.
+# --passphrase-fd N (webhook 전용, 호출 프로그램용): URI 암호문을 «파일 디스크립터 N 에만» 쓴다(성공했을 때 마지막에, 값만·줄바꿈 없음). stdout·stderr·로그에는 암호문도 «암호문 블록» 도 없다.
+#   N 은 3 이상 숫자이고 이미 열려 있어야 한다(아니면 URI 를 만들기 전에 거부). 어떤 실패에서도 N 에는 아무것도 쓰지 않는다. 옵션이 없으면 위의 터미널 출력 그대로.
+# 성공하면 저장된 uri·uri-pass 와 run/sec/uri* 삭제(M5; 첫 동기화 전이라 데몬이 읽을 수 있으면 run/sec 는 남김). 실패하면 아무것도 지우지 않고 암호문도 출력하지 않는다.
+# 환경: @@PFX@@-vault-admin 과 같다 + VAULT_DELIVER_ENV·VAULT_DELIVER_CURL(시험용, root 에서는 VAULT_TEST_MODE=1 필요)
+set +x
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+for f in "$HERE/../lib/vault-common.sh" /usr/local/libexec/@@PFX@@-vault/vault-common.sh; do [ -r "$f" ] && { . "$f"; break; }; done
+type vault_load_admin >/dev/null 2>&1 || { echo "ERROR: vault-common.sh 를 찾을 수 없음" >&2; exit 1; }
+vault_override_check "$EUID" || exit 1
+VLOG_TAG=vault-deliver
+usage() { echo "usage: @@PFX@@-vault-deliver <id> [--channel stdout|webhook] [--to ADDRESS] [--passphrase-fd N]" >&2; exit 2; }
+ID=""; CHANNEL=stdout; TO=""; PFD=""; HAVE_PFD=""
+while [ $# -gt 0 ]; do case $1 in
+  --channel) [ $# -ge 2 ] || usage; CHANNEL=$2; shift 2;;
+  --to) [ $# -ge 2 ] || usage; TO=$2; shift 2;;
+  --passphrase-fd) [ $# -ge 2 ] || usage; PFD=$2; HAVE_PFD=1; shift 2;;
+  -h|--help) usage;;
+  -*) echo "알 수 없는 옵션: $1" >&2; usage;;
+  *) [ -n "$ID" ] && usage; ID=$1; shift;;
+esac; done
+[ -n "$ID" ] || usage
+valid_id "$ID" || exit 1
+case $CHANNEL in stdout|webhook) ;; *) die "--channel 은 stdout 또는 webhook";; esac
+if [ -n "$HAVE_PFD" ]; then   # 암호문 fd: URI 를 만들기 전에 검사(웹훅 전용·3 이상·열려 있음)
+  [ "$CHANNEL" = webhook ] || die "--passphrase-fd 는 --channel webhook 에서만(stdout 채널은 URI 가 터미널에 나옴)"
+  [[ $PFD =~ ^([3-9]|[1-9][0-9]{1,2})$ ]] || die "--passphrase-fd 값은 3 이상의 숫자"
+  { : >&"$PFD"; } 2>/dev/null || die "--passphrase-fd $PFD 가 열려 있지 않음"
+fi
+PUBLIC=${VAULT_PUBLIC_URL:-https://@@VAULT_HOST@@}
+SETUP_URI=${VAULT_SETUP_URI_BIN:-$HERE/@@PFX@@-vault-setup-uri}; [ -x "$SETUP_URI" ] || SETUP_URI=/usr/local/libexec/@@PFX@@-vault/@@PFX@@-vault-setup-uri
+DB=vault-$ID; CUSER=v_$ID; SDIR=$VAULT_CONFIG_DIR/vaults/$ID
+
+reg has "$ID" || die "레지스트리에 없음: $ID"
+[ "$(reg get "$ID" retired 2>/dev/null)" = True ] && die "보관(retired)된 vault 입니다: $ID"
+for f in couch-password e2ee-passphrase recovery; do [ -s "$SDIR/$f" ] || die "비밀 파일이 없음: $SDIR/$f"; done
+[ -x "$SETUP_URI" ] || die "@@PFX@@-vault-setup-uri 를 찾을 수 없음"
+
+if [ "$CHANNEL" = webhook ]; then   # 설정·수신자 검증은 URI 를 만들기 전에(값은 로그·출력에 쓰지 않음)
+  CURL=${VAULT_DELIVER_CURL:-curl}; command -v "$CURL" >/dev/null || die "curl 을 찾을 수 없음"
+  CONF=${VAULT_DELIVER_ENV:-/opt/@@PFX@@/config/vault-deliver.env}
+  want=0; [ "${VAULT_TEST_MODE:-}" = 1 ] && want=$EUID   # 시험에서만 «현재 사용자 소유» 허용
+  [ -f "$CONF" ] && [ ! -L "$CONF" ] || die "설정 파일이 없거나 심볼릭 링크임: $CONF"
+  read -r o m < <(stat -c '%u %a' "$CONF"); [ "$o" = "$want" ] && { [ "$m" = 600 ] || [ "$m" = 640 ]; } || die "설정 파일은 root 소유·0600 또는 0640 이어야 함: $CONF"
+  cfg() { sed -n "s/^$1=//p" "$CONF" | tail -n1; }
+  WURL=$(cfg VAULT_DELIVER_WEBHOOK_URL); WTOK=$(cfg VAULT_DELIVER_WEBHOOK_TOKEN); [ -n "$TO" ] || TO=$(cfg VAULT_DELIVER_MAIL_TO)
+  [ -n "$WURL" ] && [ -n "$WTOK" ] || die "설정에 VAULT_DELIVER_WEBHOOK_URL·VAULT_DELIVER_WEBHOOK_TOKEN 이 필요함"
+  url_ok() {   # https, 또는 루프백·점 없는 내부 이름만 http
+    [[ $1 =~ ^(https?)://([^/:?#@]+|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$ ]] || return 1
+    if [ "${BASH_REMATCH[1]}" = http ]; then h=${BASH_REMATCH[2]}; [[ $h == localhost || $h == 127.* || $h == '[::1]' || $h != *.* ]] || return 2; fi
+  }
+  url_ok "$WURL"; case $? in 1) die "웹훅 주소 형식 오류(https://호스트[:포트]/경로)";; 2) die "http 는 루프백·내부 이름에만 허용(그 밖은 https)";; esac
+  [[ $WTOK =~ ^[A-Za-z0-9._~+/=-]{16,256}$ ]] || die "웹훅 토큰 형식 오류(16~256자 영숫자·._~+/=-)"
+  OPEN=$(cfg VAULT_OPEN_PAGE); OPEN=${OPEN:-0}   # 1 = 페이로드에 open_url(안내 페이지 https://<서버>/open#<URI>) 추가. 기본 0 = 기존 동작
+  case $OPEN in 0|1) ;; *) die "VAULT_OPEN_PAGE 는 0 또는 1";; esac
+  [ "$OPEN" = 0 ] || [[ $PUBLIC =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "VAULT_OPEN_PAGE=1 에는 https://호스트[:포트] 형식의 서버 주소(VAULT_PUBLIC_URL)가 필요함"
+  [ -n "$TO" ] || die "받는 사람 주소가 없음(--to ADDRESS 또는 설정의 VAULT_DELIVER_MAIL_TO)"
+  [[ $TO =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$ ]] && [ ${#TO} -le 254 ] || die "받는 사람 주소 형식 오류"
+fi
+
+T=$(mktemp -d "$SDIR/deliver.XXXXXX") || die "임시 디렉터리 생성 실패"
+trap 'rm -rf -- "$T"' EXIT
+# 1) 새 URI(같은 복구 코드) — 임시 디렉터리에만 쓰고 끝나면 지운다
+LIVESYNC_HOST=$PUBLIC LIVESYNC_USER=$CUSER LIVESYNC_PASS=$(cat "$SDIR/couch-password") LIVESYNC_DB=$DB \
+  LIVESYNC_PASSPHRASE=$(cat "$SDIR/e2ee-passphrase") id_recovery_code=$(cat "$SDIR/recovery") uri_mode=ephemeral \
+  "$SETUP_URI" "$ID" --out "$T" >/dev/null 2>"$T/.err" \
+  || { echo "래퍼 오류(원문 비표시): $(safe_err "$T/.err")" >&2; die "Setup URI 생성 실패"; }
+cmp -s "$T/recovery" "$SDIR/recovery" || die "복구 코드가 달라짐(키가 바뀔 뻔했음) — 중단"
+[ -s "$T/uri" ] && [ -s "$T/uri-pass" ] || die "Setup URI 산출 파일 누락"
+# 실제 만료: 생성기의 usableUntil(ms epoch) 또는 none(영구). 이미 지났거나 형식이 이상하면 중단
+UNTIL=$(cat "$T/uri-until" 2>/dev/null); EXPIRES=""
+if [ "$UNTIL" != none ]; then
+  [[ $UNTIL =~ ^[0-9]{13}$ ]] && [ "$UNTIL" -gt "$(date +%s%3N)" ] || die "Setup URI 만료 시각(uri-until)이 없거나 올바르지 않음"
+  EXPIRES=$(date -u -d "@$((UNTIL/1000))" +%Y-%m-%dT%H:%M:%SZ)
+fi
+
+post_json() {   # post_json URL 본문파일 — 토큰·주소는 stdin 설정(-K -)으로만: argv·로그·화면에 나오지 않는다. -L 없음 = 리다이렉트 안 따름
+  code=$(printf 'url = "%s"\nheader = "X-Vault-Token: %s"\n' "$1" "$WTOK" | "$CURL" -K - -sS -o /dev/null -w '%{http_code}' \
+    --connect-timeout 10 --max-time 30 -X POST -H 'Content-Type: application/json' --data-binary @"$2" 2>"$T/curl.err"); rc=$?
+  [ $rc -eq 0 ] && [[ $code == 2?? ]]
+}
+if [ "$CHANNEL" = webhook ]; then
+  # 2) 본문 — URI 만. uri-pass·비밀번호·E2EE 암호문·복구 코드는 넣지 않는다
+  python3 -I - "$T" "$ID" "$PUBLIC" "$DB" "$EXPIRES" "$TO" "$OPEN" > "$T/body.json" <<'PY' || die "본문 생성 실패"
+import sys, json
+t, i, server, db, exp, to, opn = sys.argv[1:8]
+d = {"kind": "vault-setup", "id": i, "label": "Obsidian vault " + i, "server": server, "db": db,
+  "uri": open(t + "/uri").read().strip(), "expires_at": exp or None, "mail_to": to}
+if opn == "1": d["open_url"] = server + "/open#" + d["uri"]   # URI 는 파일에서만 읽는다(argv·로그에 없음)
+print(json.dumps(d, ensure_ascii=False))
+PY
+  post_json "$WURL" "$T/body.json"
+  [ $rc -eq 0 ] && [[ $code == 2?? ]] || { echo "웹훅 오류(원문 비표시): curl rc=$rc http=${code:-none}" >&2; die "웹훅 전달 실패(저장된 Setup URI 는 그대로 둠)"; }
+  vlog "delivered $ID channel=webhook"
+  echo "OK    웹훅 전송 완료: 받는 사람 $TO (만료: ${EXPIRES:-없음})"
+else
+  vlog "delivered $ID channel=stdout"
+  echo "OK    Setup URI(만료: $([ -n "$EXPIRES" ] && echo "$EXPIRES UTC" || echo 없음)) — 아래 연결 정보를 회원에게 전달하세요."
+  echo "서버: $PUBLIC"
+  echo "DB:   $DB"
+  echo
+  echo "================ Setup URI (이 화면에 한 번만 표시) ================"
+  cat "$T/uri"
+  echo "===================================================================="
+fi
+# 3) URI 암호문(메일·URI 출력 «뒤»): --passphrase-fd → 터미널. 한 경로로라도 전달돼야 아래 정리(uri 삭제)로 간다
+DELIVERED=""
+if [ -n "$HAVE_PFD" ]; then
+  if tr -d '\r\n' < "$T/uri-pass" >&"$PFD"; then DELIVERED=1; echo "OK    URI 암호문은 호출자(호출 프로그램)에만 전달했습니다 — 이 출력·로그에는 없습니다."
+  elif [ -z "$DELIVERED" ]; then die "암호문을 fd $PFD 로 보내지 못함(메일은 이미 전송됨 — deliver 를 다시 실행하면 새 URI·새 암호문으로 다시 보냄)"; fi
+fi
+if [ -z "$DELIVERED" ]; then
+  echo
+  echo "================ URI 암호문(이 화면에 한 번만 표시) ================"
+  cat "$T/uri-pass"
+  echo "===================================================================="
+  echo "경고: 암호문은 URI 와 «다른 경로»(구두·다른 채팅)로 회원에게 전달하세요. 같은 경로로 보내면 URI 의 보호가 사라집니다. 어디에도 저장·기록되지 않으며 다시 볼 수 없습니다(필요하면 deliver 를 다시 실행)."
+fi
+pass_keep_save "$SDIR" "$T/uri-until" "$T/uri-pass" || echo "경고: URI 암호문 보관 실패(전달은 완료)" >&2   # 전달된 쌍을 관리 화면 재열람용으로 보관(만료까지)
+# 4) 성공 뒤 정리(M5). run/sec 는 첫 동기화가 끝난 뒤에만 지운다(그 전엔 데몬이 읽을 수 있음)
+rm -f -- "$SDIR/uri" "$SDIR/uri-pass"
+if [ ! -d "$SDIR/run/sec" ] || [ -e "$SDIR/run/cfg/.synced" ]; then rm -f -- "$SDIR/run/sec/uri" "$SDIR/run/sec/uri-pass"
+else echo "참고: 첫 동기화 전이라 run/sec/uri* 는 남겨 둠(동기화 뒤 deliver 를 다시 실행하면 삭제)" >&2; fi
+echo "RESULT PASS"

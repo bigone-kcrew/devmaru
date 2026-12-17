@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# @@PFX@@-member-vault-setup (관리자, root) — 회원 Obsidian vault 의 DB·사용자·폴더·비밀·레지스트리 항목 생성. 동기화 컨테이너는 만들지 않는다(@@PFX@@-vault-admin enable, 이후 작업).
+#   @@PFX@@-member-vault-setup <id> [--label 이름]
+# DB vault-<id> · CouchDB 사용자 v_<id>(무작위 24바이트) · _security members=[v_<id>] · 폴더 $VAULT_ROOT/<id>(회원 uid, 0700)
+# 비밀(0600, 0700 디렉터리 $VAULT_CONFIG_DIR/vaults/<id>/): couch-password e2ee-passphrase recovery uri uri-pass — 화면·로그·레지스트리에 값을 쓰지 않는다.
+# 이미 있으면 거부(멱등 아님, --force 없음; 단 «빈 0700 회원 소유 폴더» 는 허용 — 컨테이너 생성 패치가 미리 만듦, 롤백도 지우지 않음). 중간에 실패하면 이번 실행이 만든 것만 되돌린다.
+# 환경: VAULT_ROOT VAULT_CONFIG_DIR VAULT_ADMIN_ENV VAULT_COUCH_URL VAULT_PUBLIC_URL(기본 https://@@VAULT_HOST@@)
+#       시험용(root 에서는 VAULT_TEST_MODE=1 없이 거부): VAULT_UID VAULT_GID(회원 uid·gid 대신) VAULT_CHOWN(chown 대신) VAULT_SETUP_URI_BIN VAULT_TEST_FAIL=verify(VERIFY 단계 실패 주입)
+set +x
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+for f in "$HERE/../lib/vault-common.sh" /usr/local/libexec/@@PFX@@-vault/vault-common.sh; do [ -r "$f" ] && { . "$f"; break; }; done
+type vault_load_admin >/dev/null 2>&1 || { echo "ERROR: vault-common.sh 를 찾을 수 없음" >&2; exit 1; }
+vault_override_check "$EUID" || exit 1
+VLOG_TAG=vault-setup
+usage() { echo "usage: @@PFX@@-member-vault-setup <id> [--label 이름]" >&2; exit 2; }
+ID=""; LABEL=""
+while [ $# -gt 0 ]; do case $1 in
+  --label) [ $# -ge 2 ] || usage; LABEL=$2; shift 2;;
+  -h|--help) usage;;
+  -*) echo "알 수 없는 옵션: $1" >&2; usage;;
+  *) [ -n "$ID" ] && usage; ID=$1; shift;;
+esac; done
+[ -n "$ID" ] || usage
+valid_id "$ID" || exit 1
+[ "$ID" = nobody ] && { echo "ERROR: reserved id: nobody" >&2; exit 1; }
+LABEL=${LABEL:-$ID}
+DB=vault-$ID; CUSER=v_$ID; FOLDER=$VAULT_ROOT/$ID; SDIR=$VAULT_CONFIG_DIR/vaults/$ID
+PUBLIC=${VAULT_PUBLIC_URL:-https://@@VAULT_HOST@@}
+SETUP_URI=${VAULT_SETUP_URI_BIN:-$HERE/@@PFX@@-vault-setup-uri}; [ -x "$SETUP_URI" ] || SETUP_URI=/usr/local/libexec/@@PFX@@-vault/@@PFX@@-vault-setup-uri
+CHOWN=${VAULT_CHOWN:-chown}
+rnd() { head -c "$1" /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d =; }
+
+echo "===== PRECHECK ====="
+if [ -n "${VAULT_UID:-}" ]; then MUID=$VAULT_UID; MGID=${VAULT_GID:-$VAULT_UID}
+else MUID=$(id -u "$ID" 2>/dev/null) && MGID=$(id -g "$ID" 2>/dev/null) || die "시스템 회원 계정이 없음: $ID"; fi
+[[ $MUID =~ ^[0-9]+$ ]] && [ "$MUID" -ge 1000 ] && [ "$MUID" != 65534 ] || die "회원 uid 가 올바르지 않음(1000 이상·65534 제외 숫자여야 함)"
+[[ $MGID =~ ^[0-9]+$ ]] && [ "$MGID" != 0 ] && [ "$MGID" != 65534 ] || die "회원 gid 가 올바르지 않음(0·65534 제외 숫자여야 함)"
+[ -x "$SETUP_URI" ] || die "@@PFX@@-vault-setup-uri 를 찾을 수 없음"
+vault_load_admin
+couch GET /_up; [ "$CODE" = 200 ] || die "CouchDB 응답 없음 또는 관리자 인증 실패(HTTP $CODE): $VAULT_COUCH_URL"
+reg has "$ID"; case $? in 0)
+  # L4 재사용 거부: 보관 항목은 uid 가 같아도 다시 만들지 않는다(옛 DB·폴더·비밀이 남아 있음). uid 가 다르면 사유를 분명히.
+  ou=$(reg get "$ID" owner_uid 2>/dev/null); [ -n "$ou" ] && [ "$ou" != "$MUID" ] && die "보관된 항목의 소유 uid($ou)와 다름 — ID 재사용 거부: $ID"
+  die "이미 레지스트리에 있음(보관 포함): $ID";; 1) ;; *) die "레지스트리를 읽을 수 없음(올바른 JSON 이 아님?): $VAULT_REGISTRY";; esac
+couch GET "/$DB"; [ "$CODE" = 404 ] || die "DB 가 이미 있음: $DB (HTTP $CODE)"
+couch GET "/_users/org.couchdb.user:$CUSER"; [ "$CODE" = 404 ] || die "CouchDB 사용자가 이미 있음: $CUSER (HTTP $CODE)"
+# 컨테이너 생성 패치가 비어 있는 0700(또는 setgid 부모가 물려준 2700) 회원 소유 폴더를 미리 만들 수 있다: 진짜 디렉터리(심볼릭 링크 아님)·회원 uid 소유·0700·비어 있음일 때만 받아들인다.
+folder_ok() { [ -d "$FOLDER" ] && [ ! -L "$FOLDER" ] && [ "$(stat -c %u "$FOLDER")" = "$MUID" ] && case "$(stat -c %a "$FOLDER")" in 700|2700) true;; *) false;; esac && l=$(ls -A "$FOLDER" 2>/dev/null) && [ -z "$l" ]; }
+PRE_FOLDER=0
+if [ -e "$FOLDER" ] || [ -L "$FOLDER" ]; then folder_ok || die "폴더가 이미 있고 «빈 디렉터리·회원 소유·0700» 이 아님: $FOLDER"; PRE_FOLDER=1; fi
+[ -e "$SDIR" ] && die "비밀 디렉터리가 이미 있음: $SDIR"
+echo "PASS  id=$ID uid=$MUID db=$DB user=$CUSER"
+
+# 이번 실행이 만든 것만 되돌린다(데이터가 있을 수 없는 새 DB·빈 폴더·새 비밀 디렉터리)
+MADE_DB=0; MADE_USER=0; MADE_FOLDER=0; MADE_SDIR=0; MADE_REG=0; DONE=0
+rollback() {
+  [ "$DONE" = 1 ] && return
+  echo "FAIL  실패 — 이번 실행이 만든 항목을 되돌립니다" >&2; vlog "rollback $ID"
+  [ $MADE_REG = 1 ] && reg del "$ID"
+  if [ $MADE_USER = 1 ]; then couch GET "/_users/org.couchdb.user:$CUSER"; [ "$CODE" = 200 ] && { rev=$(printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["_rev"])'); couch DELETE "/_users/org.couchdb.user:$CUSER?rev=$rev"; }; fi
+  [ $MADE_DB = 1 ] && couch DELETE "/$DB"
+  [ $MADE_FOLDER = 1 ] && rmdir "$FOLDER" 2>/dev/null
+  [ $MADE_SDIR = 1 ] && rm -rf -- "$SDIR"
+}
+trap rollback EXIT
+trap 'exit 130' INT TERM
+
+echo; echo "===== 1. COUCHDB 사용자·DB·_security ====="
+PW=$(rnd 24)
+couch PUT "/_users/org.couchdb.user:$CUSER" "{\"name\":\"$CUSER\",\"password\":\"$PW\",\"roles\":[],\"type\":\"user\"}"
+[[ $CODE == 201 ]] || die "사용자 생성 실패(HTTP $CODE)"; MADE_USER=1
+couch PUT "/$DB"; [[ $CODE == 201 ]] || die "DB 생성 실패(HTTP $CODE)"; MADE_DB=1
+couch PUT "/$DB/_security" "{\"admins\":{\"names\":[],\"roles\":[]},\"members\":{\"names\":[\"$CUSER\"],\"roles\":[]}}"
+[[ $CODE == 200 ]] || die "_security 설정 실패(HTTP $CODE)"
+echo "OK    user=$CUSER db=$DB members=[$CUSER]"
+
+echo; echo "===== 2. 비밀 파일(0600, root 전용) ====="
+umask 077
+mkdir -p "$VAULT_CONFIG_DIR/vaults"; chmod 755 "$VAULT_CONFIG_DIR/vaults" 2>/dev/null || true
+mkdir -m 700 "$SDIR" || die "비밀 디렉터리 생성 실패"; MADE_SDIR=1
+printf '%s\n' "$PW" > "$SDIR/couch-password"
+E2EE=$(rnd 24); printf '%s\n' "$E2EE" > "$SDIR/e2ee-passphrase"
+# Setup URI 생성(E2EE 켬·NFC=1 이 래퍼 기본). 비밀은 환경 변수로만 넘기고 래퍼 출력은 버린다.
+LIVESYNC_HOST=$PUBLIC LIVESYNC_USER=$CUSER LIVESYNC_PASS=$PW LIVESYNC_DB=$DB LIVESYNC_PASSPHRASE=$E2EE uri_mode=ephemeral \
+  "$SETUP_URI" "$ID" --out "$SDIR" >/dev/null 2>"$SDIR/.err" || { echo "래퍼 오류(원문 비표시): $(safe_err "$SDIR/.err")" >&2; die "Setup URI 생성 실패"; }
+rm -f "$SDIR/.err"
+for f in uri uri-pass recovery; do [ -s "$SDIR/$f" ] || die "Setup URI 산출 파일 누락: $f"; done
+chmod 600 "$SDIR"/*; unset PW E2EE
+pass_keep_save "$SDIR" "$SDIR/uri-until" "$SDIR/uri-pass" || echo "경고: URI 암호문 보관 실패(URI 는 정상)" >&2
+echo "OK    $SDIR/{couch-password,e2ee-passphrase,uri,uri-pass,recovery}  (값은 출력하지 않음)"
+
+echo; echo "===== 3. 폴더(회원 uid, 0700) ====="
+[ -d "$VAULT_ROOT" ] || install -d -m 0755 "$VAULT_ROOT"
+if [ $PRE_FOLDER = 1 ]; then folder_ok || die "기존 폴더가 그 사이 바뀜: $FOLDER"; echo "OK    기존 빈 폴더 사용(이번 실행이 만들지 않음)"
+else mkdir -m 700 "$FOLDER" || die "폴더 생성 실패"; MADE_FOLDER=1
+  "$CHOWN" "$MUID:$MGID" "$FOLDER" || die "폴더 소유자 설정 실패"; fi
+echo "OK    $FOLDER uid=$MUID gid=$MGID mode=0700"
+
+echo; echo "===== 4. 레지스트리 ====="
+ENTRY=$(python3 -I -c 'import sys,json,datetime
+i,l,db,u,p,ou,og=sys.argv[1:8]
+print(json.dumps({"id":i,"owner":i,"label":l,"db":db,"user":u,"path":p,"owner_uid":int(ou),"owner_gid":int(og),"enabled":False,"quota_warn_gb":5,
+ "created":datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"index_enabled":False,"index_status":None},ensure_ascii=False))' "$ID" "$LABEL" "$DB" "$CUSER" "$FOLDER" "$MUID" "$MGID")
+reg add "$ID" "$ENTRY" || die "레지스트리 기록 실패"; MADE_REG=1
+echo "OK    $VAULT_REGISTRY (enabled=false)"
+
+echo; echo "===== 5. VERIFY ====="
+vc() { local c; c=$(printf 'user = "%s:%s"\n' "$CUSER" "$(cat "$SDIR/couch-password")" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 15 "$VAULT_COUCH_URL$1"); echo "$c"; }
+[ "${VAULT_TEST_FAIL:-}" = verify ] && die "(시험) VERIFY 실패 주입"
+[ "$(vc "/$DB")" = 200 ] || die "본인 DB 접속 실패"
+echo "OK    본인 DB 접속"
+DONE=1
+vlog "created $ID db=$DB uid=$MUID"
+echo; echo "===== RESULT PASS ====="
+echo "동기화 컨테이너는 꺼진 상태입니다(enabled=false). 연결 정보 파일: $SDIR (root 전용, 값은 어디에도 출력되지 않았습니다)"

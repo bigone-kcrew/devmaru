@@ -71,6 +71,12 @@ if has files; then mk "$O/compose/sftpgo/.env" <<X
 SFTPGO_ADMIN_PASSWORD=$(gen)
 X
 fi
+# obsidian 모듈(1.14.0): vault.<도메인>(회원 웹 <ID>.<도메인> 과 같은 모양)과 겹치는 회원 ID 가 있으면 켜지 않는다. 관리자 자격(vault.env)은 없을 때만 만든다 — 바뀌면 CouchDB 계정이 어긋난다.
+if has obsidian; then
+  for _r in vault obsidian md; do [ -d "$S/users/$_r" ] && { echo "실패: 회원 ID '$_r' 가 이미 있어 obsidian 모듈을 켤 수 없습니다(vault.$DOMAIN 과 겹침) — docs/OBSIDIAN.md"; exit 1; }; done
+  if [ -s "$E/vault.env" ]; then echo "안내: 유지 $E/vault.env"
+  else rm -f "$E/vault.env"; "/usr/local/sbin/$PFX-vault-couchdb-init" --gen-env "$E/vault.env" >/dev/null && chmod 0600 "$E/vault.env" && echo "성공: 생성 $E/vault.env" || { echo "실패: vault.env 생성 실패"; exit 1; }; fi
+fi
 [ -e "$E/catalog-api.env" ] || { : > "$E/catalog-api.env"; chmod 0600 "$E/catalog-api.env"; echo "성공: 생성 $E/catalog-api.env (빈 파일 — 공공데이터 API 키가 있으면 DATA_GO_KR_API_KEY=… 를 넣는다)"; }
 mk "$O/config/platform.env" <<X
 POSTGRES_MAJOR=18

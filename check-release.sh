@@ -27,7 +27,7 @@ import os, re, sys
 t = sys.argv[1]
 VERBATIM = ["golden/plugins"]
 ALLOW = {"managed-mcp/remote-services.candidates.json", "host/sbin/@@PFX@@-update"}   # 후보 서비스 주소 · 공개 저장소(릴리스 조회) 주소
-PROT = re.compile(r"ai-fabrix|ai-naver-clovastudio-summary|ai-title|ai-powered")
+PROT = re.compile(r"ai-fabrix|ai-naver-clovastudio-summary|ai-title|ai-powered|ai-vault")   # ai-vault: obsidian 모듈의 회원 쪽 이름(~/vault/.ai-vault/ai-vault — 접두어가 아님)
 RESIDUAL = {
     "ai-접두어": re.compile(r"(?<![A-Za-z0-9-])ai-[a-z]"),
     "조직 이름(A)": re.compile(os.environ["R_AICLUB"], re.I),
@@ -113,7 +113,7 @@ echo "== 3. 렌더링·문법(접두어 두 가지)"
 C=$(mktemp -d)
 for a in "devmaru --domain example.org" "myorg --brand MyOrg --domain my.example.net --admin-user alice --tz Asia/Tokyo --gid 1005"; do
   set -- $a; python3 -I "$H/tests/render.py" "$T" "$C/chk-$1" --pfx $a >/dev/null && echo "성공: 접두어 $1 렌더링" || { echo "실패: 접두어 $1 렌더링"; bad=1; }
-  l=$(grep -rIE '(^|[^A-Za-z0-9-])ai-[a-z]' "$C/chk-$1" 2>/dev/null | grep -v "ai-fabrix\|ai-naver\|ai-title\|ai-powered" | wc -l); [ "$l" = 0 ] || { echo "실패: 렌더 결과에 ai- 접두어 $l 건"; bad=1; }
+  l=$(grep -rIE '(^|[^A-Za-z0-9-])ai-[a-z]' "$C/chk-$1" 2>/dev/null | grep -v "ai-fabrix\|ai-naver\|ai-title\|ai-powered\|ai-vault" | wc -l); [ "$l" = 0 ] || { echo "실패: 렌더 결과에 ai- 접두어 $l 건"; bad=1; }
   p=$(grep -rlP --include='*.html' "$PH" "$C/chk-$1" 2>/dev/null | wc -l); [ "$p" = 0 ] || { echo "실패: 렌더 결과 .html $p 개에 조립 안 된 조각 — 접두어 $1"; bad=1; }
   d=$(grep -rIPn "$R_DOOB" "$C/chk-$1" 2>/dev/null | wc -l); [ "$d" = 0 ] || { echo "실패: 렌더 결과에 운영 계정 이름 $d 건 — 접두어 $1"; grep -rIPn "$R_DOOB" "$C/chk-$1" | head -3; bad=1; }
   rm -rf "$C/chk-$1"

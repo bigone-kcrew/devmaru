@@ -1,0 +1,33 @@
+# vault-couchdb: 설정은 ini 마운트가 아니라 @@PFX@@-vault-couchdb-init(_config API)으로 적용한다.
+# (스파이크: ini 를 :ro bind mount 하면 CouchDB 가 로그 없이 종료한 전례). 컨테이너를 새로 만들면(up 으로 재생성) init 을 다시 실행할 것.
+# 변수(VAULT_*)는 시험·설치기용 치환점이며 기본값이 운영값이다.
+# 네트워크: 전용 외부 네트워크 @@PFX@@-vault-net(설치기가 만든다)에만 붙는다. 회원 데몬 컨테이너도 @@PFX@@-vault-net 에 붙여야 vault-couchdb:5984 로 닿는다.
+#   Caddy 는 호스트 프로세스라 127.0.0.1 게시 포트로 접속한다. 다른 서비스(@@PFX@@-service-net)에서는 CouchDB 에 닿지 않는다.
+# 비밀: env_file 값은 컨테이너 환경에 들어가므로 `docker inspect`·/proc 로 읽힌다(CouchDB 자체가 환경변수를 요구해 피할 수 없음).
+#   docker 그룹 = root 동등이므로 docker 그룹 사용자는 신뢰 경계 안이다. 헬스체크는 최소한 argv(ps)에는 비밀을 싣지 않는다.
+# env 파일: COUCHDB_USER(관리자, 무작위 이름 권장) / COUCHDB_PASSWORD / COUCHDB_ERLANG_COOKIE(무작위) — `@@PFX@@-vault-couchdb-init --gen-env` 가 만든다.
+services:
+  vault-couchdb:
+    image: couchdb:3.5.4@sha256:7a230ebf27b5889f263108ea3d3bb37ae3337302c4a40520ded6571690425214
+    container_name: ${VAULT_CONTAINER:-vault-couchdb}
+    user: "5984:5984"
+    env_file: ${VAULT_ENV:-/opt/@@PFX@@/config/env/vault.env}   # COUCHDB_USER / COUCHDB_PASSWORD (0600, root)
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-5985}:5984"
+    volumes:
+      - ${VAULT_DATA:-/srv/@@PFX@@/services/vault/couchdb/data}:/opt/couchdb/data
+    mem_limit: ${VAULT_MEM:-1g}
+    restart: unless-stopped
+    networks: [vault]
+    healthcheck:
+      # require_valid_user=true 이후 /_up 도 인증이 필요하다. 자격은 printf(셸 내장)→curl -K - (stdin 설정)로만 넘겨 argv 에 안 나온다.
+      # (비밀번호에 " \ 가 들어가면 안 된다 — init --gen-env 는 base64url 만 쓴다)
+      test: ["CMD-SHELL", "printf 'user = \"%s:%s\"\\n' \"$$COUCHDB_USER\" \"$$COUCHDB_PASSWORD\" | curl -fsS -K - http://127.0.0.1:5984/_up >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+networks:
+  vault:
+    external: true
+    name: ${VAULT_NET:-@@PFX@@-vault-net}

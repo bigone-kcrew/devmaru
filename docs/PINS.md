@@ -25,6 +25,8 @@
 
 한 번에 핀 위치를 보려면 `dev/devmaru-dev pins`(도구 제공, 위치 목록은 `kit/PINS.list`).
 
+| obsidian 모듈 `vault/*` | CouchDB·livesync-cli·Deno 이미지(태그+digest)와 생성기 커밋 — 올리는 순서는 [OBSIDIAN](OBSIDIAN.md) §9 |
+
 ## 2. 중복된 핀과 주의 (Golden 서드파티)
 
 같은 값이 여러 파일에 있어 **한 곳만 바꾸면 빌드가 깨지거나 검증에서 떨어집니다.**

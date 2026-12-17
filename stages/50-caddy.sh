@@ -33,13 +33,24 @@ sys.stdout.write(m.off_snippet())
 PY
 }
 [ -e "$C/$PFX-link.caddy" ] || : > "$C/$PFX-link.caddy"   # 회원 안내 1회 열람 링크 연결 조각(53 단계가 채운다)
+# obsidian 모듈(1.14.0): vault.caddy 가 쓰는 환경 변수(관리자 이름 접두어·CouchDB 포트)를 0600 파일 + caddy 서비스 드롭인으로 넘긴다 — Caddyfile(0644)에는 값을 넣지 않는다.
+# 켠 서버에서만 만든다. 드롭인은 EnvironmentFile=- 라 파일이 없어도 caddy 는 시작한다(그때 관리자 차단은 기본 이름 admin 기준이므로 59 단계의 H3 자체 점검이 잡는다).
+if has obsidian && [ -s "$O/config/env/vault.env" ]; then
+  install -d -m 0700 "/etc/$PFX/secrets"; VENVF="/etc/$PFX/secrets/vault-caddy.env"; VDROP=/etc/systemd/system/caddy.service.d/$PFX-vault-env.conf
+  { "/usr/local/sbin/$PFX-vault-couchdb-init" --caddy-env "$O/config/env/vault.env"; printf 'VAULT_PORT=%s\n' "$(sed -n 's/^VAULT_PORT=//p' "$O/config/env/vault.env" | head -1)"; } | while IFS= read -r l; do printf "%s='%s'\n" "${l%%=*}" "${l#*=}"; done > "$VENVF.new" \
+    && chmod 0600 "$VENVF.new" && mv "$VENVF.new" "$VENVF" || { echo "실패: vault Caddy 환경 파일 생성 실패"; exit 1; }
+  install -d -m 0755 /etc/systemd/system/caddy.service.d
+  printf '%s\n' "# $PFX obsidian 모듈 — vault.caddy 의 환경 변수(관리자 이름 접두어·포트)" '[Service]' "EnvironmentFile=-$VENVF" > "$VDROP.new" && chmod 0644 "$VDROP.new" && mv "$VDROP.new" "$VDROP"
+  systemctl daemon-reload
+  echo "성공: vault Caddy 환경($VENVF · caddy 드롭인)"
+fi
 chown caddy:caddy /var/log/caddy 2>/dev/null || true
 T=$(mktemp)
 LC=""; [ "${TLS_MODE:-acme}" = internal ] && LC=$'\tlocal_certs\n'
 # 전역: 헤더 읽기 10초 제한(slowloris — read_body 는 큰 업로드를 끊으므로 두지 않는다) · 기본(오류) 로그에서도 /start/ 뒤 경로(1회 열람 링크 토큰)를 지운다
 LC+=$'\tservers {\n\t\ttimeouts {\n\t\t\tread_header 10s\n\t\t}\n\t}\n\tlog {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\tfields {\n\t\t\t\trequest>uri regexp "(?i)(/+start/)[^?]*|\\?.*" "$1"\n\t\t\t}\n\t\t}\n\t}\n'
 { printf '{\n\temail %s\n%s}\n\n' "$ADMIN_EMAIL" "$LC"; cat "$O/caddy/Caddyfile.tmpl"
-  has files && cat "$O/caddy/modules/files.caddy"; has cockpit && cat "$O/caddy/modules/cockpit.caddy"
+  has files && cat "$O/caddy/modules/files.caddy"; has obsidian && cat "$O/caddy/modules/vault.caddy"; has cockpit && cat "$O/caddy/modules/cockpit.caddy"
   has n8n && cat "$O/caddy/modules/n8n.caddy"; has uptime-kuma && cat "$O/caddy/modules/uptime-kuma.caddy"; has smb && cat "$O/caddy/modules/smb-acme.caddy"
   # admin: 값(__ADMIN_*__)을 채우고, 사설 IP 블록은 ADMIN_LAN_ADDR 이 있을 때만 남긴다
   if has admin; then

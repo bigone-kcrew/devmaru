@@ -6,9 +6,9 @@ H=$(cd "$(dirname "$0")/.." && pwd); X="$H/tests"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp -a "$H/tree" "$T/tree" || { echo "실패: kit/tree 복사"; exit 1; }
 python3 -I "$X/render.py" "$T/tree" "$T/r" --pfx devmaru --domain example.org >/dev/null || { echo "실패: render.py"; exit 1; }
-python3 -I - "$T/r/portal" "$T/tree/portal" <<'PY'
+python3 -I - "$T/r/portal" "$T/tree/portal" "$H/lib/wizard.html" <<'PY'
 import os, re, sys
-d, tree = sys.argv[1:]
+d, tree, wiz = sys.argv[1:]
 P = F = 0
 def chk(name, ok):
     global P, F
@@ -36,6 +36,10 @@ chk("LICENSE_NOTES·CATALOG_UPSTREAM 은 빈 객체", "const LICENSE_NOTES = {};
 import re as _re
 chk("Core 스킬 수가 운영 값(24)으로 남지 않음(킷 Golden 은 22종)", not _re.search(r"Core Skills?\W{0,8}24|Core 24개|<b>24</b>", s))
 chk("Core 스킬 수 22 가 메타·요약·제목·본문에 일관되게 있음", all(k in s for k in ("Core Skill 22개와, 필요할 때", "<b>22</b>", "Core Skills&nbsp;· 22", "Core 22개와는 별개", "Core 22개에 포함")))
+print("== 설치 마법사(lib/wizard.html)")
+w = open(wiz, encoding="utf-8").read()
+chk("마법사: 파비콘(data: SVG)·theme-color 라이트/다크 2개·제목 «설치 · 이름»", re.search(r'<link rel="icon" href="data:image/svg\+xml', w) is not None and w.count('name="theme-color"') == 2 and re.search(r"<title>설치 · [^<]+</title>", w) is not None)
+chk("마법사: 특정 운영 환경 단어 0건", not re.search("|".join(("kun" + "ion", "k-" + "union", "ai-" + "club", "AI " + "Club", "kstar" + "tup")), w, re.I))
 print("== tree")
 left = sorted(set(os.listdir(tree)) & {"assemble.py", "nav.html", "shared.css", "shared.js", "theme.html", "favicon.txt", "status.html"})
 chk(f"조립 부품은 조립 뒤 제거됨 {left}", not left)

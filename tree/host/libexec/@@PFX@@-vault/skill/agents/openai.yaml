@@ -1,0 +1,3 @@
+interface:
+  display_name: "Obsidian Vault"
+  short_description: "내 Obsidian vault(~/vault)에 노트 읽기·쓰기·정리"

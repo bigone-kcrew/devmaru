@@ -8,6 +8,36 @@
 
 ---
 
+## 1.14.0 — 2026-12-18 — Obsidian 노트 동기화(선택 모듈 `obsidian`) · 웹 관리·설치 화면 디자인 정리
+
+### ➕ 추가 — 선택 모듈 `obsidian`
+- **선택 모듈 `obsidian`**(기본 꺼짐, 회원별 옵트인): 폰·PC 의 Obsidian(Self-hosted LiveSync)과 회원 `~/vault` 폴더를 CouchDB 로 실시간 동기화하고 회원의 AI 가 그 폴더를 읽고 씁니다. 호스트 `vault.<도메인>`, E2EE·NFC 기본. 설명: [docs/OBSIDIAN.md](docs/OBSIDIAN.md).
+- 도구: `<접두어>-member-vault-setup` · `-vault-admin`(status·enable·disable·conflicts·rotate·rotate-credentials·retire·**purge**·**pass-show**·**pass-clear**) · `-vault-deliver`(터미널·웹훅) · `-vault-couchdb-init` · `-vault-setup-uri` · `-vault-compact`(타이머는 켜지 않음) · `-member-recreate-one`(회원 1명의 개발환경만 재생성).
+- 설치 단계 `59-obsidian.sh`: 켜면 `vault-couchdb` 기동·init·H3 자체 점검. 끄면 **정지만**(데이터 보존). 켠 적 없는 서버에서는 아무것도 하지 않음.
+- `doctor`(모듈이 켜져 있을 때만)·DR 백업(CouchDB 중지 복사 + 회원 비밀)·`member-remove`(retire)·`member-suspend`(데몬 정지·재개) 훅, 예약 회원 ID `vault`·`obsidian`·`md`.
+- **안내 페이지 `/open`**: `https://vault.<도메인>/open#<Setup URI>` 정적 페이지(URI 는 `#조각`이라 서버·로그에 가지 않음, 엄격한 CSP). 모듈을 켜면 페이지는 생기고, `vault-deliver.env` 의 `VAULT_OPEN_PAGE=1`(기본 0)일 때만 `vault-deliver` 웹훅 본문에 `open_url` 이 추가됩니다.
+- **URI 암호문 임시 보관**: 발급·`vault-deliver` 성공 뒤 URI 만료까지 `uri-pass.keep`(root 0600)에 보관, `vault-admin pass-show <ID> --passphrase-fd N`(fd 로만 출력)·`pass-clear`. `status` 는 `pass_saved_until` 만 표시. 만료분은 아무 vault-admin 호출·compaction 때 삭제, DR 백업에서는 제외.
+- **`vault-admin purge <ID> [--plan] --yes`**: 보관(retired)된 vault 를 DB→사용자→폴더→비밀→레지스트리 순으로 영구 삭제해 같은 ID 를 다시 쓸 수 있게 합니다(보관 상태·계정 없음·데몬 없음·경로 안전을 확인, rc 0/1/2/75, 백업은 건드리지 않음).
+
+### 🎨 화면 — 웹 관리·설치 화면
+- **웹 관리 화면**: 탭 아이콘(파비콘, 인라인 SVG)·`theme-color`(라이트/다크)·제목 «화면명 · <브랜드> 관리», 현재 메뉴 `aria-current`(JavaScript 없이도 표시)·키보드 포커스 표시·좁은 화면에서 메뉴 가로 스크롤.
+- 공통 스타일 정리(기존 색 변수만 사용): 단추 h-9/h-8·입력 h-9·경고 상자 왼쪽 강조·빈 상태 표시, 700px 이하에서 표가 카드로 바뀜(긴 기록 표 15행 초과는 가로 스크롤 유지).
+- **웹 공개 › 앱**: 표 → 행 목록. 행마다 «관리 ▾» 패널(운영 지정/해제, 위험 패널 «공개 중단»), 중단된 앱은 «중단 해제» 단추. 보내는 폼·검사는 이전과 같습니다.
+- **설치 마법사**(`--web`): 탭 아이콘·`theme-color` 추가(나머지 화면 그대로).
+
+### ⚠ 호환 영향
+- 모듈을 켜지 않은 서버는 업데이트해도 obsidian 쪽 변화가 없습니다(도구·훅 파일 추가만 — 회원 컨테이너 재생성·Golden 재빌드·폴더·컨테이너·Caddy 조각·타이머 없음). 회원 컨테이너의 `~/vault` 마운트는 **그 회원의 폴더가 있을 때** 컨테이너를 다음에 만들 때만 적용됩니다.
+- **DR 백업에 E2EE 암호문이 DB 와 같이 들어갑니다**(DR 하나로 노트를 복호할 수 있음 — 신뢰 경계는 DR 저장소 암호). 단 URI 암호문 임시 보관 파일은 제외됩니다. 자세히는 [docs/OBSIDIAN.md](docs/OBSIDIAN.md).
+- 화면: 동작·경로·권한·보안 헤더 변경 없음(CSP 는 이미 `img-src 'self' data:`). 포털·운영 안내 페이지는 이미 같은 아이콘·메타가 있어 변경 없음.
+- 확인 못 함: arm64, 폰·PC 에서 Obsidian 앱의 실제 동기화, 실제 DR 복원, 고객 환경 같은 설치에서의 n8n·SMTP 발송(이 킷에는 메일 워크플로가 없음), 실제 브라우저에서의 웹 관리 화면(가짜 도우미로 만든 화면과 Playwright 캡처만).
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 시험용 VM(LXD)에서 확인: 공개 1.13.0 → 1.14.0 업데이트(모듈 꺼짐 — 흔적 0) · 모듈 켜기 · 실제 Caddy 에서 `/open` · URI 암호문 보관(pass keep) · rotate · purge 후 재발급 · 끄기/다시 켜기. docker 시험(couchdb·security·setup-uri·member-setup·sync·restore). 전체 시험 `run-all` 통과 90 / 실패 0 / 건너뜀 2, `check-release.sh` 통과.
+- ✅ 운영 서버(참조 설치)와 실제 폰에서 확인: `open_url` 메일 버튼 표시(n8n Code 노드에서 정규식으로 검사) · 폰 브라우저에서 `/open` 열림 · «URI 복사»·«Obsidian 에서 열기»(`obsidian://`) 동작 · 실제 LiveSync Setup URI 의 문자 집합이 `/open` 의 검증 정규식을 통과함.
+- ❌ 확인 못 한 것: 폰·PC 에서 URI 를 가져온 뒤 Obsidian 앱의 실제 동기화 · Gmail iOS 앱의 전체 선택(앱이 `user-select` 를 무시함 — `/open` 페이지가 그 대응) · 전체 `dr-backup-create` 와 DR 복원 · arm64 · 로그인 화면 밖의 웹 관리 화면(실제 브라우저) · VM 에서의 정비 락(rc 75) · 고객 환경 같은 새 설치에서의 실제 SMTP·n8n 발송 · vault 모듈 롤백 순서(이번에 문서화: 먼저 모듈을 끄고 되돌리기).
+
+---
+
 ## 1.13.0 — 2026-12-16 — 스스로 유지되는 킷(개발 도구·문서·CI) · Golden 1.4.0
 
 ### 🏗 구조: 설치 트리 동결 — 공개 저장소만으로 유지 가능

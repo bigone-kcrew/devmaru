@@ -71,6 +71,33 @@ except Exception: print("error")' 2>/dev/null)
        systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부�idx 때 규칙 전체를 지워 크롤링 방어 표가 사라질 수 있습니다(nftables.service 끄기 또는 유닛 순서 확인)";;
   esac
 fi
+# Obsidian 동기화(선택 모듈 obsidian, 1.14.0): 모듈이 켜져 있을 때만. 서버 상태는 «실패», 데몬·동기화 상태(지연·충돌·용량)는 «경고».
+if has obsidian; then
+  ctr vault-couchdb
+  vp=$(sed -n 's/^VAULT_PORT=//p' "/opt/$PFX/config/env/vault.env" 2>/dev/null | head -1)
+  [ "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:${vp:-5985}/" 2>/dev/null)" = 401 ] && pass "vault-couchdb 무인증 요청 401" || fail "vault-couchdb 무인증 요청이 401 이 아닙니다(sudo $PFX-vault-couchdb-init)"
+  grep -q "^${VAULT_HOST:-vault.$DOMAIN} {" /etc/caddy/Caddyfile 2>/dev/null && pass "Caddy 에 ${VAULT_HOST:-vault.$DOMAIN} 블록" || fail "Caddyfile 에 vault 블록이 없습니다(50 단계를 다시 실행)"
+  vr=$(python3 -I - "/opt/$PFX/config/vaults.json" "/srv/$PFX/vaults" <<'PY' 2>/dev/null
+import json, os, sys, time, datetime
+try: reg = json.load(open(sys.argv[1]))
+except (OSError, ValueError): reg = []
+for e in reg:
+    if e.get("retired") or not e.get("enabled"): continue
+    i = e["id"]; print("daemon\t" + i)
+    try: st = json.load(open(os.path.join(sys.argv[2], i, ".ai-vault", "status.json")))
+    except (OSError, ValueError): print("nostatus\t" + i); continue
+    try: age = time.time() - datetime.datetime.fromisoformat(st["last_sync_ok"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, TypeError, ValueError): age = 1e9
+    if age > 600: print("stale\t" + i)
+    if (st.get("conflicts_count") or 0) > 0: print("conflict\t" + i)
+    if (st.get("disk_bytes") or 0) > 5 * 1024**3: print("big\t" + i)
+PY
+)
+  while IFS=$'\t' read -r k i; do case $k in
+    daemon) docker inspect -f '{{.State.Running}}' "$PFX-vault-$i" 2>/dev/null | grep -qx true && pass "vault 데몬 $PFX-vault-$i 실행 중" || wrn "vault 데몬 $PFX-vault-$i 가 실행 중이 아닙니다(sudo $PFX-vault-admin status $i)";;
+    nostatus) wrn "vault $i: status.json 이 없습니다(데몬이 막 켜졌거나 사이드카 문제)";; stale) wrn "vault $i: 마지막 정상 동기화가 10분보다 오래됐습니다";;
+    conflict) wrn "vault $i: 동기화 충돌이 있습니다(sudo $PFX-vault-admin conflicts $i)";; big) wrn "vault $i: 용량이 5GB 를 넘었습니다";; esac; done < <(printf '%s\n' "$vr")
+fi
 h=$(curl -ks -o /dev/null -m 10 -w '%{http_code}' --resolve "$PORTAL_LABEL.$DOMAIN:443:127.0.0.1" "https://$PORTAL_LABEL.$DOMAIN/" 2>/dev/null || true)
 case "$h" in 200) pass "포털 응답 200";; 000|"") wrn "포털 HTTPS 응답 없음(인증서 발급 전이거나 DNS 가 아직 이 서버를 가리키지 않음)";; *) wrn "포털 응답 $h";; esac
 img=$(sed -n 's/^GOLDEN_IMAGE=//p' /opt/$PFX/config/dev-container.env)

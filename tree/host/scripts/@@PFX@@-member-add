@@ -297,6 +297,14 @@ if [[ -x /usr/local/sbin/@@PFX@@-member-db-setup ]]; then
   fi
 fi
 
+# Obsidian vault 자동 발급(선택 모듈 obsidian, 기본 꺼짐): 모듈을 켠 서버(/srv/@@PFX@@/vaults 있음)에서 site.env 의 VAULT_AUTO_PROVISION=1 일 때만.
+# 폴더·DB·사용자만 만들고 동기화 데몬은 꺼 둔다(켜기: sudo @@PFX@@-vault-admin enable <id>). 실패해도 프로비저닝은 계속한다.
+if [[ -d /srv/@@PFX@@/vaults && -x /usr/local/sbin/@@PFX@@-member-vault-setup ]] \
+   && [[ "$(sed -n 's/^VAULT_AUTO_PROVISION=//p' /etc/@@PFX@@/site.env 2>/dev/null | tail -n1 | tr -d "'\"")" == 1 ]] \
+   && ! /usr/local/sbin/@@PFX@@-member-vault-setup "$USERNAME" >>"$LOG_FILE" 2>&1; then
+  echo "WARNING: member vault not issued (retry: sudo @@PFX@@-member-vault-setup $USERNAME)"
+fi
+
 CURRENT_STAGE="CREATE_QR"
 
 echo

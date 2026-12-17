@@ -37,7 +37,7 @@ if [ "${SKIP_DNS:-0}" = 1 ]; then warn "DNS 점검 건너뜀(--skip-dns)"
 else
   my=$(curl -s -m 8 https://api.ipify.org || true)
   [ -n "$my" ] && echo "  > 이 서버의 공인 IP: $my"
-  hosts="$DOMAIN $PORTAL_HOST"; case " ${DEVMARU_MODULES:-} " in *" admin "*) hosts="$hosts ${ADMIN_HOST:-admin.$DOMAIN}";; esac
+  hosts="$DOMAIN $PORTAL_HOST"; case " ${DEVMARU_MODULES:-} " in *" admin "*) hosts="$hosts ${ADMIN_HOST:-admin.$DOMAIN}";; esac; case " ${DEVMARU_MODULES:-} " in *" obsidian "*) hosts="$hosts ${VAULT_HOST:-vault.$DOMAIN}";; esac
   for h in $hosts; do
     ip=$(getent ahostsv4 "$h" 2>/dev/null | awk 'NR==1{print $1}')
     lk=""; case " ${ONBOARD_CHANNELS:-} " in *" link "*) [ "$h" = "$DOMAIN" ] && lk=" · 1회 열람 링크(https://$DOMAIN/start/…)가 도메인 자체(@)를 쓰므로 @ A 레코드가 꼭 필요합니다";; esac

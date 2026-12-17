@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# CouchDB 초기 설정(공식 livesync utils/couchdb/provision.ts 와 같은 단계). 멱등.
+# 사용: @@PFX@@-vault-couchdb-init [env파일, 기본 /opt/@@PFX@@/config/env/vault.env]
+#       @@PFX@@-vault-couchdb-init --gen-env <파일>        # 새 env 파일(0600) 생성: 무작위 관리자 이름·비밀번호·Erlang 쿠키. 기존 파일은 덮어쓰지 않음
+#       @@PFX@@-vault-couchdb-init --caddy-env [env파일]   # Caddy 환경(VAULT_ADMIN_AUTH_PFX / VAULT_ADMIN_COOKIE_PFX) 출력 — 아래 «관리자 이름» 참고
+# env 파일에서 COUCHDB_USER·COUCHDB_PASSWORD(필수), VAULT_PORT(기본 5985)만 읽는다(source 하지 않음).
+# 비밀번호는 출력하지 않고, curl 에는 argv 가 아니라 stdin 설정(-K -)으로 넘긴다.
+#
+# 관리자 이름(보안 검토 H3): 프록시(Caddy vault.caddy)는 관리자 자격(Authorization Basic / AuthSession 쿠키)을 가진 요청을 403 으로 막는다.
+#   관리자 이름은 env 파일 COUCHDB_USER 가 정한다(기본 관례 admin, 권장: --gen-env 가 만드는 무작위 vadm-xxxxxxxxxx).
+#   Caddy 는 이름을 모르므로 `--caddy-env` 출력(base64 접두어)을 Caddy 프로세스 환경에 넣는다(systemd 드롭인 Environment= 등).
+#   넣지 않으면 vault.caddy 기본값은 이름 «admin» 이다. 이름을 바꾸면 반드시 --caddy-env 를 다시 반영하고 Caddy 를 reload 할 것.
+#
+# 로그인 잠금(보안 검토 H1): chttpd_auth_lockout/mode=enforce(기본값, 명시 고정) — (사용자, 클라이언트 IP) 당 5회 실패 시 잠시 403.
+#   실측: CouchDB 는 X-Forwarded-For 의 «마지막» 항목(프록시가 붙인 실제 접속 IP), 없으면 소켓 상대 주소를 IP 로 쓴다. Caddy 가
+#   바깥 XFF 를 덮어쓰므로(trusted_proxies 를 설정하지 말 것) 공격자는 자기 IP 만 잠글 뿐 회원·관리자를 잠그지 못한다(위조로 피하지도 못함).
+#   관리자 자격은 프록시에서 403 이라 프록시 경유 관리자 무차별 대입 자체가 불가. 단점: 같은 NAT 뒤 사용자가 틀린 비밀번호를 반복하면
+#   그 IP 의 해당 계정만 잠시 잠긴다(수용).
+set +x
+set -uo pipefail
+rnd() { head -c"${1:-18}" /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
+if [ "${1:-}" = --gen-env ]; then
+  f=${2:?파일 경로 필요}; [ ! -e "$f" ] || { echo "이미 있음(덮어쓰지 않음): $f" >&2; exit 2; }
+  umask 077; printf 'COUCHDB_USER=vadm-%s\nCOUCHDB_PASSWORD=%s\nCOUCHDB_ERLANG_COOKIE=%s\nVAULT_PORT=5985\n' \
+    "$(head -c5 /dev/urandom | od -An -tx1 | tr -d ' \n')" "$(rnd 24)" "$(rnd 24)" > "$f"
+  echo "생성: $f (0600)"; exit 0
+fi
+CADDY_ENV=0; [ "${1:-}" = --caddy-env ] && { CADDY_ENV=1; shift; }
+ENVF=${1:-/opt/@@PFX@@/config/env/vault.env}
+RETRIES=${RETRIES:-12}; DELAY=${RETRY_DELAY:-5}
+ORIGINS="app://obsidian.md,capacitor://localhost,http://localhost"
+[ -r "$ENVF" ] || { echo "env 파일을 읽을 수 없음: $ENVF" >&2; exit 2; }
+getv() { grep -m1 "^$1=" "$ENVF" | cut -d= -f2-; }
+USER_=$(getv COUCHDB_USER); PASS_=$(getv COUCHDB_PASSWORD); PORT=$(getv VAULT_PORT)
+[ -n "$USER_" ] && [ -n "$PASS_" ] || { echo "COUCHDB_USER/COUCHDB_PASSWORD 가 env 파일에 없음" >&2; exit 2; }
+if [ $CADDY_ENV = 1 ]; then   # 이름 n 바이트(+콜론) → base64 앞 floor(8n/6) 글자는 뒤따르는 비밀번호와 무관하게 정해진다
+  n=$(printf '%s:' "$USER_" | LC_ALL=C wc -c); b=$(printf '%s:' "$USER_" | base64 -w0 | cut -c1-$((8*n/6)))
+  printf 'VAULT_ADMIN_AUTH_PFX=%s\nVAULT_ADMIN_COOKIE_PFX=%s\n' "${b//+/\\+}" "$(printf '%s' "$b" | tr '+/' '-_')"; exit 0
+fi
+[ -n "$(getv COUCHDB_ERLANG_COOKIE)" ] || echo "경고: env 파일에 COUCHDB_ERLANG_COOKIE 가 없음(Erlang 쿠키가 기본값) — --gen-env 로 만들 것" >&2
+URL=http://127.0.0.1:${PORT:-5985}
+esc() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+
+# req 라벨 METHOD 경로 본문 [허용 정규식(본문에 대해, 2xx 외 추가 허용)]
+req() {
+  local label=$1 method=$2 path=$3 body=$4 allow=${5:-} out code i
+  for i in $(seq "$RETRIES"); do
+    out=$(printf 'user = "%s:%s"\nheader = "Content-Type: application/json"\nrequest = "%s"\ndata = "%s"\n' \
+      "$(esc "$USER_")" "$(esc "$PASS_")" "$method" "$(esc "$body")" |
+      curl -sS -K - --max-time 20 -w '\n%{http_code}' "$URL$path" 2>/dev/null) || code=000
+    code=${out##*$'\n'}; [ -n "${out:-}" ] || code=000
+    if [[ $code == 2* ]] || { [ -n "$allow" ] && [[ $code == 4* ]] && [[ ${out%$'\n'*} =~ $allow ]]; }; then return 0; fi
+    [[ $code == 4* ]] && { echo "$label 실패: HTTP $code" >&2; return 1; }   # 4xx 는 재시도 무의미
+    [ "$i" -lt "$RETRIES" ] && sleep "$DELAY"
+  done
+  echo "$label 실패: HTTP $code (재시도 $RETRIES 회 소진)" >&2; return 1
+}
+
+req "단일 노드 설정" POST /_cluster_setup \
+  "{\"action\":\"enable_single_node\",\"username\":\"$(esc "$USER_")\",\"password\":\"$(esc "$PASS_")\",\"bind_address\":\"0.0.0.0\",\"port\":5984,\"singlenode\":true}" \
+  'already|finished' || exit 1
+cfgset() { req "설정 $1" PUT "/_node/_local/_config/$1" "$2" || exit 1; }
+cfgset chttpd/require_valid_user '"true"'
+cfgset chttpd_auth/require_valid_user '"true"'
+cfgset httpd/WWW-Authenticate '"Basic realm=\"couchdb\""'
+cfgset httpd/enable_cors '"true"'
+cfgset chttpd/enable_cors '"true"'
+cfgset chttpd/max_http_request_size '"4294967296"'
+cfgset couchdb/max_document_size '"50000000"'
+cfgset chttpd_auth_lockout/mode '"enforce"'
+cfgset cors/credentials '"true"'
+cfgset cors/origins "\"$ORIGINS\""
+echo "CouchDB 초기 설정 완료 ($URL)"

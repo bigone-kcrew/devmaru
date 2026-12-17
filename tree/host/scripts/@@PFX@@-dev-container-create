@@ -253,6 +253,24 @@ CAP_ARGS=()
 [[ "${DEV_CAP_DROP_NET_RAW:-0}" != 1 ]] || CAP_ARGS+=(--cap-drop NET_RAW)
 [[ -z "${DEV_PING_GROUP_RANGE:-}" ]] || CAP_ARGS+=(--sysctl "net.ipv4.ping_group_range=${DEV_PING_GROUP_RANGE}")
 
+# Obsidian vault (선택 모듈 obsidian): 이 회원의 폴더 /srv/@@PFX@@/vaults/<회원> 이 있을 때만(@@PFX@@-member-vault-setup 이 만든다) ~/vault 로 마운트한다 — 그 폴더 하나만.
+# 모듈을 켜지 않았거나 이 회원이 쓰지 않으면 아무 일도 하지 않는다. 마운트 지점이 없으면 docker 가 root 소유로 만들어 버리므로 회원 소유 빈 0700 폴더로 먼저 만든다. 심링크는 거부한다.
+VAULT_BASE="${VAULT_BASE:-/srv/@@PFX@@/vaults}"
+VAULT_SRC="${VAULT_BASE}/${USERNAME}"
+VAULT_MP="${USER_HOME}/vault"
+VAULT_MOUNT=()
+if [[ -d "$VAULT_SRC" || -L "$VAULT_SRC" ]]; then
+  if [[ ! -e "$VAULT_MP" && ! -L "$VAULT_MP" ]]; then
+    mkdir -m 0700 "$VAULT_MP"
+    chown -h "${USER_UID}:${USER_GID}" "$VAULT_MP"
+  fi
+  for _d in "$VAULT_SRC" "$VAULT_MP"; do
+    safe_dir "$_d" || { echo "ERROR: vault bind 경로가 심볼릭 링크이거나 실제 경로가 다르다: $_d"; exit 1; }
+  done
+  VAULT_MOUNT=(-v "${VAULT_SRC}:${VAULT_MP}")
+  echo "  vault:        ${VAULT_SRC} mounted at ${VAULT_MP}"
+fi
+
 docker create -it \
   --init \
   --stop-timeout 30 \
@@ -276,6 +294,7 @@ docker create -it \
   -v "${USER_HOME}:${USER_HOME}" \
   -v "${AGENT_CONFIG}:${USER_HOME}/.@@PFX@@/agent-config" \
   -v "${WORKSPACE}:/workspace" \
+  "${VAULT_MOUNT[@]}" \
   ${TMP_MOUNT} \
   ${MODELS_MOUNT} \
   -v "${SHARED_PATH}:/shared" \

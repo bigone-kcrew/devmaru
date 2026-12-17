@@ -54,6 +54,7 @@
 | `sudo <접두어>-users-lock plan` | 회원 폴더 최상위 root 소유화(5B) 계획 — 바꿀 회원 수·최상위에 남은 회원 파일 수·SFTPGo·Samba 변경(읽기 전용). `apply`·`enforce`·`rollback` 은 승인 필요 |
 | `sudo <접두어>-disk-clean status [--json]` · `plan <항목> [--json]` | 디스크 정리 항목별 용량·정리 가능량·보호 항목(읽기 전용). `run`·`set` 은 승인 필요 |
 | `sudo <접두어>-crawlguard status [--json]` | 크롤링 방어(선택 모듈 `crawlguard`) 모드·허용·차단·표 상태(모듈이 꺼져 있으면 «꺼짐») |
+| `sudo <접두어>-vault-admin status [<ID>]` | Obsidian 동기화(선택 모듈 `obsidian`) 회원별 상태(충돌 수·용량·마지막 동기화 — 노트 내용·비밀은 나오지 않음) |
 | `sudo python3 /opt/devmaru-kit/bin/devmaru-install --plan --config /etc/<접두어>/site.env` | 설치 계획만 표시(변경 없음) |
 | `docker ps -a` · `docker logs <컨테이너> --tail 50` | 컨테이너 상태 · 최근 로그 |
 
@@ -70,6 +71,7 @@
 | `<접두어>-golden rc\|promote\|update-all\|rollback` (웹 «Golden» 탭의 RC 시작·승격·회원 컨테이너 갱신·원클릭 업데이트·되돌리기 포함) | RC 는 수십 분·디스크 다량 사용, 승격은 stable 포인터 이동, 회원 갱신은 컨테이너 재생성. 웹에서는 TOTP step-up + 정비 락 idle·진행 중 Golden 작업 없음·(승격) 직전 `--plan` 성공·(갱신) `member-update-all --json` READY 일 때만, 강제 옵션 없음. `update-all` 은 RC→승격→회원 갱신(작업 중 회원은 대기)을 한 번에 하며 조건이 어긋나면 멈춤, `rollback` 은 포인터를 되돌리고 회원 컨테이너를 다시 만듦 |
 | `<접두어>-member-tmux-kill-all` | 회원의 실행 중 작업 강제 종료 |
 | `<접두어>-member-suspend suspend\|resume` | 회원의 SSH·컨테이너·파일·DB·공개를 막거나 되살림(열린 세션 종료) |
+| `<접두어>-vault-admin rotate-credentials\|retire\|disable\|purge <ID>` · `<접두어>-vault-deliver <ID>` | Obsidian 연결 자격 회전·보관·데몬 정지·보관본 영구 삭제(purge — 되돌릴 수 없음)·연결 정보 전달(출력에 Setup URI·암호문이 나옴 — 관리자 터미널에서만) |
 | `<접두어>-member-lifecycle request-delete\|final-delete` | 삭제 요청(정지 + 아카이브) · **최종 삭제는 되돌릴 수 없음** |
 | `<접두어>-member-password reset <ID>` (웹 회원 상세의 «비밀번호 재발급» 포함) | 회원의 비밀번호를 새 임시 비밀번호로 바꿈 — 현재 비밀번호가 즉시 무효가 되고 새 비밀번호·1회 열람 링크가 한 번만 표시됨(웹은 TOTP step-up + 회원 ID 재입력). `status` 는 읽기 전용, `expire`(일일 타이머)는 기한이 지난 회원의 «비밀번호 로그인만» 잠금(`passwd -l` — 컨테이너·Paseo 는 영향 없음, 비밀번호를 바꾼 적 없는 회원은 재발급 전까지 호스트 SSH 불가) |
 | `<접두어>-member-archive create\|delete` | 회원 데이터 아카이브 생성(큰 디스크·시간 사용) · 아카이브 삭제 |

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# @@PFX@@-vault-compact (root) — 모든 vault DB 를 CouchDB _compact 로 정리한다(주 1회 야간 타이머 @@PFX@@-vault-compact.timer 가 호출).
+#   사용: @@PFX@@-vault-compact            (인자 없음. 관리자 자격은 root 전용 env 파일에서 읽어 curl -K - 로만 넘긴다 — argv 에 안 나온다)
+# 종료 코드: 0 전부 성공 · 1 하나라도 실패 · 2 전제 오류(env·락 라이브러리·CouchDB 응답 없음) · 75 건너뜀(정비 락 사용 중 — 실패 아님)
+# 규칙:
+#   - 서버 정비 락(/run/@@PFX@@-maintenance.lock, @@PFX@@-maint-lib.sh)을 잡는다. 백업·갱신이 돌고 있으면 건너뛴다(75).
+#   - 로그(stdout + VAULT_LOG)에는 DB 이름·회원 ID 를 쓰지 않는다: «db 2/3» 와 크기(file·active)·문서 수만.
+#   - DB 파일 크기가 레지스트리 quota_warn_gb(기본 5) 를 넘으면 «WARN quota» 줄을 남긴다(@@PFX@@-vault-admin status 의 quota_warn 과 같은 기준: 경고만).
+#   - GC V3(청크 삭제)는 하지 않는다(설계 §11). compaction 만으로 LiveSync DB 는 많이 줄지 않을 수 있다 — 크기 로그로 관찰한다.
+# 환경: @@PFX@@-vault-admin 과 같다(VAULT_ADMIN_ENV VAULT_COUCH_URL VAULT_REGISTRY VAULT_LOG …) + VAULT_COMPACT_TIMEOUT(DB 당 대기 초, 기본 3600) VAULT_COMPACT_POLL(폴링 초, 기본 5)
+#       시험용(root 에서는 VAULT_TEST_MODE=1 없이 거부): VAULT_MAINT_LIB @@PFX_UP@@_MAINT_LOCK
+set +x
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+for f in "$HERE/../lib/vault-common.sh" /usr/local/libexec/@@PFX@@-vault/vault-common.sh; do [ -r "$f" ] && { . "$f"; break; }; done
+type vault_load_admin >/dev/null 2>&1 || { echo "ERROR: vault-common.sh 를 찾을 수 없음" >&2; exit 2; }
+vault_override_check "$EUID" || exit 2
+VLOG_TAG=vault-compact
+TIMEOUT=${VAULT_COMPACT_TIMEOUT:-3600}; POLL=${VAULT_COMPACT_POLL:-5}
+pass_keep_purge_all   # 만료된 URI 암호문 보관분 정리
+say() { echo "$*"; vlog "$*"; }
+
+LIB=${VAULT_MAINT_LIB:-/opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh}
+[ -r "$LIB" ] || { echo "ERROR: 정비 락 라이브러리를 읽을 수 없음($LIB) — 락 없이는 실행하지 않음" >&2; exit 2; }
+. "$LIB"
+maint_lock vault-compact     # 다른 정비·백업이 실행 중이면 안내를 내고 exit 75
+
+vault_load_admin
+couch GET /_up
+[ "$CODE" = 200 ] || { say "ERROR CouchDB 가 응답하지 않음(HTTP $CODE)"; exit 2; }
+
+# dbinfo DB → 전역 FILE ACTIVE DOCS RUNNING (실패 시 rc 1)
+dbinfo() {
+  couch GET "/$1"; [ "$CODE" = 200 ] || return 1
+  local r; r=$(python3 -I -c 'import sys,json
+d=json.load(sys.stdin); s=d.get("sizes") or {}
+print(int(s.get("file") or 0), int(s.get("active") or 0), int(d.get("doc_count") or 0), "1" if d.get("compact_running") else "0")' <<<"$BODY" 2>/dev/null) || return 1
+  read -r FILE ACTIVE DOCS RUNNING <<<"$r"
+}
+gib() { python3 -I -c 'import sys;print("%.2f" % (int(sys.argv[1]) / 1024**3))' "$1"; }
+mib() { python3 -I -c 'import sys;print("%.1f" % (int(sys.argv[1]) / 1024**2))' "$1"; }
+
+mapfile -t ROWS < <(reg list x | cut -f1,5)   # id TAB db
+N=${#ROWS[@]}; OK=0; FAILN=0; SKIPN=0; WARNN=0; i=0
+say "START compaction: DB $N 개"
+for row in "${ROWS[@]}"; do
+  i=$((i+1)); id=${row%%$'\t'*}; db=${row#*$'\t'}; tag="db $i/$N"
+  [ -n "$db" ] || { say "SKIP  $tag: DB 이름 없음"; SKIPN=$((SKIPN+1)); continue; }
+  dbinfo "$db" || { if [ "$CODE" = 404 ]; then say "SKIP  $tag: DB 없음(404)"; SKIPN=$((SKIPN+1)); else say "FAIL  $tag: 크기 조회 실패(HTTP $CODE)"; FAILN=$((FAILN+1)); fi; continue; }
+  B_FILE=$FILE; B_ACT=$ACTIVE; t0=$(date +%s)
+  if [ "$RUNNING" = 1 ]; then say "INFO  $tag: 이미 compaction 진행 중 — 끝나기를 기다림"
+  else
+    couch POST "/$db/_compact"
+    [ "$CODE" = 202 ] || { say "FAIL  $tag: _compact 요청 거부(HTTP $CODE)"; FAILN=$((FAILN+1)); continue; }
+  fi
+  sleep "$POLL"; done_=0
+  while :; do
+    dbinfo "$db" || { say "FAIL  $tag: 진행 확인 중 조회 실패(HTTP $CODE)"; FAILN=$((FAILN+1)); done_=2; break; }
+    if [ "$RUNNING" = 0 ]; then
+      sleep "$POLL"; dbinfo "$db" && [ "$RUNNING" = 0 ] && { done_=1; break; }   # 두 번 연속 «끝남» 이어야 완료로 본다(시작 직후 경합 방지)
+    fi
+    [ $(( $(date +%s) - t0 )) -ge "$TIMEOUT" ] && { say "FAIL  $tag: ${TIMEOUT}초 안에 끝나지 않음(CouchDB 에서는 계속 진행될 수 있음)"; FAILN=$((FAILN+1)); done_=2; break; }
+    sleep "$POLL"
+  done
+  [ "$done_" = 1 ] || continue
+  OK=$((OK+1))
+  say "OK    $tag: file $(mib "$B_FILE")→$(mib "$FILE") MiB · active $(mib "$B_ACT")→$(mib "$ACTIVE") MiB · docs $DOCS · $(( $(date +%s) - t0 ))초"
+  q=$(reg get "$id" quota_warn_gb 2>/dev/null); q=${q:-5}
+  if python3 -I -c 'import sys;sys.exit(0 if int(sys.argv[1]) > float(sys.argv[2]) * 1024**3 else 1)' "$FILE" "$q" 2>/dev/null; then
+    say "WARN  quota $tag: DB 크기 $(gib "$FILE") GiB > 경고 한도 ${q} GiB(경고만 — 강제 아님)"; WARNN=$((WARNN+1))
+  fi
+done
+R=PASS; [ "$FAILN" -eq 0 ] || R=FAIL
+say "RESULT $R (성공 $OK · 실패 $FAILN · 건너뜀 $SKIPN · 용량경고 $WARNN)"
+[ "$R" = PASS ]

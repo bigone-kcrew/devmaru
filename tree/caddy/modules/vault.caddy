@@ -1,0 +1,72 @@
+# 모듈: obsidian — Obsidian vault(CouchDB + Self-hosted LiveSync). 50 단계가 이 파일을 Caddyfile 뒤에 붙인다(켠 서버만).
+# 허용: /  /_session  /vault-<id>[/...]   그 밖(/_utils /_node /_config /_users /_replicator /_all_dbs …)은 404.
+# 추가 차단(403): 관리자 자격, DB 생성·삭제, _design 쓰기 — 아래 주석 참고. CouchDB 에는 로그인 잠금(enforce)이 켜져 있다(@@PFX@@-vault-couchdb-init 머리말).
+# 환경 변수 VAULT_PORT·VAULT_ADMIN_AUTH_PFX·VAULT_ADMIN_COOKIE_PFX 는 caddy 서비스 드롭인(/etc/systemd/system/caddy.service.d/@@PFX@@-vault-env.conf)이 넣는다 — 59 단계가 만든다.
+@@VAULT_HOST@@ {
+	import access_log
+	import @@PFX@@_geo
+	# 안내 페이지(Setup URI 전달용 정적 페이지): GET/HEAD /open 만. 모든 회원에게 같은 파일 — URI 는 주소의 «#조각»으로만 오며 브라우저가 서버로 보내지 않는다(접근 로그에도 없음).
+	# 고정 파일 하나만 내보낸다(rewrite 가 고정이라 다른 파일·경로 접근 불가). handle 은 아래 respond·reverse_proxy 보다 먼저 평가되고, 지역 제한(@@PFX@@_geo)은 그대로 적용된다.
+	# CSP 의 sha256 두 개는 libexec 의 open.html 의 <script>·<style> 내용 해시 — open.html 을 고치면 두 값을 다시 계산해야 하며 tests/obsidian_open_test.sh 가 검증한다.
+	@vault_open {
+		method GET HEAD
+		path /open /open/
+	}
+	handle @vault_open {
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			X-Robots-Tag "noindex, nofollow"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+			Content-Security-Policy "default-src 'none'; script-src 'sha256-OJFOoA6EUtziNE7SSrdAb71j/cuvWjUmldoJo79JmXc='; style-src 'sha256-syVJqTle6Xr7Jo/59fv4PHe0b8sEPld1PTmULwoqF2s='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		}
+		root * /usr/local/libexec/@@PFX@@-vault
+		rewrite * /open.html
+		file_server
+	}
+	@vault_denied not {
+		# 1) 디코드·정리한 경로(Caddy 가 %xx 해석, // 합치기, . .. 정리 후 비교)
+		path_regexp ^/(_session)?$|^/vault-[a-z0-9_-]+(/.*)?$
+		# 2) CouchDB 로 그대로 가는 원문 경로: 첫 마디가 글자 그대로 같아야 함(/_users/../vault-x 처럼 정리 후에만 허용 모양인 것 차단)
+		vars_regexp {http.request.uri} ^/(_session)?(\?|$)|^/vault-[a-z0-9_-]+(/|\?|$)
+		# 3) 원문에 . .. 마디(인코딩 포함) 없음 — CouchDB 가 본 경로와 위 판정이 어긋나지 않게
+		not vars_regexp {http.request.uri} (?i)/(\.|%2e)(\.|%2e)?(/|\?|$)
+		# 4) 회원 DB 아래 관리용 하위 경로: LiveSync 가 쓰지 않고 회원 권한으로도 안 되는 것(심층 방어)
+		not path_regexp ^/vault-[a-z0-9_-]+/(_security|_compact|_purge|_revs_limit|_view_cleanup)(/|$)
+	}
+	respond @vault_denied 404
+	# 보안 검토 H3: 관리자 자격은 프록시를 통과시키지 않는다(관리는 서버 안 127.0.0.1:5985 로만). 회원 자격은 영향 없음.
+	#   VAULT_ADMIN_AUTH_PFX/VAULT_ADMIN_COOKIE_PFX = @@PFX@@-vault-couchdb-init --caddy-env 출력(관리자 이름 «이름:» 의 base64 접두어). 기본은 이름 admin.
+	#   AuthSession 쿠키(POST /_session 으로 얻은 관리자 쿠키)도 같은 접두어 방식으로 막는다(쿠키 값 = base64url(이름:시각:서명)).
+	@vault_admin_cred {
+		header_regexp Authorization ^\s*(?i:basic)\s+{$VAULT_ADMIN_AUTH_PFX:YWRtaW46}
+	}
+	respond @vault_admin_cred 403
+	@vault_admin_cookie {
+		header_regexp Cookie (^|[;,\s])AuthSession={$VAULT_ADMIN_COOKIE_PFX:YWRtaW46}
+	}
+	respond @vault_admin_cookie 403
+	# DB 생성·삭제(PUT/DELETE /vault-<id>)와 디자인 문서 쓰기는 LiveSync 가 쓰지 않는다(회원 권한으로도 불가) — 관리자 자격 유출 시 피해 축소
+	@vault_dbwrite {
+		method PUT DELETE
+		path_regexp ^/vault-[^/]+/?$
+	}
+	respond @vault_dbwrite 403
+	@vault_designwrite {
+		method PUT DELETE COPY
+		path_regexp ^/vault-[^/]+/_design/
+	}
+	respond @vault_designwrite 403
+	reverse_proxy 127.0.0.1:{$VAULT_PORT:5985} {
+		# CouchDB 프록시 인증 헤더를 밖에서 주입하지 못하게(기본 꺼져 있으나 심층 방어)
+		header_up -X-Auth-CouchDB-UserName
+		header_up -X-Auth-CouchDB-Roles
+		header_up -X-Auth-CouchDB-Token
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}

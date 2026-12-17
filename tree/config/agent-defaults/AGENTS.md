@@ -128,3 +128,7 @@ For non-trivial work:
 * Continue through implementation and appropriate verification without unnecessary pauses.
 * Report what changed, what was verified, and any unresolved blocker or material limitation.
 
+## Obsidian vault
+
+* If `~/vault/.ai-vault/SKILL.md` exists, read it before touching `~/vault` (only when the user mentions Obsidian/vault/볼트/옵시디언 or the `~/vault` path).
+* Otherwise ignore this section; `~/vault` does not exist for members who did not opt in.
