@@ -8,6 +8,8 @@ build_render "$T/r"; TOOL="$T/r/host/sbin/tst-uid-move"; MY=$(id -u); MYG=$(id -
 chk "도구 문법(python3 -I 컴파일)" python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')" "$TOOL"
 export X="$T/x"; B="$T/bin"; mkdir -p "$B"
 NEWEXP=$(( MY == 1001 ? 1003 : 1001 ))   # 새 uid 후보: 1001(현재 uid 와 1002 가 아니면)
+NEWGEXP=$(( MYG == MY ? NEWEXP : MYG ))   # 도구 규칙: gid 가 옛 uid 와 같은 항목은 gid 도 새 값으로(러너처럼 uid=gid=1001 인 경우), 아니면 gid 는 그대로
+echo "환경: uid=$MY gid=$MYG 새uid=$NEWEXP 새gid기대=$NEWGEXP"
 stub(){ printf '#!/bin/bash\n%s\n' "$2" > "$B/$1"; chmod +x "$B/$1"; }
 # 가짜 계정 도구: 임시 passwd·group 을 고친다(실패 주입: FAKE_USERMOD_FAIL)
 stub usermod 'echo "usermod $*" >> "$X/calls"; [ -n "${FAKE_USERMOD_FAIL:-}" ] && { echo "usermod: user is currently used by process 1" >&2; exit 8; }
@@ -87,7 +89,7 @@ chk "기록 폴더는 0700" bash -c "[ \$(stat -c %a '$REC') = 700 ]"
 chk "passwd: alice uid·gid → $NEWEXP · uid $MY 은 tst-files 로 선점" bash -c "grep -q '^alice:x:$NEWEXP:$NEWEXP:' '$X/passwd' && grep -q '^tst-files:x:$MY:' '$X/passwd' && grep -q '^alice:x:$NEWEXP:' '$X/group'"
 U=$X/srv/tst/users/alice; H=$X/home/alice
 chk "목록 = users 6(폴더·workspace·sub·a·b·link) + home 2 + crontab 1 = 9" bash -c "[ \$(wc -l < '${REC}files.jsonl') = 9 ]"
-chk "목록의 모든 항목 → uid $NEWEXP(링크 자체 포함, gid 는 원래 $MYG — 1000 이 아님)" last_is "$NEWEXP" "$MYG" "$U" "$U/workspace" "$U/workspace/sub" "$U/workspace/a" "$U/workspace/sub/b" "$U/link" "$H" "$H/.bashrc" "$X/var/spool/cron/crontabs/alice"
+chk "목록의 모든 항목 → uid $NEWEXP(링크 자체 포함, gid 는 $NEWGEXP — 원래 $MYG, 옛 uid 와 같으면 새 값)" last_is "$NEWEXP" "$NEWGEXP" "$U" "$U/workspace" "$U/workspace/sub" "$U/workspace/a" "$U/workspace/sub/b" "$U/link" "$H" "$H/.bashrc" "$X/var/spool/cron/crontabs/alice"
 chk "shared 의 uid 파일은 건드리지 않음(개수만 출력)" bash -c "! grep -q '/shared' '$X/chown.db' && grep -q '공용(shared)의 uid $MY 파일 3개는 바꾸지 않았습니다' '$X/out'"
 chk "순서: docker stop → usermod → groupmod → useradd → access → rm → create → start" bash -c "grep -oE '^(docker stop|usermod|groupmod|useradd|access|docker rm|create|docker start)' '$X/calls' | tr '\n' ',' | grep -qx 'docker stop,usermod,groupmod,useradd,access,docker rm,create,docker start,'"
 chk "개발환경은 다시 실행 중" bash -c "[ \"\$(cat '$X/ctr')\" = running ]"
