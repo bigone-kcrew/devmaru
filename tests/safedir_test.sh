@@ -51,8 +51,9 @@ echo "== putfile"
 echo hello > "$T/src"
 FB="$T/fb"; mkdir -p "$FB"; printf '#!/bin/bash\necho "setfacl $* -> $(readlink -f "${@: -1}")" >> "%s/log"\n' "$T" > "$FB/setfacl"; chmod +x "$FB/setfacl"
 if [ -x /usr/bin/setfacl ]; then ACLCHK=real; else ACLCHK=stub; fi
+if [ $ACLCHK = real ]; then MODEEXP=660; else MODEEXP=640; fi   # 실제 setfacl 은 g 비트에 mask(m::rw-)를 보인다 → stat 은 660 (GitHub 러너·acl 설치 환경)
 PATH="$FB:$PATH" sd putfile "$W" "$ME" "$MG" 0640 'u::rw-,g::r--,m::rw-,o::---' d/f.md "$T/src"; rc=$?
-chk "파일 생성(rc 0): 내용·소유 회원:그룹·모드(ACL 의 mask 가 g 비트를 정한다)" bash -c "[ $rc = 0 ] && [ \"\$(cat '$W/d/f.md')\" = hello ] && [ \"\$(stat -c %U:%G '$W/d/f.md')\" = '$ME:$MG' ] && [ \$(stat -c %a '$W/d/f.md') = 640 ] "
+chk "파일 생성(rc 0): 내용·소유 회원:그룹·모드(ACL 의 mask 가 g 비트를 정한다)" bash -c "[ $rc = 0 ] && [ \"\$(cat '$W/d/f.md')\" = hello ] && [ \"\$(stat -c %U:%G '$W/d/f.md')\" = '$ME:$MG' ] && [ \$(stat -c %a '$W/d/f.md') = $MODEEXP ] "
 if [ $ACLCHK = stub ]; then chk "ACL 은 열린 fd(/proc/self/fd/N) 로 걸리고 인자가 그대로다(setfacl 이 이 환경에 없어 대역)" bash -c "grep -qE '^setfacl -m u::rw-,g::r--,m::rw-,o::--- /proc/self/fd/[0-9]+ -> .*/d/f.md\$' '$T/log'"
 else chk "ACL 이 실제로 걸린다(getfacl)" bash -c "getfacl -p '$W/d/f.md' 2>/dev/null | grep -q '^user::rw-'"; fi
 sd putfile "$W" "$ME" "$MG" 0640 - d/f.md "$T/src" >/dev/null 2>&1

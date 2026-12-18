@@ -28,7 +28,7 @@ for f in "$D"/*_test.sh "$D"/*_test.py; do
   rc=$?; el=$((SECONDS-t))
   if [ $rc = 0 ]; then st=통과; P=$((P+1)); elif [ $rc = 124 ] || [ $rc = 137 ]; then st=타임아웃; Fl=$((Fl+1)); else st=실패; Fl=$((Fl+1)); fi
   rows+=("$(printf '%-44s %-8s %5ss' "$n" "$st" "$el")")
-  [ "$st" = 통과 ] || { echo "---- $st: $n (rc=$rc) 끝 20줄 ----"; tail -20 "$LOGD/$n.log"; }
+  [ "$st" = 통과 ] || { echo "---- $st: $n (rc=$rc) 끝 20줄 ----"; grep -E "^  실패|^FAIL|Traceback" "$LOGD/$n.log" | head -20; tail -20 "$LOGD/$n.log"; }   # 실패한 항목 이름은 20줄 밖이어도 먼저 보인다(CI 에서 진단용)
   if [ $HAVE_SETSID = 1 ] && [ -s "$PF" ]; then   # 이 시험의 세션에 남은 프로세스
     sid=$(cat "$PF"); left=$(ps -eo sid=,pid=,args= | awk -v s="$sid" '$1==s{print}')
     [ -z "$left" ] || { echo "경고: $n 이 띄운 프로세스가 남았습니다(정리함):"; echo "$left" | cut -c1-160; leaks=$((leaks+1)); ps -eo sid=,pid= | awk -v s="$sid" '$1==s{print $2}' | xargs -r kill -9 2>/dev/null; }

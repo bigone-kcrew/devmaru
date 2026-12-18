@@ -38,7 +38,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 git "${CRED[@]}" clone -q "$GIT/$R.git" "$W/r" || die "clone 실패: $GIT/$R.git"
 cd "$W/r"; BR=$(git symbolic-ref --short HEAD 2>/dev/null || echo main)
 tar -xzf "$OUTD/$N.tar.gz" -C "$W/r" --strip-components=1; find . -name __pycache__ -prune -exec rm -rf {} +
-git add -A
+git -c core.excludesFile=/dev/null add -A   # 공개자 PC 의 전역 gitignore(postgres/·data/ 등)가 tree/images/postgres 같은 파일을 빠뜨린 사고(1.13~1.15, CI 6건) 방지
 echo "== 변경 요약(이전 커밋 대비)"; git diff --cached --stat | tail -5
 SIG=(); [ -s "$OUTD/$N.tar.gz.sig" ] && SIG=("$OUTD/$N.tar.gz.sig")
 echo "== 계획: 브랜치 $BR 푸시$([ "$NOREL" = 1 ] || echo " → 릴리스 v$V 생성(첨부: $N.tar.gz · .sha256${SIG:+ · .sig})")"
