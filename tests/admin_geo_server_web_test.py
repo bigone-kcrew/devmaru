@@ -338,7 +338,7 @@ r = http("GET", "/login"); pre = ckval(r, "__Host-tstlc")
 r = post("/login", f"__Host-tstlc={pre}", user="admin1", password=PW, code=code_now(), csrf=csrf_of(r))
 CK = f"__Host-tstadm={ckval(r, '__Host-tstadm')}"; chk("⑫ 웹 로그인", r["status"] == 303)
 g = http("GET", "/geo", {"Cookie": CK}); T = csrf_of(g); b = g["body"]
-chk("⑫ 영역 제목 «서버 전체(SSH 포함)»·빨간 경고(접속 불가·콘솔 필요)", g["status"] == 200 and "서버 전체(SSH 포함)" in b and "SSH 로 접속할 수 없게 되고" in b and "콘솔" in b and 'class="msg err" role="alert"><b>잘못하면' in b)
+chk("⑫ 영역 제목 «서버 전체(SSH 포함)»·빨간 경고(접속 불가·콘솔 필요, 정적 경고라 role=alert 없음)", g["status"] == 200 and "서버 전체(SSH 포함)" in b and "SSH 로 접속할 수 없게 되고" in b and "콘솔" in b and 'class="msg err"><b>잘못하면' in b)
 chk("⑫ 한계 문구 고정(RIR·VPN·UDP·포트 범위·docker 가 아닌 서비스)", all(t in b for t in ("RIR 할당 기준", "VPN·프록시로 우회", "UDP 포트", "포트 범위 게시", "docker 를 거치지 않는 서비스")))
 chk("⑫ 현황: 서버 전체 모드·nft 표·보호 포트·원소 수·확정 대기 없음·ssh-port·예외 목록 반영", all(t in b for t in ("서버 전체 모드", "nft 표", "보호 포트", "허용 집합 원소 수", "확정 대기", "ssh-port 작업", "예외 목록 변경 반영")))
 chk("⑫ B 폼: 별도 경로(/geo/server-plan)·SSH IP 입력·같다고 확인 체크·timeout 기본 300·모드 select", sforms(b) == {"server-plan"} and 'name="ssh_ip"' in b and 'name="same_ip"' in b and 'name="timeout" value="300"' in b and '<select id="gs-mode" name="mode">' in b)

@@ -162,7 +162,7 @@ r = http("GET", "/login"); pre = ckval(r, "__Host-tstlc")
 r = post("/login", f"__Host-tstlc={pre}", user="admin1", password=PW, code=code_now(), csrf=csrf_of(r)); CK = f"__Host-tstadm={ckval(r, '__Host-tstadm')}"
 g = http("GET", "/disk", {"Cookie": CK}); T = csrf_of(g); body = g["body"]
 forms = re.findall(r'<form method="post" action="/disk/clean".*?</form>', body, re.S)
-chk("(h) 탭: 내비게이션에 «디스크 정리»·200", 'href="/disk"' in http("GET", "/members", {"Cookie": CK})["body"] and g["status"] == 200)
+chk("(h) 탭: «서버» 그룹 아래 «디스크 정리» 탭(현재 화면 강조)·200", 'href="/golden">서버</a>' in http("GET", "/members", {"Cookie": CK})["body"] and '<a href="/disk" aria-current="page">디스크 정리</a>' in g["body"] and g["status"] == 200)
 chk("(h) 현황: 항목 제목·지울 것·보호 이유·거부 사유·XSS 이스케이프", all(x in body for x in ("옛 Golden 이미지", "남은 canary", "빌드 캐시", "오래된 백업 스냅샷", "tst-dev:0.6.0", "직전 stable(되돌리기 기록)", "승격 전 RC 가 있습니다"))
     and "<script>alert(1)" not in body and "&lt;script&gt;" in body)
 fi = {re.search(r'name="item" value="([a-z]+)"', f_)[1]: f_ for f_ in forms}

@@ -256,7 +256,7 @@ chk("⑩ 한도 도구가 없어도 상세는 열리고 안내만(500 아님)", 
 put("lim-alice.json", limdoc("alice").replace('"8g"', '"' + XSS + '"', 1)); dx = detail("alice"); put("lim-alice.json", limdoc("alice"))
 chk("⑩ 도구가 이상한 값을 주면 상세는 안전하게(도우미가 tool_failed → 안내)", dx["status"] == 200 and XSS not in dx["body"])
 lst = http("GET", "/members", {"Cookie": CK})
-chk("⑩ 목록: 이메일 없음 유지·내비에 «시스템 설정»", lst["status"] == 200 and "@" not in lst["body"] and "이메일" not in lst["body"] and '<a href="/system">시스템 설정</a>' in lst["body"])
+chk("⑩ 목록: 이메일 없음 유지·«서버» 그룹(첫 화면 Golden)", lst["status"] == 200 and "@" not in lst["body"] and "이메일" not in lst["body"] and '<a href="/golden">서버</a>' in lst["body"])
 t_ = csrf_of(da); a0 = len(audit_lines())
 # 한도 변경(웹)
 n = len(calls()); r = post("/member/alice/limits-set", CK, csrf=t_, memory="8g", swap="", cpus="4")

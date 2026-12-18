@@ -314,8 +314,8 @@ chk("⑪ 도우미·웹 로그·감사에 사유·비밀번호 0건", b"Rz7q" no
 lines = audit_lines()
 chk("⑪ 감사: 키는 허용 목록만", all(set(l) <= set(C.AUDIT_KEYS) for l in lines))
 st_ = [l for l in lines if l["event"] == "job_start"]
-chk("⑪ 감사: job_start 에 op·ID(args)·사유 없음, 최종 삭제는 ARCH 도 기록", any(l["op"] == "member.suspend" and l["args"] == {"id": "alice"} for l in st_)
-    and any(l["op"] == "member.delete.final" and l["args"] == {"id": "dave", "archive": ARCH_DAVE} for l in st_) and any(l["op"] == "archive.verify" and l["args"] == {"archive": ARCH_DAVE} for l in st_)
+chk("⑪ 감사: job_start 에 op·ID(args)·사유 없음, 최종 삭제는 ARCH·purge_vault 도 기록", any(l["op"] == "member.suspend" and l["args"] == {"id": "alice"} for l in st_)
+    and any(l["op"] == "member.delete.final" and l["args"] == {"id": "dave", "archive": ARCH_DAVE, "purge_vault": "0"} for l in st_) and any(l["op"] == "archive.verify" and l["args"] == {"archive": ARCH_DAVE} for l in st_)
     and any(l["op"] == "member.delete.request" for l in st_) and any(l["op"] == "member.resume" for l in st_) and any(l["op"] == "member.delete.cancel" for l in st_))
 chk("⑪ 감사: job_end 결과(ok/fail)·거부 사유 기록", any(l["event"] == "job_end" and l["result"] == "ok" and l["op"] == "member.delete.final" for l in lines) and any(l["event"] == "job_end" and l["result"] == "fail" and l["op"] == "member.delete.request" for l in lines)
     and any(l["event"] == "op" and l["result"] == "fail" and l["reason"] == "confirm_mismatch" for l in lines) and any(l["event"] == "op" and l["result"] == "fail" and l["reason"] == "wrong_state" for l in lines))

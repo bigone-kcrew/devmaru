@@ -42,6 +42,7 @@ DL_TTL, DL_MAX = 600, 64              # 내려받기 허가 유효 시간(초: �
 LC_STATES, LC_SUSPEND = ("active", "suspended", "pending_delete", "deleted", "unknown"), ("active", "suspended", "partial")
 LC_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.+Z-]{0,32})?")
 REASON_MAX = 200
+VAULT_PURGE_TIMEOUT = 1800            # 회원 최종 삭제 뒤 vault 영구 삭제 단계의 제한(초) — 넘기면 중단하되 회원 삭제는 끝난 것으로 둔다
 LC_TTL = 60                           # member.lifecycle 캐시(초). 상태를 바꾸는 작업이 끝나면 즉시 버린다. 파괴적 op 의 사전 검사는 캐시를 쓰지 않는다
 SITE_RE = APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")           # site-caddy·app-sync 의 이름 규칙(밑줄 불가·최대 31자)
 MODE_RE = re.compile(r"on|off")
@@ -106,6 +107,7 @@ MSGS = {
     "bad_email": "이메일 주소 형식이 올바르지 않습니다", "not_found": "작업을 찾을 수 없습니다",
     "no_secret": "표시할 비밀이 없습니다(이미 확인했거나 10분이 지났습니다)",
     "no_member": "해당 회원을 찾을 수 없습니다", "link_failed": "안내 링크를 만들지 못했습니다",
+    "vault_tool": "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 보관으로 남기고 삭제할 수 있습니다",
     "wrong_state": "현재 상태에서는 할 수 없는 작업입니다", "confirm_mismatch": "확인용 회원 ID 가 대상과 같지 않습니다", "arch_mismatch": "아카이브가 이 회원의 것이 아닙니다",
     "no_archive": "그런 아카이브 또는 구성요소가 없습니다", "no_grant": "내려받기 허가가 없거나 만료되었습니다", "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다",
     "range_invalid": "요청한 범위를 처리할 수 없습니다",
@@ -677,7 +679,7 @@ class Core:
         rc = why = None; sec = bytearray()
         try:
             if self._maint_busy(): why = "maint"          # 대기하다 시작할 때도 정비 락을 다시 본다
-            else: self._tool_ok(j["argv"][0]); rc, why = self._spawn(j, sec)
+            else: self._tool_ok(j["argv"][0]); rc, why = self._spawn(j, sec); rc, why = self._purge_after(j, sec, rc, why)
         except Exception as e: why = "error"; self.audit({"event": "internal_error", "op": j["op"], "job": j["id"], "reason": type(e).__name__})
         text = sec.decode("utf-8", "replace").strip().splitlines()[0].strip() if sec.strip() else ""
         ok = rc == 0 and why is None
@@ -700,6 +702,18 @@ class Core:
             if self.queue:
                 nj = self.jobs.get(self.queue.pop(0))
                 if nj: self._start(nj)
+
+    def _purge_after(self, j, sec, rc, why):
+        """member.delete.final job: 최종 삭제가 rc 0 으로 끝났고 vault 도 함께 삭제하기로 했으면 이어서 vault-admin purge <ID> --yes(같은 job·같은 로그). 삭제가 실패했으면 purge 는 시도하지 않는다.
+        purge 가 실패해도 회원 삭제는 끝난 것이라 job 결과(rc 0)는 그대로 두고 purge_rc·purge_why 와 감사 job_purge 에만 남긴다(vault 는 보관 상태로 남는다)."""
+        if not j.get("purge") or rc != 0 or why is not None: return rc, why
+        j["argv"], j["timeout"] = [self.cfg.vault_admin, "purge", j["id_"], "--yes"], VAULT_PURGE_TIMEOUT
+        self._log(j, "\n[vault] 보관된 vault 영구 삭제\n".encode())
+        try: self._tool_ok(self.cfg.vault_admin); prc, pwhy = self._spawn(j, sec)
+        except Exception: prc, pwhy = None, "error"
+        j["purge_rc"], j["purge_why"] = prc, pwhy
+        self.audit({"event": "job_purge", "op": j["op"], "job": j["id"], "user": j["user"], "rc": prc, "args": j["aud"], "result": "ok" if prc == 0 and pwhy is None else "fail", "reason": pwhy or (None if prc == 0 else "exit")})
+        return 0, None
 
     def _spawn(self, j, sec):
         """-> (rc, why). 비밀은 fd 3 별도 파이프로만 받아 sec(메모리)에 둔다. shell=False 와 같은 효과의 posix_spawn(고정 환경·고정 argv)."""
@@ -767,8 +781,28 @@ class Core:
             self.lccache = (key, mono() + LC_TTL, data)
             return data
 
+    def _vault_rows(self):
+        """vault 레지스트리(목록). 파일이 없으면 None(vault 모듈을 켠 적 없음). 있는데 믿을 수 없거나 형식이 틀리면 OpError(vault_tool)."""
+        p = self.cfg.vault_registry
+        try: trusted_file(p); rows = json.load(open(p, encoding="utf-8"))
+        except FileNotFoundError: return None
+        except (OSError, ValueError): raise OpError("vault_tool")
+        if not isinstance(rows, list): raise OpError("vault_tool")
+        return rows
+
+    def has_vault(self, id_):
+        """이 회원의 vault 항목이 레지스트리에 있나. 없으면 False. 항목이 있는데 vault 도구를 믿을 수 없으면 조용히 넘어가지 않고 vault_tool 로 거부한다(삭제 전에 알려 준다)."""
+        rows = self._vault_rows()
+        if not rows or not any(isinstance(e, dict) and e.get("id") == id_ for e in rows): return False
+        try: self._tool_ok(self.cfg.vault_admin)
+        except OpError: raise OpError("vault_tool")
+        return True
+
     def op_member_lifecycle(self, ctx, a):
-        return {"members": self._lc()}
+        """회원별 수명주기 + vault 가 있는 ID 목록(웹이 «vault 도 함께 삭제» 체크박스를 보일지 정한다). 레지스트리를 읽지 못하면 빈 목록 — 체크박스가 없으면 vault 는 보관으로 남아 안전한 쪽이다."""
+        try: vs = sorted({e["id"] for e in (self._vault_rows() or []) if isinstance(e, dict) and type(e.get("id")) is str and self.common.valid_user_id(e["id"])})
+        except OpError: vs = []
+        return {"members": self._lc(), "vaults": vs}
 
     def _room(self):
         """job 을 시작할 수 있는지 미리 본다(step-up 코드를 헛되이 쓰지 않게). 권위 있는 검사는 _enqueue 가 락 안에서 다시 한다."""
@@ -785,6 +819,7 @@ class Core:
         if a.get("confirm", id_) != id_: raise OpError("confirm_mismatch")
         if "archive" in a and a["archive"].rsplit("-", 2)[0] != id_: raise OpError("arch_mismatch")
         self._tool_ok(tool)
+        if a.get("vault") == "1": self.has_vault(id_)      # vault 함께 삭제: 도구·레지스트리를 못 믿으면 step-up 소비 전에 거부
         if lc:
             try: rec = self._lc(fresh=True).get(id_)
             except OpError as e:
@@ -834,7 +869,16 @@ class Core:
             except OSError: shutil.rmtree(cleanup, ignore_errors=True); raise OpError("tool_failed")
             argv += ["--reason-file", os.path.join(cleanup, "reason")]
         if "archive" in a: argv += ["--archive", a["archive"], "--confirm", a["confirm"]]
-        return self._enqueue(ctx, op, kind, id_, argv, {k: a[k] for k in ("id", "archive") if k in a}, cleanup=cleanup)
+        aud, extra = {k: a[k] for k in ("id", "archive") if k in a}, None
+        if kind == "delete-final":
+            with self.lock:      # RLock: 레지스트리 확인과 job 등록 사이에 상태가 바뀌지 않게
+                try: pv = a.get("vault") == "1" and self.has_vault(id_)      # 체크했고 레지스트리에 vault 가 있을 때만(없으면 무시)
+                except OpError:
+                    if cleanup: shutil.rmtree(cleanup, ignore_errors=True)
+                    raise
+                aud["purge_vault"] = "1" if pv else "0"
+                return self._enqueue(ctx, op, kind, id_, argv, aud, cleanup=cleanup, extra={"purge": pv, "purge_rc": None, "purge_why": None})
+        return self._enqueue(ctx, op, kind, id_, argv, aud, cleanup=cleanup)
 
     def op_archive_list(self, ctx, a):
         rc, out, _ = self._tool(self.cfg.member_archive, ["list", "--json"], timeout=60)
@@ -1871,7 +1915,9 @@ class Core:
         with self.lock:
             j = self.jobs.get(a["job"])
             if j is None: raise OpError("not_found")
-            return {"state": j["state"], "log": "".join(j["log"]), "rc": j["rc"], "why": j["why"], "secret_ready": j["secret"] is not None, "kind": j["kind"], "op": j["op"], "member": j["id_"], "ver": j.get("ver"), "svc": j.get("svc")}
+            r = {"state": j["state"], "log": "".join(j["log"]), "rc": j["rc"], "why": j["why"], "secret_ready": j["secret"] is not None, "kind": j["kind"], "op": j["op"], "member": j["id_"], "ver": j.get("ver"), "svc": j.get("svc")}
+            if j["op"] == "member.delete.final": r.update(purge=j.get("purge") is True, purge_rc=j.get("purge_rc"), purge_why=j.get("purge_why"))      # vault 함께 삭제 단계 결과
+            return r
 
     def op_job_secret(self, ctx, a):
         """비밀을 «한 번만» 돌려주고 즉시 지운다. 기록(감사)이 먼저 — 기록 실패면 비밀을 꺼내지 않는다."""
@@ -1908,7 +1954,7 @@ def register_builtin(ops):
             ("member.resume", "resume", "member_suspend", ["resume", "{id}"], {}, "soft", (), False, True),
             ("member.delete.request", "delete-request", "member_lifecycle", ["request-delete", "{id}"], {}, "strict", ("active", "suspended"), False, True),
             ("member.delete.cancel", "delete-cancel", "member_lifecycle", ["cancel", "{id}"], {}, "strict", ("pending_delete",), False, True),
-            ("member.delete.final", "delete-final", "member_lifecycle", ["final-delete", "{id}"], {"archive": Arg(str, ARCH_RE), "confirm": Arg(str)}, "strict", ("pending_delete",), True, True)):
+            ("member.delete.final", "delete-final", "member_lifecycle", ["final-delete", "{id}"], {"archive": Arg(str, ARCH_RE), "confirm": Arg(str), "vault": Arg(str, re.compile("1"), required=False)}, "strict", ("pending_delete",), True, True)):
         ops[op] = OpSpec(L(op, kind, tool, tail), dict(ID, **extra), stepup=su, check=G(tool, lc, st, due))
     ops["member.lifecycle"] = OpSpec(lambda c, x, a: c.op_member_lifecycle(x, a), event="view")
     # 초기 비밀번호: 상태 읽기는 step-up 없음, 재발급은 step-up + 확인 ID(회원 ID) — 비밀은 감사·로그 어디에도 없다(job.secret 한 번 표시)
@@ -2095,6 +2141,8 @@ def parse_args(argv):
     ap.add_argument("--member-suspend", default="/usr/local/sbin/@@PFX@@-member-suspend")
     ap.add_argument("--member-archive", default="/usr/local/sbin/@@PFX@@-member-archive")
     ap.add_argument("--member-lifecycle", default="/usr/local/sbin/@@PFX@@-member-lifecycle")
+    ap.add_argument("--vault-admin", default="/usr/local/sbin/@@PFX@@-vault-admin", help="vault 운영 도구 — 웹은 회원 최종 삭제 뒤 purge <ID> --yes 만 부른다(선택 모듈 obsidian)")
+    ap.add_argument("--vault-registry", default="/opt/@@PFX@@/config/vaults.json", help="vault 레지스트리(root 소유 JSON 목록) — 읽기 전용, 이 회원의 항목이 있는지만 본다")
     ap.add_argument("--member-limits", default="/usr/local/sbin/@@PFX@@-member-limits")
     ap.add_argument("--member-password", default="/usr/local/sbin/@@PFX@@-member-password", help="초기 비밀번호 만료·재발급 도구 — 웹은 status --json 과 reset <ID> --secret-fd 3 --no-link 만 부른다")
     ap.add_argument("--ssh-port", default="/usr/local/sbin/@@PFX@@-ssh-port")

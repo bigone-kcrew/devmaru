@@ -295,7 +295,7 @@ CK = f"__Host-tstadm={ckval(r, '__Host-tstadm')}"; chk("⑫ 웹 로그인", r["s
 os.remove(RUNLOG) if os.path.exists(RUNLOG) else None
 g = http("GET", "/golden", {"Cookie": CK}); T = csrf_of(g)
 chk("⑫ 승격 폼 한 줄 배치(form.row · .line 안에 버전 입력+계획 보기, 안내는 아래)", re.search(r'action="/golden/plan"[^>]*class="row"><input type="hidden" name="csrf"[^>]*><label for="pv">[^<]*</label><div class="line"><input id="pv" name="version"[^>]*><button type="submit">계획 보기</button></div><p class="hint">', g["body"]) is not None)
-chk("⑫ 탭 노출: 내비게이션에 Golden", 'href="/golden"' in http("GET", "/members", {"Cookie": CK})["body"] and g["status"] == 200)
+chk("⑫ 탭 노출: «서버» 그룹 아래 Golden 탭(현재 화면 강조)", 'href="/golden">서버</a>' in http("GET", "/members", {"Cookie": CK})["body"] and '<a href="/golden" aria-current="page">Golden</a>' in g["body"] and g["status"] == 200)
 chk("⑫ 현황: 포인터·업스트림 행·새것/★major 배지·디스크", g["status"] == 200 and "tst-dev:0.9.0" in g["body"] and "2.2.0" in g["body"] and "★major" in g["body"] and "새것" in g["body"] and "여유" in g["body"])
 chk("⑫ 회원 이름·XSS 0", not any(m in g["body"] for m in MEMBERS) and "<script>alert(1)" not in g["body"] and "&lt;b&gt;" not in g["body"])
 chk("⑫ 한가할 때: RC·계획·갱신 폼 보임·«브라우저를 닫아도» 안내(RC 폼)", {"rc", "plan", "update"} <= forms(g["body"]) and "브라우저를 닫아도 계속 돕니다" in g["body"] and "작업 중인 회원이" not in g["body"])

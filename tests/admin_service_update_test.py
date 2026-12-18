@@ -276,7 +276,7 @@ put("plan.fail", ""); PL("postgres"); os.remove(flag("plan.fail"))      # 앞 �
 put("kit.mode", "new")
 g = http("GET", "/service", {"Cookie": CK}); T = csrf_of(g)
 mp = http("GET", "/members", {"Cookie": CK}); ALL.pop()      # 회원 목록 화면에는 당연히 회원 이름이 있다 — ⑪ 의 «응답 전체» 검사에서는 뺀다
-chk("⑩ 탭 노출: 내비게이션에 서비스", 'href="/service"' in mp["body"] and g["status"] == 200)
+chk("⑩ 탭 노출: «서버» 그룹 아래 서비스 탭(현재 화면 강조)", 'href="/golden">서버</a>' in mp["body"] and '<a href="/service" aria-current="page">서비스</a>' in g["body"] and g["status"] == 200)
 chk("⑩ 서비스 표: 이름·이미지·상태·차이 있음 배지·대상 이미지·계획 보기 폼", g["status"] == 200 and all(s_ in g["body"] for s_ in SVCS) and "tst-postgres:16" in g["body"] and "차이 있음" in g["body"] and "docker.n8n.io/n8nio/n8n:1.51.0" in g["body"]
     and "정상" in g["body"] and g["body"].count('action="/service/plan"') == 3)
 chk("⑩ 알아보지 못한 줄은 원문으로(가림 적용)·회원 이름·env 값·XSS 0", "알아보지 못한 줄" in g["body"] and "&lt;회원&gt;" in g["body"] and not any(m in g["body"] for m in MEMBERS) and ENVSEC not in g["body"] and "<script>alert" not in g["body"])

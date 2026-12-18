@@ -104,7 +104,7 @@ r = http("GET", "/login")
 pre = ck(r, "__Host-tstlc"); csrf0 = get_csrf(r)
 chk("로그인 화면 200·한국어·폼", r["status"] == 200 and 'lang="ko"' in r["body"] and 'name="password" type="password"' in r["body"] and 'name="code"' in r["body"])
 chk("로그인 전 쿠키 속성", pre and all(x in pre for x in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/")) and csrf0)
-chk("GET / 는 /members 로", http("GET", "/")["h"].get("location") == "/members")
+chk("GET / 는 /status(개요)로", http("GET", "/")["h"].get("location") == "/status")
 chk("세션 없이 /members → /login(도우미 호출 없음)", http("GET", "/members")["h"].get("location") == "/login" and not any(c["op"] == "member.list" for c in CALLS))
 
 # ── CSRF·Origin (로그인) ──
@@ -137,7 +137,7 @@ CALLS.clear()
 b, h = form(user="admin1", password=PW, code=CODE, csrf=csrf0); h.update({"Cookie": pc, "X-Admin-Client-IP": "203.0.113.7", "X-Admin-Via": "lan"})
 r = http("POST", "/login", b and h and h, b)
 sc = ck(r, "__Host-tstadm")
-chk("로그인 성공 → 303 /members", r["status"] == 303 and r["h"].get("location") == "/members" and sc)
+chk("로그인 성공 → 303 /status(개요)", r["status"] == 303 and r["h"].get("location") == "/status" and sc)
 chk("세션 쿠키 HttpOnly·Secure·SameSite=Strict", sc and all(x in sc for x in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/")) and val(sc) == SID)
 chk("Caddy 헤더(127.0.0.1 연결)의 IP·경로가 도우미로 전달", CALLS[0]["src_ip"] == "203.0.113.7" and CALLS[0]["via"] == "lan")
 chk("로그인 전 쿠키는 지움", any(c.startswith("__Host-tstlc=;") and "Max-Age=0" in c for c in r["cookies"]))
@@ -196,7 +196,10 @@ chk("인라인 스크립트·스타일·이벤트 속성 0건", pages and not an
 chk("1.14 파비콘(data: SVG)·theme-color 라이트/다크 2개·제목 «화면명 · 브랜드 관리», 모든 HTML", pages and all('<link rel="icon" href="data:image/svg+xml,' in p and p.count('name="theme-color"') == 2 and re.search(r"<title>[^<]+ · [^<]+ 관리</title>", p) for p in pages))
 chk("1.14 CSP 가 data: 이미지(파비콘)만 추가로 허용·script/style 은 self 뿐", "img-src 'self' data:" in csps.copy().pop() and "script-src 'self';" in csps.copy().pop() and "style-src 'self';" in csps.copy().pop())
 rm = http("GET", "/members", {"Cookie": sck, "X-Admin-Client-IP": "203.0.113.7", "X-Admin-Via": "lan"})["body"]
-chk("1.14 현재 메뉴 aria-current(서버 렌더)·표는 data-label 카드 표시", rm.count('aria-current="page"') == 1 and '<a href="/members" aria-current="page">회원</a>' in rm and 'class="scroll cards"' in rm and 'data-label="ID"' in rm)
+chk("1.15 현재 메뉴(서버 렌더): 그룹 aria-current=true·탭 aria-current=page 1개·표는 data-label 카드 표시", rm.count('aria-current="page"') == 1 and '<a href="/members" aria-current="true">회원</a>' in rm and '<a href="/members" aria-current="page">목록</a>' in rm and 'class="scroll cards"' in rm and 'data-label="ID"' in rm)
+chk("1.15 메뉴: 5그룹 순서·계정 영역(재확인 링크·로그아웃·테마)·건너뛰기 링크·main id·nav 이름", re.findall(r'<nav class="grp" aria-label="주 메뉴">(.*?)</nav>', rm, re.S) != [] and re.findall(r'>([^<]+)</a>', re.search(r'<nav class="grp"[^>]*>(.*?)</nav>', rm, re.S).group(1)) == ["개요", "회원", "공개", "서버", "접근·기록"]
+    and '<div class="acct"><a href="/stepup">재확인</a><form class="inline" method="post" action="/logout">' in rm and 'data-theme-toggle' in rm and '<a class="skip" href="#main">' in rm and '<main id="main">' in rm and '<nav class="sub" aria-label="하위 메뉴"><a href="/members" aria-current="page">목록</a><a href="/members/new">등록</a></nav>' in rm)
+chk("1.15 재확인은 메뉴 그룹에 없고 주소는 그대로(/stepup 200)", 'href="/stepup"' in rm and rm.count('href="/stepup"') == 1)
 css, js = http("GET", "/static/admin.css"), http("GET", "/static/admin.js")
 chk("정적 파일 내장·형식", css["status"] == 200 and css["h"]["content-type"].startswith("text/css") and js["status"] == 200 and "javascript" in js["h"]["content-type"])
 cssx = css["body"].replace("url(/static/pretendard.woff2)", "")      # 같은 출처 글꼴 하나만 허용

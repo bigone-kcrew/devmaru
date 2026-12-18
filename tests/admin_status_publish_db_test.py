@@ -385,12 +385,12 @@ CK, r = web_login(); chk("⑩ 웹 로그인", r["status"] == 303)
 put("site-status.txt", fx_text("site-caddy-status.txt")); put("published.json", json.dumps(PUBD)); put("apps.txt", applist(APPROWS)); req("site.add", sid, {"id": "bob"}); req("app.keep", sid, {"app": "blog"})      # 쓰기 op 로 캐시를 비운다
 sp = http("GET", "/status", {"Cookie": CK}); b = sp["body"]
 chk("⑩ /status: 서비스 표(이름·헬스 배지·재시작·메모리 부족)·알림·디스크·점검·정비 락·백업·갱신 준비·활동", sp["status"] == 200 and 'class="mono">postgres<' in b and "정상" in b and "비정상" in b and "kordoc" in b and "메모리 부족으로 종료" in b and "<h2>디스크</h2>" in b and "<h2>점검(doctor)</h2>" in b
-    and "<h2>정비 락</h2>" in b and "없음(idle)" in b and "<h2>백업</h2>" in b and "<h2>회원 갱신 준비</h2>" in b and "<h2>최근 관리자 활동</h2>" in b and "READY" in b)
+    and "<h2>정비 락</h2>" in b and 'title="idle">없음</span>' in b and "<h2>백업</h2>" in b and "<h2>회원 갱신 준비</h2>" in b and '<h2 id="audit">최근 관리자 활동</h2>' in b and 'title="READY">준비됨</span>' in b)
 chk("⑩ /status: 점검 요약(경고 1개·마지막 점검 시각)·«점검 새로고침» 버튼(5분 안이라 비활성)", "경고 1개" in b and "마지막 점검" in b and "점검 새로고침" in b and re.search(r'<button type="submit" class="secondary" disabled>점검 새로고침', b) is not None and "최소 5분 간격" in b)
 chk("⑩ /status: SMTP 줄(마스킹)·가짜 비밀·환경변수 값 없음", "SMTP 연결 실패" in b and DBPW not in b and ENVSEC not in b)
 chk("⑩ /status: 회원 시작 시각(마지막 접속 대체 안내)·tmux 개수만·접속 IP 없음", "컨테이너 시작 시각" in b and "wtmp" in b and "2026-11-20 03:04:05" in b and "tmux 세션 수" in b and "203.0.113.9" not in b)
 chk("⑩ /status: 활동 표에 args 값·src_ip 없음", "최근 50건(인자 값·접속 IP 는 보여 주지 않습니다)" in b and "ARGSECRETVALUE" not in b and "203.0.113.9" not in b and "10.0.0.5" not in b)
-chk("⑩ /status: 이메일 없음·내비에 «상태»·«웹 공개»·«시스템 설정»", "@" not in b and '<a href="/status" aria-current="page">상태</a>' in b and '<a href="/publish">웹 공개</a>' in b and '<a href="/system">시스템 설정</a>' in b)
+chk("⑩ /status: 이메일 없음·내비에 «개요»(현재)·«공개»·«서버»·«관리 기록» 앵커", "@" not in b and '<a href="/status" aria-current="page">개요</a>' in b and '<a href="/publish">공개</a>' in b and '<a href="/golden">서버</a>' in b and '<h2 id="audit">' in b)
 chk("⑩ /status: XSS 이름 서비스 행은 도우미가 버렸고 화면에도 없음", XSS not in b and "&lt;script&gt;" not in b)
 ts = csrf_of(sp); n_d = n_all("doctor")
 chk("⑩ 점검 새로고침: CSRF 없음/틀림·Origin 없음 403·GET 405·쿠키 없으면 로그인", post("/status/doctor-refresh", CK, csrf="")["status"] == 403 and post("/status/doctor-refresh", CK, csrf="x" * 40)["status"] == 403

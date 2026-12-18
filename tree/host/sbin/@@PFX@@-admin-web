@@ -68,96 +68,106 @@ def csrf_ok(cookie_value, given): return bool(cookie_value) and hmac.compare_dig
 # ── 화면 ──
 CSS = """\
 @font-face{font-family:Pretendard;src:url(/static/pretendard.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{--background:0 0% 100%;--foreground:240 10% 3.9%;--card:0 0% 100%;--muted:240 4.8% 95.9%;--muted-foreground:240 3.8% 46.1%;--accent:240 4.8% 95.9%;--border:240 5.9% 90%;--input:240 5.9% 90%;--primary:240 5.9% 10%;--primary-foreground:0 0% 98%;--secondary:240 4.8% 95.9%;--destructive:0 72% 45%;--ring:240 5.9% 10%;--radius:.5rem;--ok:142 60% 30%;--warn:32 95% 38%;--term-bg:240 10% 7%;--term-fg:142 71% 58%;--term-dim:142 20% 42%;--term-ok:142 80% 72%;--term-warn:38 92% 60%;--term-err:0 85% 68%;--term-prompt:142 71% 68%;color-scheme:light}
-:root[data-theme=dark]{--background:240 10% 3.9%;--foreground:0 0% 98%;--card:240 10% 6%;--muted:240 3.7% 15.9%;--muted-foreground:240 5% 64.9%;--accent:240 3.7% 15.9%;--border:240 3.7% 15.9%;--input:240 3.7% 15.9%;--primary:0 0% 98%;--primary-foreground:240 5.9% 10%;--secondary:240 3.7% 15.9%;--destructive:0 62.8% 58%;--ring:240 4.9% 83.9%;--ok:142 55% 55%;--warn:38 92% 60%;--term-bg:240 10% 2.5%;color-scheme:dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--background:240 10% 3.9%;--foreground:0 0% 98%;--card:240 10% 6%;--muted:240 3.7% 15.9%;--muted-foreground:240 5% 64.9%;--accent:240 3.7% 15.9%;--border:240 3.7% 15.9%;--input:240 3.7% 15.9%;--primary:0 0% 98%;--primary-foreground:240 5.9% 10%;--secondary:240 3.7% 15.9%;--destructive:0 62.8% 58%;--ring:240 4.9% 83.9%;--ok:142 55% 55%;--warn:38 92% 60%;--term-bg:240 10% 2.5%;color-scheme:dark}}
+:root{--background:0 0% 100%;--foreground:240 10% 3.9%;--card:0 0% 100%;--muted:240 4.8% 95.9%;--muted-foreground:240 3.8% 42%;--accent:240 4.8% 95.9%;--border:240 5.9% 90%;--input:240 5.9% 90%;--primary:240 5.9% 10%;--primary-foreground:0 0% 98%;--secondary:240 4.8% 95.9%;--destructive:0 72% 45%;--ring:240 5.9% 10%;--radius:.5rem;--field:240 4% 55%;--destructive-fg:0 72% 45%;--info:217 80% 36%;--fs-xs:.78rem;--fs-sm:.85rem;--fs-base:.9rem;--sp-1:.25rem;--sp-2:.5rem;--sp-3:.75rem;--sp-4:1rem;--sp-5:1.5rem;--ctl-h:2.25rem;--ok:142 60% 30%;--warn:32 95% 32%;--term-bg:240 10% 7%;--term-fg:142 71% 58%;--term-dim:142 20% 42%;--term-ok:142 80% 72%;--term-warn:38 92% 60%;--term-err:0 85% 68%;--term-prompt:142 71% 68%;color-scheme:light}
+:root[data-theme=dark]{%DARK%}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){%DARK%}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scrollbar-gutter:stable}
 body{margin:0;min-height:100vh;background:hsl(var(--background));color:hsl(var(--foreground));font:15px/1.65 Pretendard,system-ui,-apple-system,"Noto Sans KR","Malgun Gothic",sans-serif;letter-spacing:-.011em;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
 code,pre,.mono{font-family:ui-monospace,"JetBrains Mono","D2Coding",SFMono-Regular,Menlo,Consolas,monospace}
-header{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 1rem;border-bottom:1px solid hsl(var(--border));background:hsl(var(--background)/.85);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px)}
-.brand{display:flex;align-items:center;gap:.55rem;font-weight:700;letter-spacing:-.02em}
+header{position:sticky;top:0;z-index:10;border-bottom:1px solid hsl(var(--border));background:hsl(var(--background)/.9);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px)}
+.hd{display:flex;align-items:center;gap:var(--sp-3) var(--sp-4);padding:.5rem 1rem;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:.55rem;font-weight:700;letter-spacing:-.02em;order:1}
 .brand i{width:.7rem;height:.7rem;border-radius:3px;background:hsl(var(--primary));box-shadow:.35rem .35rem 0 -.1rem hsl(var(--muted-foreground)/.5)}
-header nav{display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}
-header nav a{display:inline-flex;align-items:center;height:2.25rem;padding:0 .75rem;border-radius:calc(var(--radius) - 2px);color:hsl(var(--muted-foreground));text-decoration:none;font-weight:500;font-size:.9rem;transition:background-color .15s,color .15s}
-header nav a:hover,header nav a[aria-current=page]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.acct{display:flex;align-items:center;gap:var(--sp-2);order:3;margin-left:auto}
+.acct form{margin:0}.acct>a{display:inline-flex;align-items:center;height:2rem;padding:0 .6rem;border-radius:calc(var(--radius) - 2px);color:hsl(var(--muted-foreground));font-size:var(--fs-sm);text-decoration:none}.acct>a:hover,.acct>a[aria-current]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.acct button{height:2rem;padding:0 .75rem;font-size:var(--fs-sm)}.acct button.icon{width:2rem;padding:0}
+header nav{display:flex;align-items:center;gap:.25rem}
+header nav.grp{order:2;flex:1;min-width:0}
+header nav a{display:inline-flex;align-items:center;height:2.25rem;padding:0 .75rem;border-radius:calc(var(--radius) - 2px);color:hsl(var(--muted-foreground));text-decoration:none;font-weight:500;font-size:var(--fs-base);white-space:nowrap;transition:background-color .15s,color .15s}
+header nav a:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
+header nav.grp a[aria-current]{background:hsl(var(--accent));color:hsl(var(--foreground));font-weight:650}
+nav.sub{padding:0 1rem;border-top:1px solid hsl(var(--border)/.6);overflow-x:auto;scrollbar-width:none}nav.sub::-webkit-scrollbar{display:none}
+nav.sub a{height:2.25rem;border-radius:0;border-bottom:2px solid transparent;font-size:var(--fs-sm)}nav.sub a[aria-current=page]{border-bottom-color:hsl(var(--primary));color:hsl(var(--foreground));font-weight:650;background:transparent}
+.skip{position:absolute;left:-999px;top:0;z-index:30;padding:.6rem 1rem;background:hsl(var(--primary));color:hsl(var(--primary-foreground));border-radius:0 0 var(--radius) 0}.skip:focus{left:0}
 a{color:inherit;text-underline-offset:3px}
 main{max-width:66rem;margin:0 auto;padding:1.75rem 1rem 3rem}
 h1{font-size:1.6rem;line-height:1.25;font-weight:700;letter-spacing:-.03em;margin:0 0 1.1rem}
 h2{font-size:1.05rem;font-weight:650;margin:1.8rem 0 .6rem;letter-spacing:-.02em}
 .card{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);padding:1.6rem;max-width:26rem;margin:3.5rem auto;box-shadow:0 1px 2px hsl(240 10% 4%/.05),0 8px 24px -12px hsl(240 10% 4%/.12)}
 .card h1{font-size:1.35rem;margin-bottom:.4rem}
-label{display:block;font-weight:500;font-size:.875rem;margin:1rem 0 .4rem}
-input:not([type=radio]):not([type=checkbox]),select{width:100%;height:2.5rem;font:inherit;font-size:.9rem;padding:0 .75rem;color:inherit;background:transparent;border:1px solid hsl(var(--input));border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.04);transition:border-color .15s,box-shadow .15s}
+label{display:block;font-weight:500;font-size:var(--fs-base);margin:1rem 0 .4rem}
+input:not([type=radio]):not([type=checkbox]),select{width:100%;height:2.5rem;font:inherit;font-size:var(--fs-base);padding:0 .75rem;color:inherit;background:transparent;border:1px solid hsl(var(--field));border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.04);transition:border-color .15s,box-shadow .15s}
 input:not([type=radio]):not([type=checkbox]):hover,select:hover{border-color:hsl(var(--muted-foreground)/.6)}
 input:not([type=radio]):not([type=checkbox]):focus-visible,select:focus-visible{outline:0;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.18)}
 input[type=radio],input[type=checkbox]{width:auto;height:auto;padding:0;margin:0;flex:none;box-shadow:none;accent-color:hsl(var(--primary))}
 label.opt{display:flex;align-items:center;gap:.5rem;margin:.5rem 0;font-weight:400}
-button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;height:2.5rem;font:inherit;font-size:.9rem;font-weight:550;padding:0 1.1rem;cursor:pointer;white-space:nowrap;color:hsl(var(--primary-foreground));background:hsl(var(--primary));border:1px solid transparent;border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.12);transition:background-color .15s,box-shadow .15s,transform .08s,opacity .15s}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;height:2.5rem;font:inherit;font-size:var(--fs-base);font-weight:550;padding:0 1.1rem;cursor:pointer;white-space:nowrap;color:hsl(var(--primary-foreground));background:hsl(var(--primary));border:1px solid transparent;border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.12);transition:background-color .15s,box-shadow .15s,transform .08s,opacity .15s}
 button:hover{background:hsl(var(--primary)/.9)}
 button:active{transform:translateY(1px) scale(.985);box-shadow:none}
 button:focus-visible{outline:0;box-shadow:0 0 0 2px hsl(var(--background)),0 0 0 4px hsl(var(--ring))}
 button:disabled{opacity:.5;cursor:not-allowed;transform:none}
-button.ghost{color:hsl(var(--foreground));background:transparent;border-color:hsl(var(--input));box-shadow:0 1px 2px hsl(240 10% 4%/.04)}
-button.ghost:hover{background:hsl(var(--accent))}
-button.secondary{color:hsl(var(--foreground));background:hsl(var(--secondary))}button.secondary:hover{background:hsl(var(--secondary)/.7)}
+/* 단추 역할: primary(기본) · secondary(= ghost·outline 별칭, 테두리형) · quiet(= icon 별칭, 취소·탐색) · destructive(L3·L4 만) */
+button.ghost,button.secondary,button.outline{color:hsl(var(--foreground));background:transparent;border-color:hsl(var(--field));box-shadow:0 1px 2px hsl(240 10% 4%/.04)}
+button.ghost:hover,button.secondary:hover,button.outline:hover{background:hsl(var(--accent))}
+button.quiet{color:hsl(var(--muted-foreground));background:transparent;border-color:transparent;box-shadow:none}button.quiet:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
 button.destructive{color:#fff;background:hsl(var(--destructive))}button.destructive:hover{background:hsl(var(--destructive)/.9)}
 button.icon{width:2.25rem;height:2.25rem;padding:0;color:hsl(var(--muted-foreground));background:transparent;border-color:transparent;box-shadow:none}button.icon:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
 button.icon svg{width:1.1rem;height:1.1rem}
 .sun{display:none}:root[data-theme=dark] .sun{display:block}:root[data-theme=dark] .moon{display:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sun{display:block}:root:not([data-theme=light]) .moon{display:none}}
-header nav button{height:2.25rem;padding:0 .8rem}
 form.inline{display:inline}form.narrow{max-width:26rem}form.narrow,form.wide2,form.row{padding:1.4rem;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);box-shadow:0 1px 2px hsl(240 10% 4%/.05)}form.narrow label:first-of-type,form.row label:first-of-type{margin-top:0}.line{display:flex;gap:.75rem;align-items:center}.line>input{flex:1;min-width:0}.line>.hint{flex:1;margin:0}form.wide2{max-width:none}form.wide2 .cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem 1.75rem;align-items:start}form.wide2 .cols>div>:first-child{margin-top:0}form.wide2 .cols>div:empty{display:none}.mt{margin-top:1rem}.card button[type=submit]{width:100%;margin-top:1.3rem}
-.msg{padding:.7rem .9rem;border-radius:calc(var(--radius) - 2px);background:hsl(var(--muted));border:1px solid hsl(var(--border));margin:0 0 1rem;font-size:.9rem}
+.msg{padding:.7rem .9rem;border-radius:calc(var(--radius) - 2px);background:hsl(var(--muted));border:1px solid hsl(var(--border));margin:0 0 1rem;font-size:var(--fs-base)}
 .msg.ok{border-color:hsl(var(--ok)/.5);background:hsl(var(--ok)/.09);color:hsl(var(--ok))}
 .msg.warn{border-color:hsl(var(--warn)/.5);background:hsl(var(--warn)/.09)}
-.msg.err{border-color:hsl(var(--destructive)/.5);background:hsl(var(--destructive)/.07);color:hsl(var(--destructive))}
-.hint{color:hsl(var(--muted-foreground));font-size:.85rem;margin:.4rem 0 0}
+.msg.err{border-color:hsl(var(--destructive)/.5);background:hsl(var(--destructive)/.07);color:hsl(var(--destructive-fg))}
+.hint{color:hsl(var(--muted-foreground));font-size:var(--fs-sm);margin:.4rem 0 0}
 .scroll{overflow-x:auto;border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card))}
-table{border-collapse:collapse;width:100%;min-width:34rem;font-size:.9rem}
+table{border-collapse:collapse;width:100%;min-width:34rem;font-size:var(--fs-base)}
 th,td{text-align:left;padding:.7rem 1rem;border-bottom:1px solid hsl(var(--border));white-space:nowrap}
-th{white-space:normal;font-weight:550;font-size:.8rem;color:hsl(var(--muted-foreground));background:hsl(var(--muted)/.5)}
+th{white-space:normal;font-weight:550;font-size:var(--fs-xs);color:hsl(var(--muted-foreground));background:hsl(var(--muted)/.5)}
 tbody tr{transition:background-color .12s}tbody tr:hover{background:hsl(var(--muted)/.5)}tr:last-child td{border-bottom:0}
 td a{font-weight:600;text-decoration:none}td a:hover{text-decoration:underline}
-.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.1rem .6rem;border:1px solid hsl(var(--border));border-radius:999px;font-size:.78rem;font-weight:500;line-height:1.5;color:hsl(var(--muted-foreground))}
+.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.1rem .6rem;border:1px solid hsl(var(--border));border-radius:999px;font-size:var(--fs-xs);font-weight:500;line-height:1.5;color:hsl(var(--muted-foreground))}
 .badge:before{content:"";width:.4rem;height:.4rem;border-radius:50%;background:currentColor;opacity:.8}
 .badge.ok{color:hsl(var(--ok));border-color:hsl(var(--ok)/.35);background:hsl(var(--ok)/.08)}.badge.warn{color:hsl(var(--warn));border-color:hsl(var(--warn)/.4);background:hsl(var(--warn)/.09)}
 dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:0;margin:0 0 1rem;border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));overflow:hidden}
-dl.kv dt,dl.kv dd{margin:0;padding:.65rem 1rem;border-bottom:1px solid hsl(var(--border))}dl.kv dt{color:hsl(var(--muted-foreground));font-size:.85rem;background:hsl(var(--muted)/.4)}dl.kv dd{word-break:break-all}
+dl.kv dt,dl.kv dd{margin:0;padding:.65rem 1rem;border-bottom:1px solid hsl(var(--border))}dl.kv dt{color:hsl(var(--muted-foreground));font-size:var(--fs-sm);background:hsl(var(--muted)/.4)}dl.kv dd{word-break:break-all}
 dl.kv dt:nth-last-of-type(1),dl.kv dd:nth-last-of-type(1){border-bottom:0}
 .actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-start}
 .scroll+details.act,.scroll+.actions,dl.kv+details.act,dl.kv+.actions,p.hint+.actions,p.hint+details.act{margin-top:.8rem}
 details.act{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));min-width:12rem}
-details.act summary{display:flex;align-items:center;height:2.5rem;padding:0 1.1rem;cursor:pointer;font-weight:550;font-size:.9rem;list-style:none}
+details.act summary{display:flex;align-items:center;height:2.5rem;padding:0 1.1rem;cursor:pointer;font-weight:550;font-size:var(--fs-base);list-style:none}
 details.act summary::-webkit-details-marker{display:none}details.act[open] summary{border-bottom:1px solid hsl(var(--border))}
-details.act[open]{width:min(100%,30rem)}details.act form{padding:.2rem 1rem 1rem}details.act.danger summary{color:hsl(var(--destructive))}
-.badge.bad{color:hsl(var(--destructive));border-color:hsl(var(--destructive)/.4);background:hsl(var(--destructive)/.08)}
+details.act[open]{width:min(100%,30rem)}details.act form{padding:.2rem 1rem 1rem}details.act.danger summary{color:hsl(var(--destructive-fg))}
+.badge.info{color:hsl(var(--info));border-color:hsl(var(--info)/.4);background:hsl(var(--info)/.08)}.badge.bad{color:hsl(var(--destructive-fg));border-color:hsl(var(--destructive)/.4);background:hsl(var(--destructive)/.08)}
 .term{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);overflow:hidden;background:hsl(var(--term-bg));box-shadow:0 8px 24px -14px hsl(240 10% 4%/.35)}
-.term-bar{display:flex;align-items:center;gap:.4rem;padding:.5rem .8rem;border-bottom:1px solid hsl(0 0% 100%/.08);background:hsl(0 0% 100%/.04);font:.75rem ui-monospace,monospace;color:hsl(var(--term-dim))}
+.term-bar{display:flex;align-items:center;gap:.4rem;padding:.5rem .8rem;border-bottom:1px solid hsl(0 0% 100%/.08);background:hsl(0 0% 100%/.04);font:var(--fs-xs) ui-monospace,monospace;color:hsl(var(--term-dim))}
 .term-bar i{width:.65rem;height:.65rem;border-radius:50%;background:hsl(0 0% 100%/.18)}.term-bar i:nth-child(1){background:#ff5f57}.term-bar i:nth-child(2){background:#febc2e}.term-bar i:nth-child(3){background:#28c840}
 .term-bar span{margin-left:.5rem}
-.term-cmd{padding:.7rem 1rem 0;font:.85rem/1.6 ui-monospace,monospace;color:hsl(var(--term-fg))}.term-cmd b{color:hsl(var(--term-prompt));font-weight:700;margin-right:.55rem}
-.log{margin:0;padding:.5rem 1rem 1rem;background:transparent;color:hsl(var(--term-fg));overflow:auto;max-height:26rem;white-space:pre-wrap;word-break:break-word;font-size:.82rem;line-height:1.65}
+.term-cmd{padding:.7rem 1rem 0;font:var(--fs-sm)/1.6 ui-monospace,monospace;color:hsl(var(--term-fg))}.term-cmd b{color:hsl(var(--term-prompt));font-weight:700;margin-right:.55rem}
+.log{margin:0;padding:.5rem 1rem 1rem;background:transparent;color:hsl(var(--term-fg));overflow:auto;max-height:26rem;white-space:pre-wrap;word-break:break-word;font-size:var(--fs-sm);line-height:1.65}
 .log .ln{display:block}.log .ok{color:hsl(var(--term-ok));font-weight:600}.log .warn{color:hsl(var(--term-warn))}.log .err{color:hsl(var(--term-err))}.log .step{color:hsl(var(--term-prompt));font-weight:600}.log .dim{color:hsl(var(--term-dim))}
 .log.cursor .ln:last-child:after{content:"";display:inline-block;width:.55em;height:1.05em;margin-left:.25rem;vertical-align:text-bottom;background:hsl(var(--term-fg));animation:blink 1.1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 .secret{display:block;font-size:1.15rem;padding:.9rem 1.1rem;color:hsl(var(--term-fg));background:hsl(var(--term-bg));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);user-select:all;word-break:break-all}
 .secret:before{content:"$ ";color:hsl(var(--term-prompt))}
-@media (max-width:34rem){header{flex-direction:column;align-items:flex-start;gap:.3rem}.card{margin:1.5rem auto;padding:1.25rem}h1{font-size:1.4rem}dl.kv{grid-template-columns:1fr}dl.kv dt{border-bottom:0;padding-bottom:0}dl.kv dd{padding-top:.15rem}form.wide2 .cols{grid-template-columns:1fr}}
+@media (max-width:34rem){.card{margin:1.5rem auto;padding:1.25rem}h1{font-size:1.4rem}dl.kv{grid-template-columns:1fr}dl.kv dt{border-bottom:0;padding-bottom:0}dl.kv dd{padding-top:.15rem}form.wide2 .cols{grid-template-columns:1fr}}
 /* 공통 화면 정리(shadcn 어휘: Button h-9/h-8·Card·Badge·Alert 왼쪽 강조·Input h-9·Collapsible·Empty — 기존 변수만) */
 h1+.hint{margin:-.7rem 0 1.2rem}
 :where(a,summary,button,input,select):focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
 input:not([type=radio]):not([type=checkbox]):focus-visible,select:focus-visible{outline:0}
 button{height:2.25rem}input:not([type=radio]):not([type=checkbox]),select{height:2.25rem}
-button.sm,.c-a button{height:2rem;padding:0 .8rem;font-size:.85rem}
+button.sm,.c-a button{height:2rem;padding:0 .8rem;font-size:var(--fs-sm)}
 button.destructive:focus-visible{box-shadow:0 0 0 2px hsl(var(--background)),0 0 0 4px hsl(var(--destructive))}
 input:disabled,select:disabled{opacity:.55;cursor:not-allowed;background:hsl(var(--muted)/.5)}
+.msg.info{border-color:hsl(var(--info)/.5);background:hsl(var(--info)/.08)}.msg.info{border-left-color:hsl(var(--info))}
 .msg{border-left:3px solid hsl(var(--muted-foreground)/.55)}.msg.warn{border-left-color:hsl(var(--warn))}.msg.err{border-left-color:hsl(var(--destructive))}.msg.ok{border-left-color:hsl(var(--ok))}
-.empty{margin:0 0 1rem;padding:1.4rem 1rem;border:1px dashed hsl(var(--border));border-radius:calc(var(--radius) + 2px);text-align:center;color:hsl(var(--muted-foreground));font-size:.9rem}
+.empty{margin:0 0 1rem;padding:1.4rem 1rem;border:1px dashed hsl(var(--border));border-radius:calc(var(--radius) + 2px);text-align:center;color:hsl(var(--muted-foreground));font-size:var(--fs-base)}
 .vg:empty{display:none}.vf .hint+.vb,.vg:empty+.vb{margin-top:.9rem}
 details.act{min-width:0;border-radius:calc(var(--radius) - 2px);box-shadow:0 1px 2px hsl(240 10% 4%/.04)}details.act[open]{border-radius:calc(var(--radius) + 2px)}
 details.act summary{height:2.25rem;padding:0 1rem;border-radius:inherit;transition:background-color .15s}details.act summary:hover{background:hsl(var(--accent))}details.act[open] summary{border-radius:calc(var(--radius) + 2px) calc(var(--radius) + 2px) 0 0}
-td details.act:not([open]){display:inline-block}td details.act summary{height:2rem;padding:0 .8rem;font-size:.85rem}
+td details.act:not([open]){display:inline-block}td details.act summary{height:2rem;padding:0 .8rem;font-size:var(--fs-sm)}
 h3{font-size:.95rem;font-weight:600;margin:1.4rem 0 .5rem;letter-spacing:-.01em}
 .scroll+.term,.vf+.hint,.vf+.vf{margin-top:.8rem}.vm .c-id .hint{font-weight:400}a.tg{text-decoration:none;color:inherit}a.tg:hover{background:hsl(var(--accent))}
 .scroll+dl.kv,.scroll+.scroll,dl.kv+.scroll,.scroll+.hint,.vlist+.hint,dl.kv+.hint{margin-top:.8rem}
@@ -165,31 +175,38 @@ th{white-space:nowrap}th,td{padding:.65rem .85rem}
 /* 행 목록 + «관리 ▾» 패널(행마다 동작이 있는 화면용) */
 .vlist{border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card));overflow:hidden;margin-bottom:1rem}
 .vr{display:grid;grid-template-columns:minmax(7rem,1.2fr) 8rem minmax(0,3fr) minmax(9rem,12rem);gap:.4rem 1rem;align-items:center;padding:.75rem 1rem}
-.vh{padding-top:.6rem;padding-bottom:.6rem;font-size:.8rem;color:hsl(var(--muted-foreground));background:hsl(var(--muted)/.5);border-bottom:1px solid hsl(var(--border))}
+.vh{padding-top:.6rem;padding-bottom:.6rem;font-size:var(--fs-xs);color:hsl(var(--muted-foreground));background:hsl(var(--muted)/.5);border-bottom:1px solid hsl(var(--border))}
 .vm+.vm{border-top:1px solid hsl(var(--border))}.vm summary{list-style:none;cursor:pointer}.vm summary::-webkit-details-marker{display:none}.vm summary:hover{background:hsl(var(--accent)/.6)}
 .vm .c-id{font-weight:600;overflow-wrap:anywhere}.vm .c-id a{color:inherit;text-decoration:none}.vm .c-id a:hover{text-decoration:underline}.vm .c-v .hint{margin:.3rem 0 0}.vm .c-v .hint+.hint{margin-top:.15rem}
 .c-a{display:flex;gap:.6rem;justify-content:flex-end;align-items:center}
-.tg{display:inline-flex;align-items:center;height:2rem;padding:0 .75rem;border:1px solid hsl(var(--input));border-radius:calc(var(--radius) - 2px);font-size:.85rem;font-weight:550;white-space:nowrap}.tg:after{content:"▾";margin-left:.4rem;font-size:.7rem}
+.tg{display:inline-flex;align-items:center;height:2rem;padding:0 .75rem;border:1px solid hsl(var(--field));border-radius:calc(var(--radius) - 2px);font-size:var(--fs-sm);font-weight:550;white-space:nowrap}.tg:after{content:"▾";margin-left:.4rem;font-size:.7rem}
 details[open]>summary .tg:after{content:"▴"}details[open]>summary{background:hsl(var(--accent)/.5)}
 .vp{display:grid;gap:1rem;padding:1rem;border-top:1px solid hsl(var(--border));background:hsl(var(--muted)/.35)}
 .vf{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);padding:1rem 1.1rem}
 .vf h3{margin:0 0 .4rem;font-size:.95rem}.vf .hint{margin:.2rem 0 0}.vf .msg{margin:.4rem 0 .6rem}
 .vg{display:grid;grid-template-columns:12rem minmax(0,28rem);gap:.7rem 1rem;align-items:center;margin:.9rem 0 1rem}.vg label{margin:0}
 .vb{display:flex;justify-content:flex-start}.vb button{min-width:9rem}
-.vdanger{border-color:hsl(var(--destructive)/.55);box-shadow:0 0 0 1px hsl(var(--destructive)/.18)}.vdanger h3{color:hsl(var(--destructive))}
-@media (max-width:700px){header{align-items:stretch;gap:.4rem;padding:.5rem .75rem}header nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -.25rem;padding:0 .25rem}header nav::-webkit-scrollbar{display:none}header nav a,header nav button,header nav form{flex:none}main{padding:1.25rem .9rem 2.5rem}.line{flex-wrap:wrap}.line>input{flex:1 1 100%}.line>button{width:100%}
+.vdanger{border-color:hsl(var(--destructive)/.55);box-shadow:0 0 0 1px hsl(var(--destructive)/.18)}.vdanger h3{color:hsl(var(--destructive-fg))}
+@media (max-width:700px){header{position:static}.hd{padding:.5rem .75rem;gap:.4rem .5rem}.acct{order:2}header nav.grp{order:3;flex:1 0 100%;gap:.1rem}header nav.grp a{flex:1;justify-content:center;padding:0 .2rem;font-size:var(--fs-sm)}nav.sub{padding:0 .5rem}main{padding:1.25rem .9rem 2.5rem}.line{flex-wrap:wrap}.line>input{flex:1 1 100%}.line>button{width:100%}
 .vh{display:none}.vr{grid-template-columns:minmax(0,1fr) auto;padding:.8rem}.vr .c-acc{grid-column:2;grid-row:1;justify-self:end}.vr .c-v{grid-column:1/-1}.vr .c-a{grid-column:1/-1;justify-content:flex-start}.vg{grid-template-columns:1fr;gap:.35rem}.vb button{width:100%}.vp{padding:.7rem}
 .cards{border:0;background:transparent;overflow:visible}.cards table{display:block;min-width:0}.cards thead{display:none}.cards tbody{display:grid;gap:.7rem}
 .cards tr{display:block;padding:.35rem .9rem;border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 2px);background:hsl(var(--card))}
 .cards td{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.4rem 0;border:0;white-space:normal;text-align:right}
-.cards td:before{content:attr(data-label);flex:none;color:hsl(var(--muted-foreground));font-size:.8rem;text-align:left}.cards td[data-label=""]:before{display:none}.cards td[data-label=""]{justify-content:flex-start}
+.cards td:before{content:attr(data-label);flex:none;color:hsl(var(--muted-foreground));font-size:var(--fs-xs);text-align:left}.cards td[data-label=""]:before{display:none}.cards td[data-label=""]{justify-content:flex-start}
 .cards tr:hover{background:hsl(var(--card))}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* 1.15 위험 등급 표시: L3(서비스 중단·대량 재생성) = .l3 주황 테두리, L4(되돌릴 수 없는 삭제) = .l4(= .vdanger 별칭) 빨강 테두리. 단추는 둘 다 destructive */
+details.act.l3,.vf.l3,form.l3{border-color:hsl(var(--warn)/.6);box-shadow:0 0 0 1px hsl(var(--warn)/.15)}
+details.act.l4,.vf.l4,form.l4{border-color:hsl(var(--destructive)/.55);box-shadow:0 0 0 1px hsl(var(--destructive)/.18)}
+form.row.l3,form.row.l4{border-width:1px}
+button[data-cancel]{margin-left:.5rem}
 """
+CSS = CSS.replace("%DARK%", '--background:240 10% 3.9%;--foreground:0 0% 98%;--card:240 10% 6%;--muted:240 3.7% 15.9%;--muted-foreground:240 5% 64.9%;--accent:240 3.7% 15.9%;--border:240 3.7% 15.9%;--input:240 3.7% 15.9%;--primary:0 0% 98%;--primary-foreground:240 5.9% 10%;--secondary:240 3.7% 15.9%;--destructive:0 68% 50%;--destructive-fg:0 85% 66%;--field:240 5% 45%;--info:217 90% 70%;--ring:240 4.9% 83.9%;--ok:142 55% 55%;--warn:38 92% 60%;--term-bg:240 10% 2.5%;color-scheme:dark')
 JS = r"""
 (function(){var r=document.documentElement;function cur(){return r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}
 document.querySelectorAll('[data-theme-toggle]').forEach(function(b){b.addEventListener('click',function(){var n=cur()==='dark'?'light':'dark';r.setAttribute('data-theme',n);try{localStorage.setItem('adm-theme',n)}catch(e){}})})})();
-document.querySelectorAll('header nav a').forEach(function(a){if(a.getAttribute('href')===location.pathname)a.setAttribute('aria-current','page')});(function(){var n=document.querySelector('header nav'),c=n&&n.querySelector('a[aria-current]');if(c&&n.scrollWidth>n.clientWidth)n.scrollLeft=c.offsetLeft-(n.clientWidth-c.offsetWidth)/2})();
+document.querySelectorAll('header nav').forEach(function(n){var c=n.querySelector('a[aria-current]');if(c&&n.scrollWidth>n.clientWidth)n.scrollLeft=c.offsetLeft-(n.clientWidth-c.offsetWidth)/2});
+document.querySelectorAll('details.act form').forEach(function(f){var d=f.closest('details'),s=f.querySelector('button[type=submit]');if(!d||!s)return;var b=document.createElement('button');b.type='button';b.className='quiet';b.setAttribute('data-cancel','');b.textContent='취소';b.addEventListener('click',function(){d.open=false;f.reset()});s.parentNode.insertBefore(b,s.nextSibling)});
 function paint(el,text){while(el.firstChild)el.removeChild(el.firstChild);text.split('\n').forEach(function(l,i,all){if(i===all.length-1&&l==='')return;var s=document.createElement('span');var c='ln';if(/^\[\d+\/\d+\]/.test(l))c+=' step';else if(/^(OK|성공)/.test(l))c+=' ok';else if(/^(경고|WARN)/.test(l))c+=' warn';else if(/^(실패|FAIL|오류|ERROR)/.test(l))c+=' err';else if(/^(=+|-+)$/.test(l.trim()))c+=' dim';s.className=c;s.textContent=l===''?' ':l;el.appendChild(s)})}
 document.querySelectorAll('pre.log').forEach(function(p){paint(p,p.textContent)});
 document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){var t=document.getElementById(b.dataset.copy).textContent;if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨'},function(){b.textContent='복사 실패 - 직접 선택하세요'})}else{b.textContent='이 브라우저는 복사를 지원하지 않습니다 - 직접 선택하세요'}})});
@@ -232,19 +249,34 @@ def p1_cards(html):
         return '<div class="scroll cards"><table>' + m[1] + "<tbody>" + re.sub(r"<tr>(.*?)</tr>", row, m[2], flags=re.S) + "</tbody></table></div>"
     return re.sub(r'<div class="scroll"><table>(<thead>.*?</thead>)<tbody>(.*?)</tbody></table></div>', tab, html, flags=re.S)
 PAGE_NAV = {"회원": "/members", "회원 등록": "/members/new", "상태": "/status", "웹 공개": "/publish", "Golden": "/golden", "서비스": "/service", "디스크 정리": "/disk", "접속 지역": "/geo", "시스템 설정": "/system", "재확인": "/stepup"}
+# 상단 메뉴 5그룹(이름·첫 화면·하위 탭). URL 은 그대로이고 «재확인»(/stepup)은 계정 영역의 작은 링크로만 남는다. 탭이 하나뿐인 그룹은 그룹 링크가 곧 화면이다.
+NAV_GROUPS = (("개요", "/status", (("상태", "/status"),)),
+              ("회원", "/members", (("목록", "/members"), ("등록", "/members/new"))),
+              ("공개", "/publish", (("웹 공개", "/publish"),)),
+              ("서버", "/golden", (("Golden", "/golden"), ("서비스", "/service"), ("디스크 정리", "/disk"), ("시스템 설정", "/system"))),
+              ("접근·기록", "/geo", (("접속 지역", "/geo"), ("관리 기록", "/status#audit"))))
 FAVICON = "data:image/svg+xml," + __import__("urllib.parse").parse.quote("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='#171717'/><path d='M16 16L9 9M16 16L23 10M16 16L16 24' stroke='#fff' stroke-width='1.6' stroke-linecap='round'/><g fill='#fff'><circle cx='16' cy='16' r='3'/><circle cx='9' cy='9' r='2'/><circle cx='23' cy='10' r='2'/><circle cx='16' cy='24' r='2'/></g><circle cx='25.5' cy='25.5' r='4.5' fill='#f5b13d' stroke='#171717' stroke-width='1.5'/></svg>")
 def page(title, body, nav=""):
-    cur = PAGE_NAV.get(title) or ("/members" if title.startswith("회원 ") else None)      # 현재 화면 메뉴 강조(서버에서 — JavaScript 없이도 보인다)
-    if cur: nav = nav.replace(f'<a href="{cur}">', f'<a href="{cur}" aria-current="page">', 1)
+    """nav 는 nav_html(로그아웃 폼) 결과 — 비어 있으면(로그인 전·오류 화면) 메뉴 없이 테마 단추만 그린다. 현재 화면 강조는 서버에서(JavaScript 없이도 보인다)."""
+    cur = PAGE_NAV.get(title) or ("/members" if title.startswith("회원 ") else None)
+    head = f'<span class="brand"><i></i>{E(BRAND)} 관리</span>'
+    if nav:
+        grp = next((g for g in NAV_GROUPS if any(h.split("#")[0] == cur for _, h in g[2])), None) if cur else None
+        one = lambda g: len(g[2]) == 1
+        gl = "".join(f'<a href="{g[1]}"' + ((' aria-current="page"' if one(g) else ' aria-current="true"') if g is grp else "") + f'>{E(g[0])}</a>' for g in NAV_GROUPS)
+        tabs = "".join(f'<a href="{h}"' + (' aria-current="page"' if h == cur else "") + f'>{E(n)}</a>' for n, h in grp[2]) if grp and not one(grp) else ""
+        head += (f'<nav class="grp" aria-label="주 메뉴">{gl}</nav><div class="acct"><a href="/stepup"' + (' aria-current="page"' if cur == "/stepup" else "") + f'>재확인</a>{nav}{THEME_BTN}</div>')
+        sub = f'<nav class="sub" aria-label="하위 메뉴">{tabs}</nav>' if tabs else ""
+    else: head += f'<div class="acct">{THEME_BTN}</div>'; sub = ""
     body = p1_cards(body)
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="robots" content="noindex,nofollow"><title>{E(title)} · {E(BRAND)} 관리</title><link rel="icon" href="{FAVICON}">'
             f'<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">'
             f'<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/admin.css">'
-            f'<script src="/static/admin.js" defer></script></head><body><header><span class="brand"><i></i>{E(BRAND)} 관리</span><nav>{nav}{THEME_BTN}</nav></header>'
-            f'<main>{body}</main></body></html>').encode()
+            f'<script src="/static/admin.js" defer></script></head><body><a class="skip" href="#main">본문으로 건너뛰기</a><header><div class="hd">{head}</div>{sub}</header>'
+            f'<main id="main">{body}</main></body></html>').encode()
 
-def msg(text, err=False): return f'<p class="msg{" err" if err else ""}" role="alert">{E(text)}</p>'
+def msg(text, err=False): return f'<p class="msg{" err" if err else ""}"' + (' role="alert"' if err else "") + f'>{E(text)}</p>'      # role=alert 는 오류(제출 결과)에만 — 정적 안내는 화면을 열 때마다 낭독되지 않게
 def ok_msg(name, t0, extra=""):
     """쓰기 성공 배너: 작업명 · 결과 · 소요 초(비밀 값은 넣지 않는다 — extra 는 고정 안내문만)."""
     return f'<p class="msg ok" role="status"><b>{E(name)}</b> 완료했습니다 · 소요 {time.monotonic() - t0:.1f}초' + (f'<br>{E(extra)}' if extra else '') + '</p>'
@@ -259,8 +291,8 @@ def login_body(token, note=""):
             '<button type="submit">로그인</button></form></div>')
 
 def nav_html(token):
-    return ('<a href="/members">회원</a><a href="/members/new">회원 등록</a><a href="/status">상태</a><a href="/publish">웹 공개</a><a href="/golden">Golden</a><a href="/service">서비스</a><a href="/disk">디스크 정리</a><a href="/geo">접속 지역</a><a href="/system">시스템 설정</a><a href="/stepup">재확인</a>'
-            f'<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{E(token)}"><button class="ghost" type="submit">로그아웃</button></form>')
+    """로그인한 화면의 계정 영역(로그아웃). 그룹 메뉴는 page() 가 현재 화면에 맞춰 그린다."""
+    return f'<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{E(token)}"><button class="ghost" type="submit">로그아웃</button></form>'
 
 # member.list 의 JSON 은 member-list 도구가 정한다. 목록에는 이메일을 보이지 않는다(상세에서만) — 열을 이름으로 골라 쓰므로 email 은 애초에 읽지 않는다.
 MID = re.compile(r"[a-z][a-z0-9_-]{1,31}")
@@ -281,14 +313,16 @@ APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
 SVC_NAME = {"site-add": "웹 공개 켜기", "site-remove": "웹 공개 끄기", "db-create": "DB 생성", "db-rotate": "DB 암호 교체"}
 PUB_APP_ACTS = {"kill": "app.kill", "unkill": "app.unkill", "keep": "app.keep", "unkeep": "app.unkeep"}
 MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/pw-reset|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
-def badge(text, cls=""): return f'<span class="badge {cls}">{E(text)}</span>'
+def badge(text, cls="", title=""): return f'<span class="badge {cls}"' + (f' title="{E(title)}"' if title else "") + f'>{E(text)}</span>'
+RES_KO = {"READY": ("준비됨", "ok"), "BLOCKED": ("막힘", "bad"), "REVIEW": ("확인 필요", "warn")}      # 회원 갱신 준비 결과(영어 원값은 title)
+def res_badge(res): k = RES_KO.get(res); return badge(k[0], k[1], res) if k else badge(res or "?", "warn")
 def state_badge(m):
     st = m.get("state")
     if st is None: return badge("확인 실패")
-    return badge("실행", "ok") if st == "running" else badge("없음") if st == "missing" else badge("정지")
+    return badge("실행 중", "ok", "running") if st == "running" else badge("컨테이너 없음", "", "missing") if st == "missing" else badge("멈춤", "warn", str(st))
 def image_badge(m):
     v = m.get("image")
-    return badge("CURRENT", "ok") if v == "CURRENT" else badge("OLD(갱신 필요)", "warn") if v == "OLD" else "-"
+    return badge("최신", "ok", "CURRENT") if v == "CURRENT" else badge("갱신 필요", "warn", "OLD") if v == "OLD" else "-"
 def limits_text(v):
     if not isinstance(v, dict) or not v: return "기본값"
     return " · ".join(f"{n} {v[k]}" for k, n in (("memory", "메모리"), ("swap", "스왑"), ("cpus", "CPU")) if isinstance(v.get(k), str))
@@ -325,7 +359,7 @@ def banner(life):
     """삭제 가능(기한이 지난 삭제 예정) 회원이 있으면 목록·상세 공통 안내."""
     due = sorted(k for k, v in life.items() if isinstance(v, dict) and v.get("state") == "pending_delete" and v.get("due") is True and MID.fullmatch(k)) if isinstance(life, dict) else []
     if not due: return ""
-    return f'<p class="msg warn" role="alert"><b>삭제 가능 {len(due)}명</b> — ' + ", ".join(f'<a href="/member/{E(k)}">{E(k)}</a>' for k in due) + ' · 보관 기한이 지났습니다. 상세 화면에서 아카이브를 확인한 뒤 최종 삭제하세요.</p>'
+    return f'<p class="msg warn"><b>삭제 가능 {len(due)}명</b> — ' + ", ".join(f'<a href="/member/{E(k)}">{E(k)}</a>' for k in due) + ' · 보관 기한이 지났습니다. 상세 화면에서 아카이브를 확인한 뒤 최종 삭제하세요.</p>'
 def num(v): return str(v) if type(v) is int else "-"
 def day(v): return v[:10] if isinstance(v, str) else "-"
 
@@ -391,7 +425,7 @@ def dl_section(token, mid, archives):
     if not out: return ""
     return ('<h2>아카이브 내려받기</h2>' + out + '<p class="hint">파일마다 새 인증 코드가 필요합니다. 허가는 이 로그인 세션에서 10분 유효하고(로그아웃하면 사라짐) 암호화하지 않은 원본 파일입니다 — 서버 밖으로 나가면 안전하게 보관하세요.</p>')
 
-def life_section(token, mid, m, rec, archives):
+def life_section(token, mid, m, rec, archives, vault=False):
     """정지·재개·삭제 버튼. 상태에 따라 보이는 것이 다르다(버튼이 보여도 도우미가 상태를 다시 검사한다)."""
     state = rec.get("state") if rec else None
     ss = rec.get("suspend_state") if rec else ("suspended" if m.get("suspended") is True else None)
@@ -410,9 +444,10 @@ def life_section(token, mid, m, rec, archives):
                           f'<button type="submit" class="ghost">검증: {E(a)}</button></form> ' for a in sorted(opts))
             sel = "".join(f'<option value="{E(a)}"{" selected" if a == rec.get("archive") else ""}>{E(a)}</option>' for a in sorted(opts))
             fields = (f'<label for="fa">삭제에 쓸 아카이브</label><select id="fa" name="archive" required>{sel}</select>'
-                      f'<label for="fc">삭제 대상 ID 를 그대로 입력</label><input id="fc" name="confirm" required maxlength="32" autocomplete="off" placeholder="{E(mid)}">')
+                      f'<label for="fc">삭제 확인: «{E(mid)}» 를 그대로 입력</label><input id="fc" name="confirm" required maxlength="32" autocomplete="off">'
+                      + ('<label class="opt"><input type="checkbox" name="vault" value="1" checked> 이 회원의 Obsidian vault 도 함께 영구 삭제(노트 DB·폴더·비밀). 체크를 해제하면 vault 는 보관(retired) 상태로 남습니다.</label>' if vault else ""))
             extra += ('<p class="hint">먼저 아카이브를 검증하세요(진행 화면에서 결과 확인).</p><div class="actions">' + ver + "</div>"
-                      + '<div class="actions mt">' + life_form(token, mid, "delete-final", "최종 삭제", "계정·컨테이너·데이터를 삭제합니다. 되돌릴 수 없고 아카이브만 남습니다.", fields, cls=" danger") + "</div>")
+                      + '<div class="actions mt">' + life_form(token, mid, "delete-final", "최종 삭제", "계정·컨테이너·데이터를 삭제합니다. 되돌릴 수 없고 아카이브만 남습니다.", fields, cls=" danger l4") + "</div>")
         elif rec.get("due") is True: extra += msg("사용할 수 있는 아카이브가 없어 최종 삭제를 할 수 없습니다.", True)
         else: extra += '<div class="actions"><button type="button" disabled>최종 삭제(기한 전)</button></div>'
     elif state in ("active", "suspended", None) or ss in ("suspended", "partial"):
@@ -462,12 +497,12 @@ def pw_section(token, mid, pw):
     """초기 비밀번호 재발급 버튼(확인 상자: 회원 ID 입력 + 인증 코드). 도구를 읽지 못했거나 대상이 아니면(정지·삭제 중·모르는 회원) 숨긴다."""
     r = pw_rec(pw, mid)
     if r is None or r.get("state") in ("excluded", "unknown"): return ""
-    fields = (f'<label for="pwc">회원 ID 를 그대로 입력</label><input id="pwc" name="confirm" required maxlength="32" autocomplete="off" placeholder="{E(mid)}">')
+    fields = (f'<label for="pwc">확인: «{E(mid)}» 를 그대로 입력</label><input id="pwc" name="confirm" required maxlength="32" autocomplete="off">')
     return ('<h2>초기 비밀번호</h2><p class="hint">초기 비밀번호는 발급 뒤 정해진 기한(신규 회원은 일 단위, 재발급한 임시 비밀번호는 «시간 단위») 안에 첫 SSH 로그인에서 바꾸지 않으면 비밀번호 로그인만 잠깁니다. 잠기면 호스트 SSH 는 재발급 뒤 새 임시 비밀번호로 첫 로그인해 바꿔야 다시 쓸 수 있고, Paseo·컨테이너는 영향 없습니다. 잠겼거나 잊었을 때 아래에서 다시 발급합니다.</p><div class="actions">'
             + life_form(token, mid, "pw-reset", "비밀번호 재발급", "새 임시 비밀번호를 만들어 기존 비밀번호를 바꾸고(현재 비밀번호는 쓸 수 없게 됨) 첫 로그인에서 다시 바꾸게 하며, 잠금을 풀고 기한을 새로 시작합니다. 새 비밀번호는 다음 화면에서 한 번만 표시되고, 새 1회 열람 링크가 필요하면 «안내 링크 발급» 을 누르세요.",
                         fields, btn="destructive", cls=" danger") + "</div>")
 
-def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None, db=None, pol=None, pw=None):
+def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None, db=None, pol=None, pw=None, vault=False):
     mid = m.get("id", ""); rec = life_of(life, mid)
     kv = [("ID", E(mid)), ("이메일", E(m.get("email") or "-")), ("생성일", E(str(m.get("created") or "-").replace("T", " "))), ("상태", state_badge(m)), ("컨테이너", E(m.get("container") or "-")),
           ("이미지", image_badge(m)), ("tmux 세션 수", E(num(m.get("tmux")))), ("한도", E(limits_text(m.get("limits")))), ("정지 표시", susp_badge(m)), ("수명주기", life_badge(m, rec))]
@@ -479,7 +514,7 @@ def detail_body(token, m, note="", life=None, archives=None, lim=None, site=None
     dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv)
     acts = "".join((life_form(token, mid, "link-issue", "안내 링크 발급", "초기 비밀번호와 페어링 링크가 담긴 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기).", btn="secondary"), act_form(token, mid, "link-status", "링크 상태", True), act_form(token, mid, "link-revoke", "링크 폐기", True),
                     act_form(token, mid, "seal", "봉인", True), life_form(token, mid, "pair-refresh", "페어링 갱신", "같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않습니다).", btn="secondary")))
-    lifebox = life_section(token, mid, m, rec, archives) if life is not None else f'<div id="life">{msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류). 서버에서 sudo @@PFX@@-member-lifecycle status --json 으로 원인을 확인하세요.")}</div>'
+    lifebox = life_section(token, mid, m, rec, archives, vault) if life is not None else f'<div id="life">{msg("수명주기 정보를 읽지 못해 정지·삭제 버튼을 숨겼습니다(도구가 없거나 응답 오류). 서버에서 sudo @@PFX@@-member-lifecycle status --json 으로 원인을 확인하세요.")}</div>'
     return (banner(life) + f'<h1>회원 {E(mid)}</h1>{note}<p><a href="#life">정지·삭제로 이동 ↓</a></p><dl class="kv">{dl}</dl>{limits_section(token, mid, m, lim)}{site_section(token, mid, site)}{db_section(token, mid, db, pol)}{pw_section(token, mid, pw)}{lifebox}{dl_section(token, mid, archives)}<h2>온보딩</h2><div class="actions">{acts}</div>'
             '<p class="hint">안내 링크: 1회 열람 링크를 새로 만듭니다(이전 링크는 폐기, 링크는 한 번만 표시). 봉인: 온보딩 폴더의 페어링 파일과 링크를 지웁니다. '
             '페어링 갱신: 같은 페어링 링크를 온보딩 파일로 다시 만듭니다(링크가 무효화되지는 않으며 이 화면에는 표시하지 않습니다).</p>'
@@ -609,11 +644,11 @@ def status_body(token, ov, doc, ev, note="", setup=None):
                 f'<button type="submit" class="secondary"{" disabled" if stt == "running" or wait > 0 else ""}>점검 새로고침</button></form>'
                 + (f' <span class="hint">{wait}초 뒤에 다시 실행할 수 있습니다(최소 5분 간격).</span>' if wait > 0 and stt != "running" else ""))
     else: out += msg("점검 결과를 읽지 못했습니다.", True)
-    out += "<h2>정비 락</h2>" + (f'<p>{badge("없음(idle)", "ok") if mt.get("state") == "idle" else badge("실행 중(busy)", "warn")} <span class="hint">{E(mt.get("holder") or "")}</span></p>' if mt else msg("정비 락 상태를 읽지 못했습니다."))
+    out += "<h2>정비 락</h2>" + (f'<p>{badge("없음", "ok", "idle") if mt.get("state") == "idle" else badge("진행 중", "warn", "busy")} <span class="hint">{E(mt.get("holder") or "")}</span></p>' if mt else msg("정비 락 상태를 읽지 못했습니다."))
     out += "<h2>회원 갱신 준비</h2>"
     if up:
         sm = up.get("summary") or {}
-        out += f'<p>{badge(up.get("result") or "?", "ok" if up.get("result") == "READY" else "warn")} <span class="hint">{E(up.get("image") or "")} · {E(tm(up.get("at")))} 기준(최대 10분 전 값)</span></p>'
+        out += f'<p>{res_badge(up.get("result"))} <span class="hint">{E(up.get("image") or "")} · {E(tm(up.get("at")))} 기준(최대 10분 전 값)</span></p>'
         if up.get("error"): out += msg(up["error"], True)
         out += "<p>" + " · ".join(f"{n} {E(num(sm.get(k)))}" for k, n in (("members", "회원"), ("ready", "준비됨"), ("busy", "작업 중"), ("missing", "컨테이너 없음"), ("current", "최신 이미지"), ("outdated", "갱신 필요"), ("suspended", "정지")) ) + "</p>"
         start = {m.get("id"): m for m in (col or {}).get("members") or []}
@@ -624,7 +659,7 @@ def status_body(token, ov, doc, ev, note="", setup=None):
         out += table(("회원", "상태", "이미지", "결과", "tmux 세션 수", "컨테이너 시작 시각"), rows, "회원 행이 없습니다.")
         out += '<p class="hint">«마지막 접속» 은 로그인 기록(wtmp)이 이 서버의 ForceCommand 로그인에서도 남는지 확인하지 못해, 컨테이너 시작 시각으로 대신 보여 줍니다. 접속 IP 는 수집하지 않습니다.</p>'
     else: out += msg("회원 갱신 준비 상태를 읽지 못했습니다.")
-    out += "<h2>최근 관리자 활동</h2>"
+    out += '<h2 id="audit">최근 관리자 활동</h2>'
     evs = ev.get("events") if isinstance(ev, dict) and isinstance(ev.get("events"), list) else None
     if evs is None: out += msg("관리자 활동 기록을 읽지 못했습니다.")
     else: out += table(("시각(UTC)", "종류", "작업", "사용자", "결과", "사유", "경로"), [f'<tr><td>{E(tm(e.get("ts")))}</td><td>{E(e.get("event"))}</td><td class="mono">{E(e.get("op") or "-")}</td><td>{E(e.get("user") or "-")}</td><td>{E(e.get("result") or "-")}</td><td>{E(e.get("reason") or "-")}</td><td>{E(e.get("via") or "-")}</td></tr>' for e in evs[:50]], "기록이 없습니다.") + '<p class="hint">최근 50건(인자 값·접속 IP 는 보여 주지 않습니다).</p>'
@@ -646,7 +681,7 @@ def p1_app_row(token, a):
     ps = [p1_vform(token, "/publish/app", "운영 해제" if keep else "운영 지정(만료 없음)", "운영 앱은 만료 없이 유지합니다. 해제하면 기본 기간 규칙으로 돌아갑니다." if keep else "만료 없이 유지합니다. 나중에 «운영 해제» 로 되돌릴 수 있습니다.", [], "운영 해제" if keep else "운영 지정", warn=hid("unkeep" if keep else "keep"))]
     if not killed:
         ps.append(p1_vform(token, "/publish/app", "앱 공개 중단", "이 앱의 공개를 중단합니다(해제하면 다시 열립니다).", [], "공개 중단", "destructive",
-                           '<p class="msg err" role="alert"><b>위험</b> — 이 앱의 주소가 바로 닫힙니다.</p>' + hid("kill"), " vdanger"))
+                           '<p class="msg err"><b>위험</b> — 이 앱의 주소가 바로 닫힙니다.</p>' + hid("kill"), " vdanger"))
     quick = f'<button type="submit" form="vun-{e}" class="secondary">중단 해제</button>' if killed else ""
     uf = f'<form id="vun-{e}" method="post" action="/publish/app"><input type="hidden" name="csrf" value="{E(token)}">{hid("unkill")}</form>' if killed else ""
     cells = (f'<span class="c-id">{e}<div class="hint"><a href="/member/{E(mem)}">{E(mem)}</a></div></span><span class="c-acc">{st}</span>'
@@ -783,9 +818,10 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
             '<p class="hint">회원 컨테이너는 작업 중이 아닌 회원만 다시 만듭니다. 작업 중인 회원은 «대기» 로 남기고 세션을 끊지 않습니다(다시 누르면 그 회원만 갱신). 수십 분~몇 시간 걸리며 브라우저를 닫아도 계속 돕니다.</p>')
     if lock: out += '<p class="hint">진행 중인 작업이나 정비 락이 있어 지금은 시작할 수 없습니다.</p>'
     else:
-        out += ('<form method="post" action="/golden/updateall" autocomplete="off" class="row"><input type="hidden" name="csrf" value="' + E(token) + '">'
+        out += ('<p class="msg err"><b>서비스에 영향을 주는 큰 작업입니다.</b> 승격 뒤 작업 중이 아닌 회원 컨테이너를 모두 다시 만들기 시작하며(수십 분~몇 시간), 시작하면 이 화면에서 멈출 수 없습니다. 위 조건을 확인한 뒤 누르세요.</p>'
+                '<form method="post" action="/golden/updateall" autocomplete="off" class="row l3"><input type="hidden" name="csrf" value="' + E(token) + '">'
                 '<label for="ua-code">인증 코드</label><div class="line"><input id="ua-code" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code">'
-                '<button type="submit">업데이트 시작</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(따로 확인 단계가 없습니다).</p></form>')
+                '<button type="submit" class="destructive">업데이트 시작</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(따로 확인 단계가 없습니다).</p></form>')
     rb = auto.get("rollback") if isinstance(auto.get("rollback"), dict) else None
     if rb and not lock:
         out += ('<div class="actions mt">' + life_form(token, "", "rollback", "이전 버전으로 되돌리기", f"stable 포인터를 {rb.get('to')} 에서 {rb.get('from')} 로 되돌리고, 작업 중이 아닌 회원 컨테이너를 이전 이미지로 다시 만듭니다(작업 중인 회원은 대기).",
@@ -810,20 +846,20 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
         out += term("golden promote --plan", f'<pre class="log">{E(plan.get("text", ""))}</pre>', "@@PFX@@-golden promote <버전> --plan")
     if not lock:
         for v in plans:
-            fields = (f'<input type="hidden" name="version" value="{E(v)}"><label for="pc{E(v)}">버전 {E(v)} 을 다시 입력</label><input id="pc{E(v)}" name="confirm" required maxlength="14" autocomplete="off" placeholder="{E(v)}">')
+            fields = (f'<input type="hidden" name="version" value="{E(v)}"><label for="pc{E(v)}">버전 {E(v)} 을 다시 입력</label><input id="pc{E(v)}" name="confirm" required maxlength="14" autocomplete="off">')
             out += '<div class="actions mt">' + life_form(token, "", "promote", f"승격 {v}", "검증된 RC 를 stable 로 올립니다(selftest·canary 를 다시 돌린 뒤 stable 태그·manifest·포인터). 회원 컨테이너는 바뀌지 않습니다. 수십 분 걸릴 수 있습니다.",
                                                          fields, path="/golden/promote", cls=" danger", uid=v) + "</div>"
     out += "<h2>회원 컨테이너 갱신</h2>"
     if not isinstance(mem, dict): out += msg("회원 갱신 준비 상태를 읽지 못했습니다.", True)
     else:
         sm = mem.get("summary") or {}; res = mem.get("result")
-        out += (f'<p>{badge(res or "?", "ok" if res == "READY" else "warn")} <span class="hint">{E(mem.get("image") or "")} · {E(tm(mem.get("at")))} 기준</span></p>'
+        out += (f'<p>{res_badge(res)} <span class="hint">{E(mem.get("image") or "")} · {E(tm(mem.get("at")))} 기준</span></p>'
                 "<p>" + " · ".join(f"{n} {E(num(sm.get(k)))}" for k, n in (("members", "회원"), ("ready", "준비됨"), ("busy", "작업 중"), ("missing", "컨테이너 없음"), ("current", "최신 이미지"), ("outdated", "갱신 필요"), ("suspended", "정지"))) + "</p>")
         if mem.get("error"): out += msg(mem["error"], True)
         if res == "BLOCKED": out += msg(f"작업 중인 회원이 {num(sm.get('busy'))}명 있어 갱신할 수 없습니다. 이름은 이 화면에 표시하지 않습니다. 작업이 끝난 뒤 다시 확인하세요(강제 옵션은 없습니다).", True)
         elif res == "REVIEW": out += msg("개발 컨테이너가 없는 회원이 있어 웹에서는 갱신하지 않습니다. 서버에서 상태를 확인하세요.", True)
         elif res == "READY" and not lock:
-            fields = f'<label for="uc">확인 문구 «{E(GOLDEN_CONFIRM)}» 을 입력</label><input id="uc" name="confirm" required maxlength="20" autocomplete="off" placeholder="{E(GOLDEN_CONFIRM)}">'
+            fields = f'<label for="uc">확인 문구 «{E(GOLDEN_CONFIRM)}» 을 입력</label><input id="uc" name="confirm" required maxlength="20" autocomplete="off">'
             out += '<div class="actions">' + life_form(token, "", "update", "회원 컨테이너 갱신", "포인터가 가리키는 이미지로 «갱신 필요» 회원 컨테이너를 다시 만듭니다(홈·workspace 는 보존). 작업 중인 세션이 없을 때만 실행됩니다.", fields,
                                                        path="/golden/update", cls=" danger") + "</div>"
         elif res == "READY": out += '<p class="hint">진행 중인 작업이나 정비 락이 있어 지금은 시작할 수 없습니다.</p>'
@@ -863,11 +899,11 @@ def disk_body(token, st, note=""):
         if lock or not dl or it.get("refuse") or not (isinstance(it.get("fp"), str) and DISK_FP.fullmatch(it["fp"])): continue
         cf = it.get("confirm") if isinstance(it.get("confirm"), str) else ""
         if not safe and not cf: continue
-        fields = ("" if safe else f'<label for="dc-{name}">확인: «{E(cf)}» 을 그대로 입력</label><input id="dc-{name}" name="confirm" required maxlength="40" autocomplete="off" placeholder="{E(cf)}">'
+        fields = ("" if safe else f'<label for="dc-{name}">확인: «{E(cf)}» 을 그대로 입력</label><input id="dc-{name}" name="confirm" required maxlength="40" autocomplete="off">'
                   '<p class="hint">돌이킬 수 없습니다. 위 «지울 것» 목록의 개수와 같은지 확인하세요.</p>')
         out += (f'<form method="post" action="/disk/clean" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="item" value="{name}"><input type="hidden" name="fp" value="{E(it["fp"])}">'
                 f'{fields}<label for="dk-{name}">인증 코드</label><div class="line"><input id="dk-{name}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code">'
-                f'<button type="submit" class="destructive">{len(dl)}개 정리</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(백그라운드 작업, 정비 락을 잡습니다).</p></form>')
+                f'<button type="submit" class="{"secondary" if safe else "destructive"}">{len(dl)}개 정리</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(백그라운드 작업, 정비 락을 잡습니다).</p></form>')
     se = d.get("settings") or {}; its = d.get("items") or {}
     cnt = lambda n: len((its.get(n) or {}).get("delete") or []) if isinstance(its.get(n), dict) and not its[n].get("error") else None
     out += ("<h2>보관 설정</h2><p class=\"hint\">값을 줄이면 다음 정리 때 더 많이 지워집니다(돌이킬 수 없습니다). 줄일 때는 확인 문구 «" + E(DISK_REDUCE) + "» 를 함께 입력합니다. 설정만 바꾸며, 실제 삭제는 위의 정리 버튼(또는 성공한 백업 직후의 자동 보관 정리 — 백업만) 때 일어납니다.</p>")
@@ -877,7 +913,7 @@ def disk_body(token, st, note=""):
         if lock: continue
         out += (f'<form method="post" action="/disk/settings" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="key" value="{key}">'
                 f'<label for="ds-{key}">새 값({lo}~{hi}{unit})</label><input id="ds-{key}" name="value" required inputmode="numeric" pattern="[0-9]{{1,4}}" maxlength="4" value="{E(num(cur)) if cur is not None else ""}">'
-                f'<label for="dsc-{key}">줄이는 경우 확인 문구 «{E(DISK_REDUCE)}»</label><input id="dsc-{key}" name="confirm" maxlength="20" autocomplete="off" placeholder="{E(DISK_REDUCE)}">'
+                f'<label for="dsc-{key}">줄이는 경우 확인 문구 «{E(DISK_REDUCE)}»</label><input id="dsc-{key}" name="confirm" maxlength="20" autocomplete="off">'
                 f'<label for="dsk-{key}">인증 코드</label><div class="line"><input id="dsk-{key}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code"><button type="submit">저장</button></div></form>')
     return out
 
@@ -933,7 +969,7 @@ def service_body(token, names, chk, jj, plan=None, kit=None, note=""):
     if not lock:
         for v in plans:
             fields = (f'<input type="hidden" name="service" value="{E(v)}"><label for="sc{E(v)}">서비스 이름 {E(v)} 을 다시 입력</label>'
-                      f'<input id="sc{E(v)}" name="confirm" required maxlength="40" autocomplete="off" placeholder="{E(v)}">')
+                      f'<input id="sc{E(v)}" name="confirm" required maxlength="40" autocomplete="off">')
             out += '<div class="actions mt">' + life_form(token, "", "apply", f"업데이트 {v}", "백업(compose 설정·env·데이터·DB 덤프) → 이미지 받기·빌드 → 올리기 → 헬스 확인. 실패하면 자동으로 이전 이미지·설정으로 되돌립니다(DB 데이터는 자동으로 되돌리지 않습니다). "
                                                          "서비스가 잠시 멈춥니다. 최근 백업 기록과 디스크 여유를 확인한 뒤에만 시작하고, 브라우저를 닫아도 계속 돕니다.", fields, path="/service/apply", cls=" danger", uid=v) + "</div>"
     out += "<h2>킷 업데이트 확인</h2>"
@@ -1009,7 +1045,7 @@ def geo_srv_banner(token, sv):
 
 def geo_server_body(token, sv, splan, lock):
     """서버 전체(B, SSH 포함) 영역: 경고·한계(항상) → 현황 → 모드 선택·미리보기(두 IP 판정) → 적용 → 확정된 제한 풀기. 민감값·회원 정보 없음."""
-    out = ('<h2>서버 전체(SSH 포함)</h2><div class="msg err" role="alert"><b>잘못하면 서버에 SSH 로 접속할 수 없게 되고, 콘솔(모니터·키보드 또는 호스팅 콘솔)이 있어야 복구할 수 있습니다.</b> '
+    out = ('<h2>서버 전체(SSH 포함)</h2><div class="msg err"><b>잘못하면 서버에 SSH 로 접속할 수 없게 되고, 콘솔(모니터·키보드 또는 호스팅 콘솔)이 있어야 복구할 수 있습니다.</b> '
            '반드시 새 SSH 접속 확인을 거쳐 확정하세요. 이 영역은 위의 웹(A) 설정과 별개입니다.</div>'
            f'<div class="msg" role="note"><b>한계·범위</b> {E(GEO_SRV_LIMIT)}</div>')
     if not isinstance(sv, dict): return out + msg("서버 전체 제한 상태를 읽지 못했습니다(도구가 없거나 응답 오류). 변경 폼을 숨겼습니다.", True)
@@ -1160,11 +1196,26 @@ def life_job_body(r, prog=None):
     if st in ("queued", "running"):
         return (f'<h1>{E(title)} 진행 중</h1><div data-job="/jobs/{E(r.get("id", ""))}/status"></div><p class="msg">{"앞선 작업이 끝나기를 기다리는 중입니다." if st == "queued" else "진행 중입니다. 이 화면은 자동으로 갱신됩니다(JavaScript 를 쓸 수 없으면 새로고침하세요)."}</p>'
                 + (f'<p class="msg">브라우저를 닫아도 작업은 계속 돕니다. Golden 화면에서 다시 찾을 수 있습니다.</p>' + (f'<pre id="jobprog" class="mono">{E(prog)}</pre>' if prog else '<pre id="jobprog" class="mono"></pre>') if op.startswith("golden.") else
-                   '<p class="msg">브라우저를 닫아도 작업은 계속 돕니다. 서비스 화면에서 다시 찾을 수 있습니다. 실패하면 자동으로 롤백합니다.</p>' if op.startswith("service.") else "") + logbox)
+                   '<p class="msg">브라우저를 닫아도 작업은 계속 돕니다. 서비스 화면에서 다시 찾을 수 있습니다. 실패하면 자동으로 롤백합니다.</p>' if op.startswith("service.") else "") + logbox + (back if op.startswith("service.") else ""))      # 서비스 화면으로 돌아가는 링크(메뉴가 그룹으로 바뀌어 탭이 안 보일 수 있다)
     if st == "failed":
         why = {"maint": "정비 작업이 실행 중이라 시작하지 못했습니다. 끝난 뒤 다시 하세요.", "timeout": "시간이 너무 오래 걸려 중단했습니다." + (" 서비스가 중간 상태일 수 있으니 서버에서 확인하세요." if op.startswith("service.") else "")}.get(r.get("why"), JOB_FAIL[op])
         return f'<h1>{E(title)} 실패</h1>{msg(why, True)}{svc_result_notes(r.get("log", ""), True) if op.startswith("service.") else ""}{logbox}{back}'
-    return f'<h1>{E(title)} 완료</h1>{msg("완료했습니다.")}{logbox}{back}'
+    done = msg("완료했습니다.")
+    if op == "member.delete.final" and r.get("purge") is True:      # vault 도 함께 삭제하기로 한 job: 결과는 종료 코드·시간 초과로만 정한 고정 문구(도구 출력은 싣지 않는다)
+        if r.get("purge_rc") == 0 and r.get("purge_why") is None: done = f'<p class="msg ok" role="status">회원 {E(mem or "")} 를 삭제했고, 보관돼 있던 Obsidian vault 도 함께 영구 삭제했습니다. 같은 ID 로 vault 를 다시 만들 수 있습니다.</p>'
+        else: done = purge_fail_note(mem, r)
+    return f'<h1>{E(title)} 완료</h1>{done}{logbox}{back}'
+
+def purge_fail_note(mem, r):
+    """회원 삭제는 끝났는데 vault 영구 삭제가 실패한 경우의 고정 문구(종료 코드·시간 초과별) + 서버에서 이어갈 명령. 도구가 낸 출력은 화면에 싣지 않는다."""
+    rc = r.get("purge_rc")
+    if r.get("purge_why") == "timeout": why = "vault 영구 삭제가 시간 제한(30분)을 넘겨 중단됐습니다. 일부만 삭제된 상태일 수 있습니다."
+    elif rc == 2: why = "서버 도구가 purge 를 지원하지 않습니다."
+    elif rc == 75: why = "정비 작업이나 다른 작업이 실행 중이라 vault 영구 삭제를 시작하지 못했습니다."
+    elif rc == 1: why = "vault 도구가 비우기를 거부했거나 중간에 실패했습니다(종료 코드 1)."
+    else: why = f"vault 영구 삭제가 끝나지 않았습니다(종료 코드 {rc if type(rc) is int else '?'}). 상태를 서버에서 확인하세요."
+    cmd = ('<br><code>sudo @@PFX@@-vault-admin purge ' + E(mem) + ' --plan</code> 다음 <code>sudo @@PFX@@-vault-admin purge ' + E(mem) + ' --yes</code>') if mem else ""
+    return ('<p class="msg err" role="alert"><b>회원 삭제는 끝났습니다. vault 는 보관(retired) 상태로 남았습니다</b> — 서버에서 아래 명령으로 영구 삭제할 수 있습니다. ' + E(why) + cmd + '</p>')
 
 SITE_ENV = "/etc/@@PFX@@/site.env"
 def pw_days():
@@ -1249,7 +1300,7 @@ ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unkno
             "stepup_required": "재확인이 필요합니다.", "reserved_id": "예약된 ID 라서 회원 ID 로 쓸 수 없습니다. 다른 ID 를 고르세요.", "bad_email": "이메일 주소 형식이 올바르지 않습니다.",
             "not_found": "작업을 찾을 수 없습니다(끝난 지 오래되었거나 서버가 다시 시작되었습니다).", "no_secret": "표시할 비밀이 없습니다. 이미 확인했거나 10분이 지났습니다. 다시 볼 수 없습니다.",
             "no_member": "해당 회원을 찾을 수 없습니다.", "bad_id": "회원 ID 형식이 올바르지 않습니다.", "link_failed": "안내 링크를 만들지 못했습니다.",
-            "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
+            "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "vault_tool": "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 보관으로 남기고 삭제할 수 있습니다.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
             "no_archive": "그런 아카이브 또는 구성요소가 없습니다.", "no_grant": "내려받기 허가가 없거나 10분이 지났습니다. 회원 상세 화면에서 인증 코드로 다시 허가를 받으세요.",
             "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다. 검증을 먼저 실행하세요.",
             "below_usage": "새 메모리 한도가 현재 사용량보다 낮습니다.", "rejected": "도구가 요청을 거부했습니다. 아무것도 바꾸지 않았습니다.", "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다.",
@@ -1425,7 +1476,7 @@ class H(BaseHTTPRequestHandler):
     # 세션 쿠키가 없거나 도우미가 no_session 이라고 하면 쿠키를 지우고 로그인 화면으로 보낸다
     def to_login(self): self.redirect("/login", [self.clear(SID_COOKIE)])
 
-    def root(self, ip, via, form): self.redirect("/members")
+    def root(self, ip, via, form): self.redirect("/status")
 
     def login_get(self, ip, via, form, note=""):
         pre = self.cookie(PRE_COOKIE, PRE_RE); ck = []
@@ -1438,7 +1489,7 @@ class H(BaseHTTPRequestHandler):
         r = helper("login", ip, via, args={"user": form.get("user", ""), "password": form.get("password", ""), "code": form.get("code", "")})
         if r["ok"] and isinstance(r.get("result"), dict) and SID_RE.fullmatch(str(r["result"].get("sid", ""))):
             log(f"로그인 성공 ip={ip} via={via}")
-            return self.redirect("/members", [self.set_cookie(SID_COOKIE, r["result"]["sid"]), self.clear(PRE_COOKIE)])
+            return self.redirect("/status", [self.set_cookie(SID_COOKIE, r["result"]["sid"]), self.clear(PRE_COOKIE)])
         e = r.get("error"); log(f"로그인 실패 ip={ip} via={via} error={e if e in ERR_TEXT or e in ('auth_failed', 'blocked') else '?'}")
         if e == "auth_failed": note = msg("비밀번호 또는 코드가 틀렸습니다.", True); code = 401
         elif e == "blocked": note = msg(f"시도가 너무 많습니다. {int(r.get('retry_after', 0)) // 60 + 1}분쯤 뒤에 다시 하세요.", True); code = 429
@@ -1466,6 +1517,8 @@ class H(BaseHTTPRequestHandler):
     def life(self, ip, via, sid):
         """member.lifecycle → {id: 상태}. 읽지 못하면 None(목록·상세는 수명주기 없이 보인다)."""
         r = helper("member.lifecycle", ip, via, sid)
+        v = r["result"].get("vaults") if r["ok"] and isinstance(r.get("result"), dict) else None
+        self.vaults = {x for x in v if isinstance(x, str) and MID.fullmatch(x)} if isinstance(v, list) else set()      # vault 가 있는 회원 ID(최종 삭제 폼의 «vault 도 함께 삭제» 체크박스)
         d = r["result"].get("members") if r["ok"] and isinstance(r.get("result"), dict) else None
         return d if isinstance(d, dict) else None
 
@@ -1481,7 +1534,7 @@ class H(BaseHTTPRequestHandler):
         a = helper("archive.list", ip, via, sid); rows = a["result"].get("archives") if a["ok"] and isinstance(a.get("result"), dict) else None      # 최종 삭제 화면과 «내려받기» 에 필요하다
         arch = [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else None
         site, db, pol = (self.res(ip, via, sid, op, a, k) for op, a, k in (("site.status", None, None), ("db.info", {"id": mid}, "info"), ("db.policy", None, "policy")))
-        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch, self.limits(ip, via, sid, mid), site, db, pol, self.res(ip, via, sid, "member.password.status", None, None)), nav_html(t)))
+        self.send(code, page("회원 " + mid, detail_body(t, m, note, life, arch, self.limits(ip, via, sid, mid), site, db, pol, self.res(ip, via, sid, "member.password.status", None, None), mid in getattr(self, "vaults", ())), nav_html(t)))
 
     def member_act(self, ip, via, form, mid, act):
         sid = self.cookie(SID_COOKIE, SID_RE)
@@ -2038,7 +2091,9 @@ class H(BaseHTTPRequestHandler):
             if act == "archive-verify": args = {"archive": arch}
             else:
                 if form.get("confirm", "") != mid: return back("삭제 대상 ID 를 정확히 입력하세요.")
+                if "vault" in form and form["vault"] != "1": return back("입력 형식이 올바르지 않습니다.")      # 위조값은 인증 코드를 쓰기 전에 거부(체크 안 하면 칸 자체가 오지 않는다)
                 args.update(archive=arch, confirm=mid)
+                if form.get("vault") == "1": args["vault"] = "1"
         if act in STEP_ACTS:
             code = form.get("code", "")
             if not TOTP_RE.fullmatch(code): return back("인증 코드는 6자리 숫자입니다.")
@@ -2054,7 +2109,7 @@ class H(BaseHTTPRequestHandler):
         if e == "no_session": return self.to_login()
         text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
         if e == "busy": text = "정비 작업이 실행 중입니다. 끝난 뒤 다시 하세요." if r.get("why") == "maint" else "다른 작업이 실행 중이고 대기 중인 작업도 있습니다. 끝난 뒤 다시 하세요."
-        back(text, 404 if e in ("no_member", "bad_id") else 409 if e in ("busy", "wrong_state") else 400 if e in ("bad_request", "confirm_mismatch", "arch_mismatch", "stepup_required") else 502)
+        back(text, 404 if e in ("no_member", "bad_id") else 409 if e in ("busy", "wrong_state", "vault_tool") else 400 if e in ("bad_request", "confirm_mismatch", "arch_mismatch", "stepup_required") else 502)
 
     def dl_grant(self, ip, via, form, mid, sid):
         """«내려받기» 폼: 입력 검사 → 같은 폼의 코드로 step-up → 허가 → 성공하면 GET /archive/<ARCH>/<파일> 로 보내 바로 시작. 코드는 로그·화면에 남기지 않는다."""
