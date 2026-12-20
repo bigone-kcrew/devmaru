@@ -5,7 +5,7 @@
   @@PFX@@-versions status [--json]                                     설정된 채널 · 실제 적용 채널 · 낡음 판정(네트워크 없음)
   @@PFX@@-versions fetch                                               CHANNEL_URL 에서 받아 캐시한다. 실패는 조용히 넘기고 캐시를 유지한다(항상 종료 코드 0)
   @@PFX@@-versions lock show [--json] | get <id>                       서버 lock 읽기(get 은 «ref 시각 도구» 한 줄, 없으면 아무것도 안 낸다)
-  @@PFX@@-versions lock record <id> <ref> --tool T [--group G] [--result ok|fail]   적용 결과 기록(항상 종료 코드 0 — 호출한 쪽을 막지 않는다)
+  @@PFX@@-versions lock record <id> <ref> --tool T [--group G] [--result ok|fail]   적용 결과 기록(항상 종료 코드 0 — 호출한 쪽을 막지 않음)
 
 설정(/etc/@@PFX@@/site.env): UPDATE_CHANNEL=stable|latest(기본 stable) · CHANNEL_URL(매니페스트 주소) · CHANNEL_PUBKEYS(서명자 파일, 없거나 비면 sha256 만 확인).
 서명은 선택 기능이다: 키가 설정돼 있는데 서명이 없거나 틀리면 매니페스트를 «무시»한다(오류 아님). 낡음: soft 초과 경고 · hard 초과 시 latest 도 stable 로 간주.

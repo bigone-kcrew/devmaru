@@ -126,7 +126,7 @@ if [ -z "$DELIVERED" ]; then
   echo "===================================================================="
   echo "경고: 암호문은 URI 와 «다른 경로»(구두·다른 채팅)로 회원에게 전달하세요. 같은 경로로 보내면 URI 의 보호가 사라집니다. 어디에도 저장·기록되지 않으며 다시 볼 수 없습니다(필요하면 deliver 를 다시 실행)."
 fi
-pass_keep_save "$SDIR" "$T/uri-until" "$T/uri-pass" || echo "경고: URI 암호문 보관 실패(전달은 완료)" >&2   # 전달된 쌍을 관리 화면 재열람용으로 보관(만료까지)
+pass_keep_save "$SDIR" "$T/uri-until" "$T/uri-pass" || echo "경고: URI 암호문 저장 실패(전달은 완료)" >&2   # 전달된 쌍을 관리 화면 재열람용으로 보관(만료까지)
 # 4) 성공 뒤 정리(M5). run/sec 는 첫 동기화가 끝난 뒤에만 지운다(그 전엔 데몬이 읽을 수 있음)
 rm -f -- "$SDIR/uri" "$SDIR/uri-pass"
 if [ ! -d "$SDIR/run/sec" ] || [ -e "$SDIR/run/cfg/.synced" ]; then rm -f -- "$SDIR/run/sec/uri" "$SDIR/run/sec/uri-pass"

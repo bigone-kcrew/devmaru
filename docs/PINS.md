@@ -57,7 +57,7 @@
 
 ### Paseo 핀을 올릴 때
 
-`golden/Dockerfile` 의 `PASEO_VERSION` 만 바꾸면 안 됩니다. Paseo 는 **평가한 값**(`golden/releases/mins.conf.seed` 의 `PASEO_EVALUATED`, 설치 뒤에는 서버의 `releases/mins.conf`)과 같아야 회차 검사(`<버전>.checks`)가 통과하고, 업스트림 새 버전이 평가값과 다르면 `golden update-all` 이 ① 에서 멈춥니다. 절차: ① 새 버전으로 `rc` 를 만들어 selftest·canary·회원 흐름을 확인(평가) ② 통과하면 Dockerfile 핀과 `mins.conf.seed` 의 `PASEO_EVALUATED` 를 같은 값으로(운영 서버는 `releases/mins.conf` 도) ③ 최소 버전 `MIN_*` 도 필요하면 올림 ④ [GOLDEN](GOLDEN.md) 흐름. 자동 평가 도구는 아직 없습니다.
+`golden/Dockerfile` 의 `PASEO_VERSION` 만 바꾸면 안 됩니다. Paseo 는 **평가한 값**(`golden/releases/mins.conf.seed` 의 `PASEO_EVALUATED`, 설치 뒤에는 서버의 `releases/mins.conf`)과 같아야 회차 검사(`<버전>.checks`)가 통과하고, 업스트림 새 버전이 평가값과 다르면 `golden update-all` 이 ① 에서 멈춥니다. 절차: ① 새 버전으로 `rc` 를 만들어 selftest·canary·회원 흐름을 확인(평가) ② 통과하면 Dockerfile 핀과 `mins.conf.seed` 의 `PASEO_EVALUATED` 를 같은 값으로(운영 서버는 `releases/mins.conf` 도)(설치된 서버의 `mins.conf` 는 값이 seed 보다 낮을 때 업데이트 단계 60 이 올립니다, 1.16.0) ③ 최소 버전 `MIN_*` 도 필요하면 올림 ④ [GOLDEN](GOLDEN.md) 흐름. 자동 평가 도구는 아직 없습니다.
 
 ## 5. n8n 메이저 변경 보호
 

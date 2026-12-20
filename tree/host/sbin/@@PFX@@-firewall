@@ -71,7 +71,7 @@ cmd_plan() {
   echo "기본 정책: 들어오는 연결 차단 · 나가는 연결 허용"
   echo "넣을 규칙:"; rules | while IFS='|' read -r r d; do printf '  allow %-22s # %s\n' "$r" "$d"; done
   echo "현재 ufw: $(command -v ufw >/dev/null && ufw status 2>/dev/null | head -1 || echo '설치 안 됨 — apt install ufw 필요')"
-  command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active' && echo "  주의: 이미 켜져 있는 규칙은 apply 때 위 규칙으로 교체됩니다(롤백 때 복원)"
+  command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active' && echo "  주의: 이미 켜져 있는 규칙은 apply 때 위 규칙으로 교체됩니다(되돌리면 원래 규칙으로 돌아감)"
   echo "현재 SSH 접속:"; check_ssh
   echo "외부에서 듣고 있지만 허용 규칙에 없어 막힐 포트:"
   local allowed; allowed=$(rules | cut -d'|' -f1); local n=0
@@ -81,7 +81,7 @@ cmd_plan() {
   [ "$n" = 0 ] && echo "  (없음)"
   local dp; dp=$(docker_pub); if [ -n "$dp" ]; then echo "docker 가 외부로 게시한 포트(apply 가 DOCKER-USER 규칙으로 같은 허용 목록을 적용):"
     while read -r pp c; do grep -qx "$pp" <<<"$allowed" && echo "  $pp  $c  → 허용" || echo "  $pp  $c  → 차단"; done <<<"$dp"; fi
-  echo "안내: 적용은 sudo $PFX-firewall apply — ${TMO}초 안에 confirm 이 없으면 자동 롤백됩니다."
+  echo "안내: 적용은 sudo $PFX-firewall apply — ${TMO}초 안에 confirm 이 없으면 자동으로 되돌립니다."
 }
 
 cmd_status() {
@@ -108,21 +108,21 @@ case "$CMD" in
     tar -C / -cf "$ST/backup.tar" etc/ufw etc/default/ufw 2>/dev/null || { echo "실패: 이전 설정 백업" >&2; exit 1; }
     # 롤백 타이머 먼저(적용 중 연결이 끊겨도 돌아간다)
     systemctl reset-failed "$UNIT.service" "$UNIT.timer" 2>/dev/null || true   # 이전 실패 흔적이 있으면 같은 이름의 transient 유닛을 못 만든다
-    systemd-run --quiet --unit="$UNIT" --on-active="${TMO}s" --timer-property=AccuracySec=1s --description="$PFX-firewall auto rollback" "$SELF" rollback --auto >/dev/null || { echo "실패: 롤백 타이머를 만들지 못했습니다 — 적용하지 않습니다" >&2; exit 1; }
+    systemd-run --quiet --unit="$UNIT" --on-active="${TMO}s" --timer-property=AccuracySec=1s --description="$PFX-firewall auto rollback" "$SELF" rollback --auto >/dev/null || { echo "실패: 자동 되돌리기 타이머를 만들지 못했습니다 — 적용하지 않습니다" >&2; exit 1; }
     ufw --force reset >/dev/null; ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
     while IFS='|' read -r r d; do
-      case "$r" in from*) ufw allow from "${r#from }" comment "$d" >/dev/null;; *) ufw allow "$r" comment "$d" >/dev/null;; esac || { echo "실패: 규칙 $r — 롤백합니다"; "$SELF" rollback --auto; exit 1; }
+      case "$r" in from*) ufw allow from "${r#from }" comment "$d" >/dev/null;; *) ufw allow "$r" comment "$d" >/dev/null;; esac || { echo "실패: 규칙 $r — 되돌립니다"; "$SELF" rollback --auto; exit 1; }
     done < <(rules)
-    if command -v docker >/dev/null 2>&1; then docker_cleanup; { echo; docker_block; } >> "$AR" || { echo "실패: DOCKER-USER 규칙 쓰기 — 롤백합니다"; "$SELF" rollback --auto; exit 1; }; fi
-    ufw --force enable >/dev/null || { echo "실패: ufw 켜기 — 롤백합니다"; "$SELF" rollback --auto; exit 1; }
-    log "apply: ${TMO}초 안에 confirm 없으면 롤백"
+    if command -v docker >/dev/null 2>&1; then docker_cleanup; { echo; docker_block; } >> "$AR" || { echo "실패: DOCKER-USER 규칙 쓰기 — 되돌립니다"; "$SELF" rollback --auto; exit 1; }; fi
+    ufw --force enable >/dev/null || { echo "실패: ufw 켜기 — 되돌립니다"; "$SELF" rollback --auto; exit 1; }
+    log "apply: ${TMO}초 안에 confirm 없으면 자동 되돌리기"
     ufw status numbered | sed 's/^/  /'
     echo "적용했습니다. 이 접속과 별개로 새 SSH 접속이 되는지 확인한 뒤 ${TMO}초 안에: sudo $PFX-firewall confirm"
     echo "(확인이 없으면 자동으로 이전 상태로 돌아갑니다)";;
   confirm)
     pend || { echo "안내: 대기 중인 적용이 없습니다"; exit 0; }
     systemctl stop "$UNIT.timer" "$UNIT.service" 2>/dev/null; rm -f "$ST/backup.tar" "$ST/was-active"; log "confirm: 확정"
-    echo "확정했습니다. 롤백 타이머를 해제했습니다.";;
+    echo "확정했습니다. 자동 되돌리기 타이머를 해제했습니다.";;
   rollback)
     [ -f "$ST/backup.tar" ] || { echo "안내: 되돌릴 백업이 없습니다"; exit 0; }
     systemctl stop "$UNIT.timer" 2>/dev/null

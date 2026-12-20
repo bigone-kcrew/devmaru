@@ -23,7 +23,7 @@ import { join, basename, extname } from "node:path";
 
 
 // API 표면 버전. 종전에는 네 곳에 문자열로 박혀 있어 갈리기 쉬웠다 (2026-09-27).
-const API_VERSION = "1.14.0";
+const API_VERSION = "1.15.0";
 const PORT = Number(process.env.PORT || 3400);
 const API_KEY = process.env.KORDOC_API_KEY || "";
 // 인증 모드: proxy(기본) = 공개 프록시(Caddy)를 거친 요청만 키를 검사한다. 내부 직접 접속은 무인증이다(@@BRAND@@).
@@ -68,8 +68,9 @@ async function withTempWorkspace(fn) {
   }
 }
 
+// API 1.15.0: 로컬 시험용으로만 바꿀 수 있게(KORDOC_MCP_PATH). 이미지에서는 기본값 그대로.
 const KORDOC_MCP =
-  "/app/node_modules/kordoc/dist/mcp.js";
+  process.env.KORDOC_MCP_PATH || "/app/node_modules/kordoc/dist/mcp.js";
 
 async function runKordocMcpTool(
   root,
@@ -1611,7 +1612,9 @@ const CAPABILITIES = [
   "document.addMemo", "document.convertHwpx", "document.agencyPack", "document.redact.useModel",
   // API 1.14.0 (kordoc 4.25.58)
   "parse.odt", "parse.imageAlt", "parse.maxImages",
-  "document.writingGuide", "document.lint.writing", "document.patch.images", "document.generate.summaryFill"
+  "document.writingGuide", "document.lint.writing", "document.patch.images", "document.generate.summaryFill",
+  // API 1.15.0: 공식 kordoc-mcp 도구를 그대로 돌리는 /v1/mcp/call (thin MCP 0.6.0)
+  "mcp.call"
 ];
 
 const healthPayload = async () => ({
@@ -3391,6 +3394,98 @@ app.post(
           ...(fields.occurrence !== undefined ? { occurrence: Number(fields.occurrence) } : {}),
           output_path: out
         }, out);
+      })
+    );
+  }
+);
+
+/* API 1.15.0: /v1/mcp/call — 공식 kordoc-mcp 도구 23개 가운데 하나를 «그대로» 돌리고 응답(content)을 그대로 돌려준다.
+   thin MCP 0.6.0 이 공식 서버와 같은 응답을 내려고 쓴다(헬퍼·기존 REST 경로는 바뀌지 않음).
+   Multipart: tool, args(JSON — 경로 값은 "@@ROOT@@/in/<n>/<이름>"·"@@ROOT@@/out/<n>[/<이름>]" 꼴), 파일 파트 이름 = "in/<n>/<이름>".
+   격리: 임시 root 아래에서 KORDOC_ROOT=root·KORDOC_OFFLINE=1(기존 runKordocMcpTool). 응답: {isError, content, files:[{path:"out/…",data}], root}. */
+const OFFICIAL_MCP_TOOLS = new Set([
+  "parse_document", "detect_format", "parse_metadata", "parse_pages", "parse_table", "compare_documents", "parse_chunks",
+  "parse_form", "fill_form", "place_seal", "add_memo", "patch_document", "redact_document", "render_document", "crop_regions",
+  "extract_tables", "extract_profile", "generate_document", "build_agency_pack", "writing_guide", "agency_pack_info",
+  "lint_document", "convert_to_hwpx"
+]);
+const MCP_CALL_MAX_FILES = 64;
+const ROOT_TOKEN = "@@ROOT@@/";
+const REL_OK = /^(in|out)\/\d{1,3}(\/[^/\\\0]+)?$/;
+
+function rootArgs(value, root) {
+  if (typeof value === "string" && value.startsWith(ROOT_TOKEN)) {
+    const rel = value.slice(ROOT_TOKEN.length);
+    if (!REL_OK.test(rel) || rel.split("/").some((p) => p === "." || p === "..")) throw badRequest(`invalid path token: ${value}`);
+    return join(root, rel);
+  }
+  if (Array.isArray(value)) return value.map((v) => rootArgs(v, root));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rootArgs(v, root)]));
+  return value;
+}
+
+async function listFiles(dir, rel = "") {
+  const out = [];
+  for (const e of await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...(await listFiles(dir, r)));
+    else if (e.isFile()) out.push(r);
+  }
+  return out.sort();
+}
+
+app.post(
+  "/v1/mcp/call",
+  {
+    preHandler: requireAuth,
+    schema: routeSchema(
+      "MCP",
+      "Run one official kordoc-mcp tool",
+      "API 1.15.0+. Multipart: tool, args (JSON; paths as @@ROOT@@/in/<n>/<name> or @@ROOT@@/out/<n>[/<name>]), "
+        + "file parts named in/<n>/<name>. Returns {isError,content,files,root} exactly as the official tool answered."
+    )
+  },
+  async (request) => {
+    const files = [];
+    const fields = {};
+    for await (const part of request.parts({ limits: { files: MCP_CALL_MAX_FILES } })) {
+      if (part.type === "file") files.push({ name: part.fieldname, buffer: await part.toBuffer() });
+      else fields[part.fieldname] = part.value;
+    }
+    const tool = String(fields.tool || "");
+    if (!OFFICIAL_MCP_TOOLS.has(tool)) throw badRequest(`unknown tool: ${tool}`);
+    const args = jsonValue(fields.args, null);
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw badRequest("args must be a JSON object");
+    return withSlot(() =>
+      withTempWorkspace(async (root) => {
+        await mkdir(join(root, "in"));
+        await mkdir(join(root, "out"));
+        for (const f of files) {
+          if (!REL_OK.test(f.name) || !f.name.startsWith("in/") || f.name.split("/").length !== 3 || f.name.split("/").some((p) => p === "." || p === "..")) {
+            throw badRequest(`invalid file part name: ${f.name}`);
+          }
+          await mkdir(join(root, f.name, ".."), { recursive: true });
+          await writeFile(join(root, f.name), f.buffer, { flag: "wx" });
+        }
+        const resolved = rootArgs(args, root);
+        // 출력 자리(out/<n>)는 미리 만든다(공식은 output_dir 은 만들지만 output_path 의 폴더는 있어야 한다)
+        for (const v of JSON.stringify(args).match(/@@ROOT@@\/out\/\d{1,3}/g) ?? []) {
+          await mkdir(join(root, v.slice(ROOT_TOKEN.length)), { recursive: true });
+        }
+        const result = await runKordocMcpTool(root, tool, resolved);
+        const out = [];
+        let total = 0;
+        for (const rel of await listFiles(join(root, "out"))) {
+          const data = await readFile(join(root, "out", rel));
+          total += data.length;
+          if (total > MAX_FILE_MB * 1024 * 1024) {
+            const e = new Error(`result files exceed ${MAX_FILE_MB}MB`);
+            e.statusCode = 413;
+            throw e;
+          }
+          out.push({ path: `out/${rel}`, data: data.toString("base64") });
+        }
+        return { isError: !!result?.isError, content: result?.content ?? [], files: out, root };
       })
     );
   }

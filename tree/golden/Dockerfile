@@ -1,4 +1,4 @@
-ARG UV_VERSION=0.13.15
+ARG UV_VERSION=0.13.17
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uvbin
 
@@ -219,17 +219,17 @@ RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
 
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
-ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CLAUDE_CODE_VERSION=2.1.351
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
-ARG CODEX_VERSION=0.177.4
+ARG CODEX_VERSION=0.178.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
-ARG PASEO_VERSION=0.21.3
+ARG PASEO_VERSION=0.21.5
 RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
@@ -237,12 +237,12 @@ RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
 # Google Antigravity CLI
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-ARG ANTIGRAVITY_VERSION=1.5.30
-ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.30/agy_cli_linux_x64.tar.gz
-ARG ANTIGRAVITY_SHA256=716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060
+ARG ANTIGRAVITY_VERSION=1.5.32
+ARG ANTIGRAVITY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.32/agy_cli_linux_x64.tar.gz
+ARG ANTIGRAVITY_SHA256=e27ebe5049e0dd31d5d7340ac02375e15cacc892e879050343ad2446ffb35a5b
 # arm64 는 아래 두 ARG 를 쓴다. @@PFX@@-golden-rc 는 위 amd64 3개만 올리므로, rc 로 Antigravity 를 올리면 arm64 값을 직접 갱신해야 한다(안 하면 빌드의 버전 검사에서 실패한다).
-ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.30/agy_cli_linux_arm64.tar.gz
-ARG ANTIGRAVITY_SHA256_ARM64=7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192
+ARG ANTIGRAVITY_URL_ARM64=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.32/agy_cli_linux_arm64.tar.gz
+ARG ANTIGRAVITY_SHA256_ARM64=81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
     u="${ANTIGRAVITY_URL}"; s="${ANTIGRAVITY_SHA256}"; \

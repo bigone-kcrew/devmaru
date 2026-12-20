@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""@@PFX@@-member-busy — 회원 개발 컨테이너가 «작업 중» 인지 판정합니다(선택 모듈 golden-auto · docs/GOLDEN-AUTO.md). root.
+  @@PFX@@-member-busy check <컨테이너>   종료 10 = 작업 중 아님 · 그 밖 전부(0·2·예외·시간 초과) = 작업 중으로 보세요
+                                    («작업 중 아님» 을 1 같은 흔한 오류 코드와 겹치지 않게 10 으로 둡니다)
+                                    출력 한 줄: busy new-agent <이름> <나이> | busy cpu <N>s/<창> | busy no-baseline | busy error … | idle … | idle not-running
+  @@PFX@@-member-busy sample             실행 중인 dev-* 컨테이너마다 표본 하나를 남깁니다(@@PFX@@-member-busy-sample.timer, 5분마다)
+판정 입력: docker top <컨테이너> -o pid,pcpu,etime,time,comm — 프로세스 이름·CPU·나이만 봅니다(인자·환경·파일은 읽지 않습니다).
+  작업 중 = ① 에이전트 프로세스(claude·codex·agy·gemini·opencode)가 최근 15분 안에 시작됨
+           ② 최근 15분 CPU 합(Paseo 데몬·tmux·docker-init·sleep 제외)이 30 CPU초 이상 — 15~35분 전 표본과의 차이
+  작업 중 아님 = 둘 다 아님. 오래 떠 있고 CPU 를 쓰지 않는 대기 세션(Paseo 데몬 2개 포함)은 작업 중이 아닙니다. tmux 는 판정에 쓰지 않습니다.
+  판정 불가(쓸 수 있는 표본 없음·docker top 실패)는 작업 중으로 봅니다 — 강제로 다시 만들지 않는 쪽으로 틀립니다.
+표본: /var/lib/@@PFX@@/member-busy/<컨테이너>.json(root 0600, 1시간치). 모듈을 켜면 회원 갱신(@@PFX@@-member-update-all — 원클릭 포함)과 @@PFX@@-golden-auto 가 같은 판정을 씁니다.
+"""
+import sys; sys.dont_write_bytecode = True
+import json, os, re, subprocess, tempfile, time
+
+STATE = "/var/lib/@@PFX@@/member-busy"
+WINDOW = 900            # 최근 15분(결정 2)
+MAX_BASE_AGE = WINDOW + 1200     # 기준 표본은 15~35분 전 것만 씁니다(타이머 5분 간격 — 몇 번 빠져도 됨)
+KEEP = 3600
+IDLE = 10                # «작업 중 아님» 종료 코드
+try:                     # 15분에 30 CPU초 ≈ 한 코어의 3%. 회원 웹앱(gunicorn·uvicorn) 평소 사용은 1초 안팎(운영 서버 실측). 잘못된 값이면 판정하지 않음(= 작업 중)
+    CPU_SEC = int(os.environ.get("MEMBER_BUSY_CPU_SEC") or 30)
+    assert CPU_SEC > 0
+except (ValueError, AssertionError):
+    CPU_SEC = None
+AGENTS = set((os.environ.get("MEMBER_BUSY_AGENTS") or "claude codex agy gemini opencode").split())
+NO_CPU = re.compile(r"^(Paseo|tmux.*|docker-init|sleep)$")      # CPU 합에서 빼는 것(Paseo 데몬 자체·tmux·대기 프로세스)
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def secs(s):
+    """ps 시간 «[[DD-]hh:]mm:ss» → 초"""
+    d, _, rest = s.rpartition("-")
+    parts = [int(x) for x in rest.split(":")]
+    while len(parts) < 3:
+        parts.insert(0, 0)
+    return (int(d) if d else 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def top(c):
+    """{pid: (cpu초, 나이초, comm)} 또는 None(docker top 실패)"""
+    r = subprocess.run(["docker", "top", c, "-o", "pid,pcpu,etime,time,comm"], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        return None
+    out = {}
+    for ln in r.stdout.splitlines()[1:]:
+        f = ln.split(None, 4)
+        if len(f) == 5 and f[0].isdigit():
+            try:
+                out[f[0]] = (secs(f[3]), secs(f[2]), f[4].strip())
+            except ValueError:
+                continue
+    return out
+
+
+def path(c):
+    return os.path.join(STATE, c + ".json")
+
+
+def load(c):
+    try:
+        with open(path(c), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return [s for s in d if isinstance(s, dict) and isinstance(s.get("t"), (int, float)) and isinstance(s.get("p"), dict)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def save(c, samples):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE, prefix=".%s." % c)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(samples, fh)
+    os.replace(tmp, path(c))
+
+
+def record(c, procs, t):
+    s = [x for x in load(c) if t - KEEP <= x["t"] < t] + [{"t": t, "p": {k: [v[0], v[2]] for k, v in procs.items()}}]
+    save(c, s)
+    return s[:-1]
+
+
+def judge(procs, base, t):
+    """(작업 중?, 사유)"""
+    for cpu, age, comm in procs.values():
+        if comm in AGENTS and age < WINDOW:
+            return True, "new-agent %s %dm" % (comm, age // 60)
+    if not base:
+        return True, "no-baseline"
+    span = t - base["t"]
+    used = 0.0
+    for pid, (cpu, age, comm) in procs.items():
+        if NO_CPU.match(comm):
+            continue
+        b = base["p"].get(pid)
+        if b and b[1] == comm and cpu >= b[0]:
+            used += cpu - b[0]
+        elif age <= span:
+            used += cpu                                   # 기준 표본 뒤에 시작함 — 전부 이 창 안의 사용
+        else:
+            used += cpu * WINDOW / max(age, 1)            # ponytail: 기준 표본에 없던 오래된 프로세스는 평균 속도로 어림 — 창 안에서 끝난 프로세스의 CPU 는 놓칩니다
+    if used >= CPU_SEC:
+        return True, "cpu %ds/%dm" % (used, span // 60)
+    return False, "idle cpu %ds/%dm" % (used, span // 60)
+
+
+def check(c):
+    if CPU_SEC is None:
+        print("busy error config MEMBER_BUSY_CPU_SEC")
+        return 0
+    st = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", c], capture_output=True, text=True, timeout=20)
+    state = st.stdout.strip() if st.returncode == 0 else ""
+    if state in ("exited", "created", "dead"):
+        print("idle not-running")
+        return IDLE
+    if state != "running":      # inspect 실패·빈 결과·paused·restarting·알 수 없는 상태
+        print("busy error state %s" % (state[:20] or "unknown"))
+        return 0
+    t = time.time()
+    procs = top(c)
+    if procs is None:
+        print("busy error docker-top")
+        return 0
+    old = record(c, procs, t)
+    base = next((s for s in reversed(old) if WINDOW <= t - s["t"] <= MAX_BASE_AGE), None)
+    busy, why = judge(procs, base, t)
+    print(("busy " if busy else "") + why)
+    return 0 if busy else IDLE
+
+
+def sample():
+    r = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        print("docker ps 실패", file=sys.stderr)
+        return 1
+    n = 0
+    for c in r.stdout.split():
+        if c.startswith("dev-") and NAME.match(c):
+            procs = top(c)
+            if procs is not None:
+                record(c, procs, time.time())
+                n += 1
+    print("표본 %d개" % n)
+    return 0
+
+
+def main(argv):
+    if argv == ["sample"]:
+        return sample()
+    if len(argv) == 2 and argv[0] == "check" and NAME.match(argv[1]):
+        try:
+            return check(argv[1])
+        except Exception as e:      # 어떤 오류든 «작업 중»
+            print("busy error %s" % type(e).__name__)
+            return 0
+    print("사용: @@PFX@@-member-busy check <컨테이너> | sample", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

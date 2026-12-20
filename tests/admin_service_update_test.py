@@ -298,14 +298,14 @@ r = post("/service/apply", CK, csrf=T, service="n8n", confirm="n8n", code="%06d"
 r = post("/service/apply", CK, csrf=T, service="n8n", confirm="n8n", code=code_now()); chk("⑩ 계획 없이 적용 → 409(no_plan)·도구 0", r["status"] == 409 and "계획" in r["body"] and len(applied()) == n_)
 r = post("/service/plan", CK, csrf=T, service="nope"); chk("⑩ 목록에 없는 서비스 계획 → 404", r["status"] == 404 and "목록에 없는" in r["body"])
 r = post("/service/plan", CK, csrf=T, service="n8n"); T2 = csrf_of(r)
-chk("⑩ 계획 보기 → 성공 안내·계획 출력·적용 폼(서비스 이름 재입력·인증 코드)", r["status"] == 200 and "계획이 성공했습니다" in r["body"] and "적용하면:" in r["body"] and apply_forms(r["body"]) == {"n8n"} and "을 다시 입력" in r["body"] and 'name="code"' in r["body"]
+chk("⑩ 계획 보기 → 성공 안내·계획 출력·적용 폼(서비스 이름 재입력·인증 코드)", r["status"] == 200 and "계획이 성공했습니다" in r["body"] and "적용하면:" in r["body"] and apply_forms(r["body"]) == {"n8n"} and "확인 입력: «" in r["body"] and 'name="code"' in r["body"]
     and "DB 데이터는 자동으로 되돌리지 않습니다" in r["body"])
 set_backup("none"); r = post("/service/apply", CK, csrf=T2, service="n8n", confirm="n8n", code=code_now())
 chk("⑩ 백업 기록이 없으면 409(no_backup)·도구 0·계획은 유지", r["status"] == 409 and "백업" in r["body"] and len(applied()) == n_ and apply_forms(r["body"]) == {"n8n"}); set_backup("ok")
 hold(True); r = post("/service/apply", CK, csrf=T2, service="n8n", confirm="n8n", code=code_now()); loc = r["h"].get("location", "")
 chk("⑩ 적용 → /jobs/<id> 로 이동", r["status"] == 303 and re.fullmatch(r"/jobs/[A-Za-z0-9_-]{22}", loc) is not None); time.sleep(0.4)
 pg = http("GET", loc, {"Cookie": CK})
-chk("⑩ 진행 화면: 터미널 로그·«브라우저를 닫아도»·자동 갱신 표식·서비스 화면 링크·회원 이름 0", pg["status"] == 200 and "서비스 업데이트 — n8n 진행 중" in pg["body"] and "브라우저를 닫아도 작업은 계속 돕니다" in pg["body"] and 'data-job="/jobs/' in pg["body"]
+chk("⑩ 진행 화면: 터미널 로그·«브라우저를 닫아도»·자동 갱신 표식·서비스 화면 링크·회원 이름 0", pg["status"] == 200 and "서비스 업데이트 — n8n 진행 중" in pg["body"] and "브라우저를 닫아도 작업은 계속 진행됩니다" in pg["body"] and 'data-job="/jobs/' in pg["body"]
     and 'class="term"' in pg["body"] and 'href="/service"' in pg["body"] and not any(m in pg["body"] for m in MEMBERS) and ENVSEC not in pg["body"])
 gg = http("GET", "/service", {"Cookie": CK})
 chk("⑩ 진행 중에는 적용 폼 숨김·진행 안내·작업 표", not apply_forms(gg["body"]) and "서비스 업데이트가 진행 중입니다" in gg["body"] and f'href="{loc}"' in gg["body"])
@@ -316,11 +316,11 @@ chk("⑩ 완료 화면", "서비스 업데이트 — n8n 완료" in pg["body"] a
 http("GET", "/service", {"Cookie": CK}); r = post("/service/plan", CK, csrf=T2, service="n8n"); T3 = csrf_of(r)
 hold(True); put("fail", ""); r = post("/service/apply", CK, csrf=T3, service="n8n", confirm="n8n", code=code_now()); loc = r["h"].get("location", ""); hold(False); wait_job(sid, loc.rsplit("/", 1)[1]); os.remove(flag("fail"))
 pg = http("GET", loc, {"Cookie": CK})
-chk("⑩ 실패 화면: 자동 롤백 완료를 눈에 띄게·DB 덤프 복원 안내·실패한 변경 보존 위치·백업 위치", "서비스 업데이트 — n8n 실패" in pg["body"] and "자동으로 롤백했습니다" in pg["body"] and 'class="msg err"' in pg["body"] and "DB 데이터는 자동으로 되돌리지 않았습니다" in pg["body"]
+chk("⑩ 실패 화면: 자동 되돌리기 완료를 눈에 띄게·DB 덤프 복원 안내·실패한 변경 보존 위치·백업 위치", "서비스 업데이트 — n8n 실패" in pg["body"] and "자동으로 되돌렸습니다" in pg["body"] and 'class="msg err"' in pg["body"] and "DB 데이터는 자동으로 되돌리지 않았습니다" in pg["body"]
     and "pg_dumpall.sql.gz" in pg["body"] and "compose.yml.failed-" in pg["body"] and "/var/backups/tst/service-update/" in pg["body"] and not any(m in pg["body"] for m in MEMBERS) and ENVSEC not in pg["body"])
 http("GET", "/service", {"Cookie": CK}); r = post("/service/plan", CK, csrf=T3, service="n8n"); T4 = csrf_of(r)
 hold(True); put("fail", ""); put("rollback.bad", ""); r = post("/service/apply", CK, csrf=T4, service="n8n", confirm="n8n", code=code_now()); loc = r["h"].get("location", ""); hold(False); wait_job(sid, loc.rsplit("/", 1)[1]); os.remove(flag("fail")); os.remove(flag("rollback.bad"))
-pg = http("GET", loc, {"Cookie": CK}); chk("⑩ 롤백 후에도 올라오지 않으면 별도 경고", "롤백 후에도 서비스가 올라오지 않았습니다" in pg["body"] and "지금 서버에서 확인하세요" in pg["body"])
+pg = http("GET", loc, {"Cookie": CK}); chk("⑩ 되돌린 뒤에도 올라오지 않으면 별도 경고", "되돌린 뒤에도 서비스가 올라오지 않았습니다" in pg["body"] and "지금 서버에서 확인하세요" in pg["body"])
 # 킷 확인
 n_k = len(lines(KITLOG)); r = post("/service/kit", CK, csrf=T4)
 chk("⑩ 킷 업데이트 확인: 현재·최신·변경 내역·적용은 서버에서", r["status"] == 200 and "새 버전이 있습니다" in r["body"] and "1.7.0" in r["body"] and "1.8.0" in r["body"] and "## 1.8.0" in r["body"] and "sudo tst-update" in r["body"] and not any(m in r["body"] for m in MEMBERS)

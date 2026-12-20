@@ -1,0 +1,16 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 대기 회원 컨테이너 갱신 재시도·이미지 정리(@@PFX@@-golden-auto members)
+After=docker.service
+OnFailure=@@PFX@@-golden-auto-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-golden-auto members
+Environment=HOME=/root
+UMask=0022
+Nice=10
+# 03:10 시작 + 2시간 = 05:10 — 하드 스톱 04:25 와 «지금 회원 마치기» 보다 늦게. SIGTERM 은 컨트롤러에만(mixed)
+TimeoutStartSec=2h
+SuccessExitStatus=3
+KillMode=mixed
+TimeoutStopSec=20min

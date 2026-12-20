@@ -7,7 +7,7 @@ sudo <접두어>-service-update                      # 대상 서비스 이름 �
 sudo <접두어>-service-update kordoc               # = --plan: 무엇을 할지만 보여 줌(기본, 아무것도 바꾸지 않음)
 sudo <접두어>-service-update --all --check        # 실행 중인 이미지와 compose 가 가리키는 이미지가 다른지·헬스만 점검(읽기 전용)
 sudo <접두어>-service-update kordoc --apply       # 실제 갱신
-sudo <접두어>-service-update --all --apply        # 모듈 순서대로 하나씩, 첫 실패(롤백 완료)에서 멈춤
+sudo <접두어>-service-update --all --apply        # 모듈 순서대로 하나씩, 첫 실패(되돌리기 완료)에서 멈춤
 ```
 
 ## 대상
@@ -25,11 +25,11 @@ sudo <접두어>-service-update --all --apply        # 모듈 순서대로 하�
 갱신할 내용(새 이미지 태그)은 보통 `<접두어>-update` 로 새 킷을 받은 뒤 compose.yml 에 반영되어 있거나, 관리자가 compose.yml 의 태그를 직접 고친 것입니다. 같은 태그의 새 빌드(재빌드·`:latest` 류)도 받습니다.
 
 ## 한계
-- **롤백은 compose 설정과 이미지만 되돌립니다.** 성공(5/5)할 때마다 compose 디렉터리를 `/var/backups/<접두어>/service-update/last-good/<서비스>.tar` 로 저장해 두고, 올린 뒤 헬스가 실패하면 그것으로 compose 를 복원한 다음 실행 중이던 이미지로 다시 올립니다(compose 의 image 줄이 롤백 전 실행 이미지와 다르면 그 줄도 되돌려 씁니다). 그래서 관리자가 compose.yml 의 이미지 태그나 healthcheck 를 바꿔 올린 뒤 헬스가 실패해도 이전 상태로 돌아갑니다. 실패한 변경은 `compose.yml.failed-<시각>` 으로 남겨 두니 원인을 확인하세요.
+- **자동 되돌리기는 compose 설정과 이미지만 되돌립니다.** 성공(5/5)할 때마다 compose 디렉터리를 `/var/backups/<접두어>/service-update/last-good/<서비스>.tar` 로 저장해 두고, 올린 뒤 헬스가 실패하면 그것으로 compose 를 복원한 다음 실행 중이던 이미지로 다시 올립니다(compose 의 image 줄이 되돌리기 전 실행 이미지와 다르면 그 줄도 되돌려 씁니다). 그래서 관리자가 compose.yml 의 이미지 태그나 healthcheck 를 바꿔 올린 뒤 헬스가 실패해도 이전 상태로 돌아갑니다. 실패한 변경은 `compose.yml.failed-<시각>` 으로 남겨 두니 원인을 확인하세요.
   - **last-good 이 없는 첫 실행**(이 서비스를 이 도구로 한 번도 성공시키지 않은 경우)에는 compose 의 이미지 줄만 되돌립니다. healthcheck·포트 같은 다른 변경은 되돌리지 못하니 `failed-` 파일과 백업의 `compose-dir.tar` 로 직접 확인하세요.
   - 되돌리는 대상은 서비스의 대표 컨테이너(`modules.list` 의 컨테이너) 이미지 하나입니다. compose 가 변수(`${...}`)로 이미지를 적은 경우 줄을 찾지 못해 안내만 하고 되돌리지 못합니다.
   - env 파일(`config/env/<서비스>.env`)은 되돌리지 않습니다(백업에만 있음).
-- **DB 데이터와 서비스 데이터 디렉터리는 자동으로 되돌리지 않습니다**(되돌리면 롤백 사이의 쓰기가 사라질 수 있음). 실패 메시지에 복원 명령이 나옵니다: `zcat <백업>/pg_dumpall.sql.gz | docker exec -i postgres psql -U postgres`.
+- **DB 데이터와 서비스 데이터 디렉터리는 자동으로 되돌리지 않습니다**(되돌리면 그사이의 쓰기가 사라질 수 있음). 실패 메시지에 복원 명령이 나옵니다: `zcat <백업>/pg_dumpall.sql.gz | docker exec -i postgres psql -U postgres`.
 - uptime-kuma·n8n 의 데이터 tar 는 서비스가 켜진 채로 만들어 SQLite 가 일관되지 않을 수 있습니다. 중요한 시점이면 서비스를 멈추고 따로 백업하세요.
 - 헬스는 `modules.list` 의 대표 컨테이너 하나만 봅니다(예: crawl4ai 의 게이트웨이 컨테이너는 따로 확인).
 - `--all` 중 앞 서비스가 성공한 뒤 뒤 서비스가 실패하면 앞 서비스는 새 버전으로 남습니다.

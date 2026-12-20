@@ -298,7 +298,7 @@ chk("⑫ 승격 폼 한 줄 배치(form.row · .line 안에 버전 입력+계획
 chk("⑫ 탭 노출: «서버» 그룹 아래 Golden 탭(현재 화면 강조)", 'href="/golden">서버</a>' in http("GET", "/members", {"Cookie": CK})["body"] and '<a href="/golden" aria-current="page">Golden</a>' in g["body"] and g["status"] == 200)
 chk("⑫ 현황: 포인터·업스트림 행·새것/★major 배지·디스크", g["status"] == 200 and "tst-dev:0.9.0" in g["body"] and "2.2.0" in g["body"] and "★major" in g["body"] and "새것" in g["body"] and "여유" in g["body"])
 chk("⑫ 회원 이름·XSS 0", not any(m in g["body"] for m in MEMBERS) and "<script>alert(1)" not in g["body"] and "&lt;b&gt;" not in g["body"])
-chk("⑫ 한가할 때: RC·계획·갱신 폼 보임·«브라우저를 닫아도» 안내(RC 폼)", {"rc", "plan", "update"} <= forms(g["body"]) and "브라우저를 닫아도 계속 돕니다" in g["body"] and "작업 중인 회원이" not in g["body"])
+chk("⑫ 한가할 때: RC·계획·갱신 폼 보임·«브라우저를 닫아도» 안내(RC 폼)", {"rc", "plan", "update"} <= forms(g["body"]) and "브라우저를 닫아도 계속 진행됩니다" in g["body"] and "작업 중인 회원이" not in g["body"])
 chk("⑫ 갱신: READY 집계(회원 2·갱신 필요 1)·인증 코드 칸·확인 문구", "READY" in g["body"] and "회원 2" in g["body"] and "갱신 필요 1" in g["body"] and 'name="code"' in g["body"] and 'name="confirm"' in g["body"])
 chk("⑫ 인라인 스크립트·핸들러·style 없음", not re.search(r"<script(?![^>]*\bsrc=)", g["body"]) and not re.search(r"\son[a-z]+=", g["body"]) and " style=" not in g["body"])
 # 권한·CSRF
@@ -314,12 +314,12 @@ r = post("/golden/rc", CK, csrf=T, version="0.9.7", code="12345"); chk("⑫ 코�
 r = post("/golden/rc", CK, csrf=T, version="0.9.7", code="%06d" % ((int(C.totp_code(SECRET, time.time())) + 1) % 10**6)); chk("⑫ 코드가 틀리면 401·RC 미실행", r["status"] == 401 and len(lines(RUNLOG)) == n_)
 # 승격 흐름
 r = post("/golden/plan", CK, csrf=T, version="0.9.1"); T2 = csrf_of(r)
-chk("⑫ 계획 보기 → 성공 안내·계획 출력·승격 폼(버전 재입력)", r["status"] == 200 and "승격 계획이 성공했습니다" in r["body"] and "PLAN only" in r["body"] and "promote" in forms(r["body"]) and "을 다시 입력" in r["body"])
+chk("⑫ 계획 보기 → 성공 안내·계획 출력·승격 폼(버전 재입력)", r["status"] == 200 and "승격 계획이 성공했습니다" in r["body"] and "PLAN only" in r["body"] and "promote" in forms(r["body"]) and "확인 입력: «" in r["body"])
 r = post("/golden/promote", CK, csrf=T2, version="0.9.2", confirm="0.9.2", code=code_now()); chk("⑫ 계획 없는 버전 승격 → 409(no_plan)·도구 0", r["status"] == 409 and "계획" in r["body"] and len(lines(RUNLOG)) == n_)
 hold(True); r = post("/golden/promote", CK, csrf=T2, version="0.9.1", confirm="0.9.1", code=code_now()); loc = r["h"].get("location", "")
 chk("⑫ 승격 → /jobs/<id> 로 이동", r["status"] == 303 and re.fullmatch(r"/jobs/[A-Za-z0-9_-]{22}", loc) is not None); time.sleep(0.4)
 pg = http("GET", loc, {"Cookie": CK})
-chk("⑫ 진행 화면: 터미널 로그·«브라우저를 닫아도»·자동 갱신 표식·Golden 로 돌아가는 링크", pg["status"] == 200 and "Golden 승격 진행 중" in pg["body"] and "브라우저를 닫아도 작업은 계속 돕니다" in pg["body"] and 'data-job="/jobs/' in pg["body"]
+chk("⑫ 진행 화면: 터미널 로그·«브라우저를 닫아도»·자동 갱신 표식·Golden 로 돌아가는 링크", pg["status"] == 200 and "Golden 승격 진행 중" in pg["body"] and "브라우저를 닫아도 작업은 계속 진행됩니다" in pg["body"] and 'data-job="/jobs/' in pg["body"]
     and 'class="term"' in pg["body"] and 'href="/golden"' in pg["body"] and not any(m in pg["body"] for m in MEMBERS))
 gg = http("GET", "/golden", {"Cookie": CK})
 chk("⑫ 진행 중에는 변경 폼 모두 숨김·진행 안내·작업 표", forms(gg["body"]) == set() and "작업이 진행 중입니다" in gg["body"] and f'href="{loc}"' in gg["body"])

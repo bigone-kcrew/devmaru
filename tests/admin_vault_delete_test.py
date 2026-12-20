@@ -215,7 +215,7 @@ chk("⑩ 웹: vault= (빈 값) 위조 → 400·step-up 호출 없음", rr["statu
 # vault 도구 미신뢰 → 고정 문구 400(코드 미소비는 도우미 단계: 코드 소비 전 거부)
 os.rename(VA, VA + ".off")
 rr = post("/member/dave/delete-final", CK, csrf=td, code=code_now(), archive=ARCH_DAVE, confirm="dave", vault="1")
-chk("⑩ 웹: vault 도구 못 믿음 → 고정 문구·삭제 도구 0", rr["status"] in (400, 409) and "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 보관으로 남기고 삭제할 수 있습니다" in rr["body"] and len(calls()) == n_)
+chk("⑩ 웹: vault 도구 못 믿음 → 고정 문구·삭제 도구 0", rr["status"] in (400, 409) and "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 vault 는 보관 상태로 두고 회원만 삭제할 수 있습니다" in rr["body"] and len(calls()) == n_)
 os.rename(VA + ".off", VA)
 # 정상: 체크 → job → 완료 화면
 su_before = su_n()
@@ -224,11 +224,11 @@ chk("⑩ 웹: vault=1 정상 → job 이동", rr["status"] == 303 and loc.starts
 chk("⑩ 웹: 완료 화면에 «함께 영구 삭제» 안내·회원 상세 링크 없음", "최종 삭제 완료" in pg["body"] and "vault 도 함께 영구 삭제했습니다" in pg["body"] and 'href="/member/dave"' not in pg["body"] and calls()[-1] == "va purge dave --yes")
 clear()
 # purge 실패 화면: rc 별 고정 문구 + 서버 명령, 도구 출력(비밀 경로)은 화면에 없음
-FIX = {1: "vault 도구가 비우기를 거부했거나 중간에 실패했습니다", 2: "서버 도구가 purge 를 지원하지 않습니다", 75: "정비 작업이나 다른 작업이 실행 중이라 vault 영구 삭제를 시작하지 못했습니다"}
+FIX = {1: "vault 도구가 영구 삭제를 거부했거나 중간에 실패했습니다", 2: "서버 도구가 purge 를 지원하지 않습니다", 75: "정비 작업이나 다른 작업이 실행 중이라 vault 영구 삭제를 시작하지 못했습니다"}
 for rc, why in FIX.items():
     put("vrc", str(rc)); rr = post("/member/dave/delete-final", CK, csrf=td, code=code_now(), archive=ARCH_DAVE, confirm="dave", vault="1"); loc = rr["h"]["location"]; wait_job(sid, loc.rsplit("/", 1)[1]); pg = http("GET", loc, {"Cookie": CK})
-    chk("⑩ 웹: purge rc=%d 화면 — «회원 삭제는 끝났습니다. vault 는 보관(retired) 상태로 남았습니다» + 고정 사유 + 서버 명령" % rc,
-        "회원 삭제는 끝났습니다. vault 는 보관(retired) 상태로 남았습니다" in pg["body"] and why in pg["body"] and "sudo tst-vault-admin purge dave --plan" in pg["body"] and "sudo tst-vault-admin purge dave --yes" in pg["body"])
+    chk("⑩ 웹: purge rc=%d 화면 — «회원 삭제는 끝났습니다. vault 는 보관 상태(retired)로 남았습니다» + 고정 사유 + 서버 명령" % rc,
+        "회원 삭제는 끝났습니다. vault 는 보관 상태(retired)로 남았습니다" in pg["body"] and why in pg["body"] and "sudo tst-vault-admin purge dave --plan" in pg["body"] and "sudo tst-vault-admin purge dave --yes" in pg["body"])
     clear()
 os.remove(flag("vrc"))
 # vault 체크 없이 → 평소 화면(이 문구 없음)

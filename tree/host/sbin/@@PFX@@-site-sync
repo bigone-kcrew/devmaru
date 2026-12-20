@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """@@PFX@@-site-sync (root, v3 최종) — @@PFX@@-site-sync.timer 가 1분마다 부른다. 사본을 만들지 않는다(tar·해시 없음).
-/etc/caddy/sites.d/<멤버>.caddy 블록이 있는 모든 멤버의 workspace/<프로젝트>/publish 와 공용 /shared/workspaces/<프로젝트>/publish 를 «발견·검사»하고(stat 만),
-바뀐 것이 있을 때만 해당 샌드박스 유닛(@@PFX@@-publish@<멤버>.service · @@PFX@@-publish-shared.service)의 bind mount 목록(drop-in)을 다시 쓰고 재시작한다.
+/etc/caddy/sites.d/<회원>.caddy 블록이 있는 모든 회원의 workspace/<프로젝트>/publish 와 공용 /shared/workspaces/<프로젝트>/publish 를 «발견·검사»하고(stat 만),
+바뀐 것이 있을 때만 해당 샌드박스 유닛(@@PFX@@-publish@<회원>.service · @@PFX@@-publish-shared.service)의 bind mount 목록(drop-in)을 다시 쓰고 재시작한다.
  - 공용: /etc/@@PFX@@/site-v3.shared 파일이 있을 때만(@@PFX@@-site-caddy shared on|off). 공용 매처는 `@@PFX@@-site-caddy shared-matchers` 가 만든다
  - publish 가 링크이거나 폴더가 아니면 공개하지 않는다(systemd 는 bind 원본의 링크를 따라가므로 여기서 거른다)
  - 폴더가 «잠깐 없어진» 것은 MISSING_RUNS 번 연속일 때만 내린다. publish 의 inode 가 바뀌면(지우고 다시 만듦) 곧바로 재시작한다
@@ -42,8 +42,8 @@ def log(*a):
 
 # ---- 발견 --------------------------------------------------------------------------------------
 def managed_members():
-    """관리 대상 멤버 = sites.d 에 <멤버>.caddy 블록이 있는 멤버(@@PFX@@-site-caddy add 로 생김, remove 로 사라짐).
-    AI_SITE_ALSO(쉼표 목록)의 멤버도 이번 회차에 포함한다 — add 가 블록을 만들기 «전에» 포트를 받으려고 부른다(블록이 있어야 관리하므로 그대로면 신규 멤버는 포트를 못 받는다)."""
+    """관리 대상 회원 = sites.d 에 <회원>.caddy 블록이 있는 회원(@@PFX@@-site-caddy add 로 생김, remove 로 사라짐).
+    AI_SITE_ALSO(쉼표 목록)의 회원도 이번 회차에 포함한다 — add 가 블록을 만들기 «전에» 포트를 받으려고 부른다(블록이 있어야 관리하므로 그대로면 신규 회원은 포트를 못 받는다)."""
     try:
         names = os.listdir(SITES)
     except OSError:
@@ -68,7 +68,7 @@ def _publish_dir(proj_dir):
 
 
 def discover_member(m):
-    """멤버의 공개 대상. 반환: (accepted[(프로젝트, publish 경로, inode)], rejects[(프로젝트, 사유)]) · workspace 를 못 읽으면 None."""
+    """회원의 공개 대상. 반환: (accepted[(프로젝트, publish 경로, inode)], rejects[(프로젝트, 사유)]) · workspace 를 못 읽으면 None."""
     w = os.path.join(USERS, m, 'workspace')
     try:
         names = sorted(os.listdir(w))
@@ -97,7 +97,7 @@ def discover_member(m):
             continue
         acc.append((p, d, ino))
     for p, d, ino in acc[MAX_PROJECTS:]:
-        rej.append((p, f'공개 프로젝트는 멤버당 최대 {MAX_PROJECTS}개'))
+        rej.append((p, f'공개 프로젝트는 회원당 최대 {MAX_PROJECTS}개'))
     return acc[:MAX_PROJECTS], rej
 
 
@@ -153,7 +153,7 @@ def discover_shared(members):
         except (KeyError, OSError):
             owner = None
         if owner not in members:
-            rej.append((p, '프로젝트 폴더 소유자가 현재 멤버가 아님'))
+            rej.append((p, '프로젝트 폴더 소유자가 현재 회원이 아님'))
             continue
         acc.append((p, d, ino, owner))
     for x in acc[MAX_SHARED:]:
@@ -163,7 +163,7 @@ def discover_shared(members):
 
 # ---- 판단 ---------------------------------------------------------------------------------------
 def alloc_port(ports, m):
-    """멤버별 고정 포트(한 번 받으면 계속 같다)."""
+    """회원별 고정 포트(한 번 받으면 계속 같다)."""
     if m in ports:
         return ports[m]
     used = set(ports.values())
@@ -297,7 +297,7 @@ def is_running(unit):
 
 
 def note_member(m, text):
-    """멤버에게 .site 상태 안내를 쓴다(NOTE 명령 = @@PFX@@-site-note). 성공하면 True — 못 쓰면 다음 분에 다시 시도한다."""
+    """회원에게 .site 상태 안내를 쓴다(NOTE 명령 = @@PFX@@-site-note). 성공하면 True — 못 쓰면 다음 분에 다시 시도한다."""
     if not NOTE:
         return False
     try:

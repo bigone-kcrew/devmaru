@@ -8,6 +8,70 @@
 
 ---
 
+## 1.16.0 — 2026-12-20 — Kordoc 4.25.106 / API 1.15.0 · 관리형 MCP 0.6.0(공식 kordoc-mcp 와 같은 응답) · Golden 1.4.1 · Golden 자동 업데이트(선택 모듈) · 용어 통일
+
+> 1.15.1 은 따로 내지 않고 이 버전에 합쳤습니다(용어 통일·윤문·릴리스 절차 강화).
+>
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.0 → 1.4.1, 회원 컨테이너 재생성 필요). `update` 는 Kordoc 이미지 재빌드·재시작(40 단계 `compose up -d --build`)과 Golden 새 이미지 빌드(60 단계, 수십 분·인터넷 필요)를 함께 합니다. **회원에게는 «Agent 세션을 다시 시작하세요»** 라고 안내하세요(열려 있던 세션은 옛 Kordoc 도구 목록을 들고 있습니다).
+
+### ✨ 바뀐 것 — Kordoc 서비스 4.25.73 / API 1.14.0 → 4.25.106 / API 1.15.0
+- 이미지 태그 `kordoc:4.25.106-api1.15.0-20261219r1`. 빌드 입력(`Dockerfile`·`package.json`·`package-lock.json`·`src/server.mjs`·`inspect-kordoc.mjs`)은 원본 운영에서 2026-12-19 교체에 쓴 것과 같습니다(운영 이미지 안 파일과 sha256 대조 — 차이는 접두어·브랜드 치환과 내부 환경 이름이 든 주석 한 줄뿐). 의존성 lock 은 `kordoc` 한 항목만 바뀝니다. Dockerfile 은 그대로입니다.
+- kordoc 4.25.74~4.25.106(33개 릴리스): 악성 입력 대비 보안·자원 수정(HWP 저장 worker, PDF·PPTX·DOCX·XLS 의 압축 폭탄·제곱 비용 등), `.ppt` 읽기, 가리기 `keep`, 양식 명단 일괄 채우기, 쪽 번호 계산 개선 등. **기본 출력이 바뀌는 수정이 많습니다**(쪽 번호·PDF 줄·표·XLSX 숫자 표기) — 같은 문서를 다시 변환하면 결과가 이전과 다를 수 있습니다.
+- **API 1.15.0**: 새 경로 `/v1/mcp/call` 하나를 더했습니다(공식 kordoc-mcp 도구 23개 가운데 하나를 격리된 작업 폴더·오프라인으로 실행하고 결과를 그대로 돌려줌, `/health` 지원 기능 `mcp.call`). **기존 REST 경로의 요청·응답 형식은 그대로**입니다(엔진 차이로 내용은 달라질 수 있음).
+
+### ✨ 바뀐 것 — 관리형 MCP(`managed-mcp/kordoc`) 0.5.0 → 0.6.0
+- 원본 운영본 그대로(운영 `server.mjs` 와 sha256 대조, 접두어·브랜드 치환만 다름). 공식 도구 23개를 중앙 래퍼 `/v1/mcp/call` 로 돌려 **도구 정의·안내(instructions)·응답 글이 공식 kordoc-mcp 와 같습니다**. `health`·`validate_hwpx` 는 종전처럼 헬퍼(`kordoc-api`)를 씁니다(도구 25개, 이름 그대로).
+- 설치 렌더러가 래퍼↔MCP 사이의 경로 표식 `@@ROOT@@` 를 치환하지 않게 했습니다(`lib/devmaru_render.py` 의 `KEEP` — 이 표식이 설치 토큰으로 오인되면 배포 단계 20 이 «미해결 토큰» 으로 멈춥니다).
+
+### ✨ 바뀐 것 — Golden 이미지 1.4.0 → 1.4.1(원본 운영 Golden 0.6.8 핀 동기화)
+| 도구 | 1.4.0 | 1.4.1 |
+|---|---|---|
+| Claude Code | 2.1.346 | 2.1.351 |
+| Codex | 0.177.4 | 0.178.0 |
+| Paseo | 0.21.3 | 0.21.5 |
+| Antigravity(`agy`) | 1.5.30 | 1.5.32 |
+| uv | 0.13.15 | 0.13.17 |
+
+- Claude Code·Codex·Paseo 는 npm 버전, uv 는 이미지 태그 핀이고(빌드가 설치 버전을 검사), Antigravity 의 x86_64 sha256·URL 은 원본 운영 Dockerfile 값 그대로이며 GitHub 릴리스 digest 와 같은지 다시 확인했습니다. Antigravity arm64 값은 같은 릴리스의 digest(`agy_cli_linux_arm64.tar.gz`)입니다. 원본 운영에서 보류한 항목(agent-browser·glab·gh 새 버전)은 킷도 올리지 않았습니다. Core 스킬 목록·개수는 바뀌지 않았습니다.
+- 평가한 Paseo(`releases/mins.conf.seed` 의 `PASEO_EVALUATED`)를 0.21.5 로 올렸습니다(원본 운영에서 2026-12-17 평가 통과). **설치 단계 60 은 기존 서버의 `releases/mins.conf` 에서 `PASEO_EVALUATED` 가 seed 보다 낮을 때만 그 한 줄을 seed 값으로 올립니다**(운영자가 더 높게 고친 값·다른 줄은 그대로). 이렇게 하지 않으면 회차 검사(`releases/1.4.1.checks`)의 «Paseo = 평가한 버전» 이 기존 서버에서 실패합니다.
+- 회차 검사 `releases/1.4.1.checks`(항목은 1.4.0 과 같음).
+- Core 스킬 `kordoc` 의 `references/parse-options.md` 정정: `--ocr-lines` 는 헬퍼(`kordoc-api`) 전용이고 MCP 도구에는 `ocr_lines` 가 없습니다(옛 표기 «MCP: parse_document only, ocr_lines …» 를 고침).
+
+### ➕ 추가 — 선택 모듈 `golden-auto`(Golden 자동 업데이트, 기본 꺼짐)
+- **Golden 자동 업데이트(선택 모듈 `golden-auto`, 기본 꺼짐)**: 매주 일요일 01:10 무인 흐름(후보 계산 → RC·승격 → 회원 갱신 → 점검 → 옛 이미지 정리), 하드 스톱 04:25. 게시 72시간 지난 AUTO 패치·마이너만 채택(★major·손 핀·평가 전 Paseo 는 건너뜀), RC·selftest·canary·승격 FAIL 은 회차 중단. 작업 중인 회원은 다시 만들지 않고 매일 03:10 재시도(7일 넘으면 주의). 알림은 `apps/config.json` 웹훅 + `golden-auto.conf` 의 메일(없으면 로그만), 월요일 하트비트. 사이트별 조건은 `guards.d`(GA_PHASE=start|rc|members)·`veto.d`. 설명: [docs/GOLDEN-AUTO.md](docs/GOLDEN-AUTO.md).
+  - **모듈을 켜도 자동 실행 타이머(주간·매일·하트비트)는 관리자가 직접 켭니다**(`systemctl enable --now <접두어>-golden-auto.timer <접두어>-golden-auto-members.timer <접두어>-golden-auto-heartbeat.timer`). 설치 단계 61 은 설정·폴더와 «작업 중 판정 표본» 타이머(`<접두어>-member-busy-sample.timer`, 5분마다)만 켭니다. 모듈을 끄고 설치기를 다시 돌리면 타이머 4개를 끕니다(설정·상태는 남김). `golden` 모듈이 필요합니다.
+  - 메모리 기준(`MEM_START_GIB`·`MEM_ABORT_GIB`)은 기본 0(보지 않음)입니다.
+  - 새 도구 `<접두어>-golden-auto`(run·members·heartbeat·status·onfailure) · `<접두어>-member-busy`(check·sample), 유닛 9개, 설치 단계 `61-golden-auto.sh`.
+  - `golden update-all --pin-file · --no-members`, `member-update-all --skip-busy --deadline`, `notify-mail notice --subject` 추가(옵션을 주지 않으면 예전과 같음).
+
+### 🎨 용어 통일·윤문(동작 변경 없음)
+- **용어 통일·윤문(동작 변경 없음)**: 새 용어 사전 [`docs/TERMS.md`](docs/TERMS.md)(개념마다 표준어 하나, 쓰지 않는 말, 상태 칩 표, 문장 규칙)을 웹 관리 화면·명령 출력·설치 화면·문서에 적용했습니다.
+  - 바뀐 말: 사이트·앱·공용 «공개 끄기/공용 끄기» → **공개 중단**, «일시정지/일시 정지» → **정지**, vault «비우기» → **영구 삭제**, 회원 삭제의 «7일 보관·보관 기한» → **유예 기간**, 회원 DB 의 «보관» → **잠금**(잠금 표시), 비밀·암호문의 «보관» → **저장**(«서버에 저장됨»), «롤백»(설명 문장) → **되돌리기**, «멤버» → **회원**, «운영자»(사람) → **관리자**, 확인 칸 라벨 → «확인 입력: «값»»(틀리면 «확인 입력이 맞지 않습니다(입력할 값: «…»)»), «점검 새로고침» → «점검 다시 실행», «브라우저를 닫아도 계속 돕니다» → «…계속 진행됩니다», 한다체로 끝나던 명령 메시지 → 합쇼체.
+  - 새 시험 `tests/terms_lint_test.py`: TERMS.md 의 «금지 표현» 블록을 읽어 화면·명령 출력·설치 화면·문서에 다시 들어오면 실패합니다(주석·docstring·CHANGELOG·회원용 포털·Golden 안 문서 제외, 바꾸면 안 되는 출력 줄은 허용 목록).
+  - **바꾸지 않은 것**: 명령 이름·옵션(`rollback` 등), JSON 키, 종료 코드, 확인 입력 값(«서버 전체 제한»·«회원 갱신»·«보관 줄이기»·ID), 다른 도구가 찾는 출력 줄(방화벽 «롤백 대기 중/롤백 타이머 없음», service-update «롤백 완료/롤백 후에도 올라오지 않음/롤백합니다», member-db-setup «보관 중인 role»·«멤버는 컨테이너에서»), 웹 오류 코드와 짝인 문구, 생성되는 설정 파일 주석 일부, 도구 머리 주석을 그대로 보여 주는 도움말, 회원용 포털 안내(`tree/portal`)·Golden 이미지 안 문서(`tree/golden`).
+  - README 화면 2장(`admin-overview.png`·`admin-delete-vault.png`)을 가짜 데이터로 다시 찍었습니다(배지 «정지», «유예 기간», «확인 입력: «dave»»).
+  - 시험 문구 단언 변경(구조 단언 — form action·필드 이름·csrf·step-up·종료 코드 — 은 그대로): admin_golden·admin_service_update·admin_geo_server_web·admin_vault_delete·admin_lifecycle·admin_member_ops·admin_status_publish_db·admin_ssh_port.
+
+### 🛠 릴리스 도구
+- 공개 스크립트(`publish-github.sh`·`dev/publish-github.sh`): 푸시 전에 트리 완전성과 CI 와 같은 점검(check-release·run-all --fast·bash-n·pyast)을 돌려 실패하면 푸시하지 않고, 푸시 뒤에는 CI 결과를 기다려 실패를 알립니다(`--skip-tree-test`·`--no-ci-wait`). 절차는 `docs/RELEASING.md` 3-1.
+
+### ⚠ 호환 영향
+- **Kordoc MCP 도구의 응답 형식이 바뀝니다(관리형 MCP 0.6.0).** 응답이 JSON(`{success, markdown, blocks, …}`)에서 공식 kordoc-mcp 의 한국어 글(`[포맷: … | 페이지: N]` + 문서 구조·경고 + 본문)로 바뀝니다. 응답마다 **200,000자 상한**이 있고 넘으면 절단 안내와 함께 `char_offset` 등으로 **이어 받기**를 합니다(0.5.0 은 상한이 없어 큰 문서가 통째로 대화에 들어갔습니다). 공식에 없던 확장 인자 13종(`ocr_lines`·`images`·`password_file`·`pages`·`image_format` 등)은 MCP 에서 사라졌습니다 — 필요하면 헬퍼 `kordoc-api` 를 쓰세요(헬퍼·REST 는 그대로). `parse_pages` 의 `ocr: "force"` 는 거절됩니다. 새 인자(`char_offset`·`chunk_offset`·`reflow_pages`·`row_pages`·`keep`·`rows_file` 등)를 쓸 수 있습니다.
+- **회원 안내: Agent 세션 다시 시작.** 이미 열린 세션은 옛 도구 목록을 들고 있어, 세션(또는 MCP)을 다시 띄워야 새 도구 정의가 보입니다.
+- **업데이트 중 잠깐 Kordoc MCP 공식 도구가 실패할 수 있습니다.** MCP 0.6.0 은 배포 단계(20)에서 놓이고 API 1.15.0 은 서비스 단계(40)의 재빌드가 끝나야 뜨므로, 그 사이(이미지 빌드 시간)에는 공식 도구가 HTTP 404 로 실패합니다. 업데이트가 끝나면 풀립니다. 40 단계가 실패하면 MCP 만 새 판이 되어 공식 도구가 계속 실패하니, 단계 40 을 고친 뒤 다시 실행하세요.
+- **Kordoc 변환 결과가 이전과 다를 수 있습니다**(쪽 번호·PDF 줄·표·XLSX 숫자 표기 — 위 엔진 변경). 결과를 저장해 비교하는 쪽은 확인하세요.
+- **회원 DB 알림 제목(표시 문구)**: `db-policy` 의 회원 DB 알림 제목 5개가 바뀌었습니다 — `[멤버 DB 보관 시작]` → `[회원 DB 잠금]`, `[멤버 DB 삭제]`·`[멤버 DB 삭제 임박]`·`[멤버 DB 정리 실패]`·`[멤버 DB 덤프 삭제]` → `[회원 DB …]`(«멤버» → «회원»). 이 제목으로 메일·채팅 필터를 거는 곳은 새 제목으로 고치세요. 앱 알림(`app-sync`)은 제목 그대로이고 본문의 «멤버» 만 «회원» 으로 바뀌었습니다. 그 밖의 알림 제목·기계가 읽는 출력은 바뀌지 않았습니다.
+- Golden 1.4.1 새 이미지 빌드(수십 분)와 회원 컨테이너 재생성(`member-update-all`)이 필요합니다. `golden` 모듈을 뺀 설치는 해당 없음.
+- **`golden-auto` 모듈을 켜면** `member-update-all`(웹·CLI 원클릭 `golden update-all` 포함, 수동 실행도)의 «작업 중» 판정이 tmux 대신 `<접두어>-member-busy`(최근 15분 CPU·새 에이전트 프로세스)로 바뀝니다 — 도구 없음·오류·상태 모름은 «작업 중» 으로 보고 다시 만들지 않습니다. 회원 갱신 표의 머리 글자가 `BUSY` 입니다. 표본 타이머가 꺼지면 모든 회원이 «작업 중» 으로 보여 갱신이 미뤄집니다. 모듈을 켜지 않은 서버는 예전과 같습니다(tmux 판정·멈춘 컨테이너 재생성).
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 전체 시험 `run-all` 통과 **97** / 실패 0 / 건너뜀 2(1.15.0: 91 — 새 시험 6개), `check-release.sh` 통과, `ci-lint` bash-n 292·pyast 104 오류 0. 새 시험: `kordoc_sync_116_test.sh`(13 — 버전 표기 일치·렌더가 `@@ROOT@@` 를 남김·두 server.mjs `node --check`, 렌더러 수정 전 사본으로는 4개 실패) · `golden_mins_raise_test.sh`(8 — 단계 60 수정 전 사본으로는 5개 실패) · `golden_auto_test.py`(127) · `golden_auto_kit_test.sh`(40) · `terms_lint_test.py`.
+- ✅ Kordoc 래퍼 1.15.0 + thin MCP 0.6.0 로컬 시험(킷 트리를 접두어 `devmaru` 로 렌더한 파일로, 실제 래퍼를 띄우고 kordoc 4.25.106 공식 MCP 와 23개 도구 골든 대조·200,000자 절단·이어 받기 포함) **119 / 0**.
+- ✅ 원본 운영과 대조(읽기 전용): 운영 Kordoc 이미지 안 `src/server.mjs`·`package.json`·`package-lock.json` 과 킷 빌드 입력의 원본이 sha256 같음, 운영 thin MCP `server.mjs` sha256 같음, 운영 Golden Dockerfile 0.6.7→0.6.8 차이가 위 5개 ARG(Antigravity URL·sha256 포함)뿐임을 확인
+- ❌ **확인 못 한 것**: `golden-auto` 의 **새 설치 VM 시험·실서버 시험**(타이머 실제 발화·실제 RC·승격·회원 갱신) · 유휴 회원의 Paseo 세션 복구 시험 · systemd 유닛 `systemd-analyze verify` · **새 설치·업데이트 VM 회귀(LXD 시험 VM 없음)** · **Kordoc 4.25.106 이미지 빌드**(이 환경에 docker 없음, 원본 운영 서버 자원 보호로 빌드하지 않음 — 원본 운영에서는 같은 빌드 입력으로 2026-12-19 교체·A/B 를 마쳤습니다) · **Golden 1.4.1 빌드·selftest·canary**(원본 운영 0.6.8 은 같은 핀으로 원클릭 승격까지 끝남) · arm64(Antigravity arm64 는 digest 만 대조) · 업데이트 중 MCP 404 구간의 실측 · 실제 브라우저에서의 웹 관리 화면 JavaScript 동작(용어 변경분) · ShellCheck(이 환경에 없음).
+
+---
+
 ## 1.15.0 — 2026-12-18 — 웹 관리 메뉴 재구성·단추 위험 등급 · 회원 삭제 때 vault 함께 영구 삭제
 
 ### ➕ 추가

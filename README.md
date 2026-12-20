@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.15.0 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.16.0 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.15.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.15.0) |
+| **릴리스** | [v1.16.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.16.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 ## 어떤 서비스인가요
 
-개발 환경을 사람마다 따로 꾸리면 시간이 많이 들고, 서버·인증서·데이터베이스를 직접 챙기기도 부담입니다.
+개발환경을 사람마다 따로 꾸리면 시간이 많이 들고, 서버·인증서·데이터베이스를 직접 챙기기도 부담입니다.
 데브마루는 서버 한 대에 **회원별 개발환경과 그 뒤를 받치는 서비스**를 한 번에 올려 줍니다.
 
 - 회원은 자기 컨테이너에서 Claude Code · Codex 같은 에이전트와 함께 작업합니다.
@@ -59,6 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 | **포털** | 회원용 안내(Guide) · Skills · Tools 페이지 — Core 스킬과 켜 둔 도구 목록은 설치가 채웁니다(`<접두어>-portal-sync`). 선택 설치용 Catalog 스킬은 포함하지 않아 비어 있습니다 |
 | **크롤링·스캔 방어** | 선택 모듈 `crawlguard`(기본 꺼짐) — IP 별 연결 한도·자동 차단·AI 학습 크롤러 거절, 켜면 monitor(기록만)로 시작 ([설명](docs/CRAWLGUARD.md)) |
 | **Obsidian 노트 동기화** | 선택 모듈 `obsidian`(기본 꺼짐, 회원별 옵트인) — 폰·PC 의 Obsidian 과 `~/vault` 실시간 동기화(CouchDB + Self-hosted LiveSync, E2EE) ([설명](docs/OBSIDIAN.md)) |
+| **Golden 자동 업데이트** | 선택 모듈 `golden-auto`(기본 꺼짐) — 매주 일요일 새벽 무인으로 숙성 72시간 지난 패치·마이너만 RC·승격하고 작업 중이 아닌 회원만 갱신, 알림은 웹훅·메일 한 방향 ([설명](docs/GOLDEN-AUTO.md)) |
 | **운영 도구** | `doctor` · `update` · restic 백업(선택, 정기 타이머는 기본 꺼짐) · Cockpit · 웹 설치 화면 · **웹 관리 화면**(선택) |
 
 모든 서비스는 **선택**할 수 있습니다. (필수: PostgreSQL · Caddy · Golden · 포털)
@@ -94,13 +95,13 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 > 표의 «설정» 이 «자동» 인 항목은 빈 서버에 설치한 뒤 **회원 계정으로 실제로 확인**했습니다. (내부 인증서 모드, 서버 한 대)
 >
-> 서버 앱은 멤버당 5개 · 기본 30일 만료 같은 규칙이 자동 적용됩니다. 규칙은 `<접두어>-app ports` 로 확인합니다.
+> 서버 앱은 회원당 5개 · 기본 30일 만료 같은 규칙이 자동 적용됩니다. 규칙은 `<접두어>-app ports` 로 확인합니다.
 >
 > Paseo 앱에서의 실제 연결과 n8n 회원 초대는 앱·메일 설정이 필요해 이 시험에 포함하지 않았습니다.
 
 ---
 
-## 운영자는 무엇을 할 수 있나요 (웹 관리 화면)
+## 관리자는 무엇을 할 수 있나요 (웹 관리 화면)
 
 > 선택 모듈 `admin` 을 켜면 `admin.<도메인>` 에서 **관리자 한 명**이 회원과 서버를 웹으로 관리합니다. 터미널 명령을 몰라도 회원 등록부터 정지·삭제·한도·공개·DB 까지 할 수 있습니다.
 >
@@ -112,8 +113,8 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 |---|---|
 | **회원 등록·목록** | ID·이메일만 넣으면 계정·컨테이너·DB·파일 계정이 만들어집니다. 진행 로그를 터미널 모양으로 보여 주고, 초기 비밀번호는 **한 번만** 표시합니다. 같은 이메일로는 등록할 수 없습니다 |
 | **안내 전달** | 1회 열람 링크 발급·폐기, 봉인, Paseo 페어링 갱신. 온보딩 파일이 남았는지 한눈에 보입니다 |
-| **일시 정지·재개** | SSH(비밀번호·키)·열린 세션·컨테이너·파일·Samba·DB·웹 공개를 한꺼번에 막고, 재개하면 **정지 전 상태 그대로만** 되돌립니다 |
-| **삭제** | 정지 → 아카이브 → 7일 보관 → 관리자가 인증 코드와 ID 를 직접 입력해 최종 삭제. 그 전에는 언제든 취소할 수 있습니다. 회원에게 Obsidian vault 가 있으면 «vault 도 함께 영구 삭제» 체크(기본 체크, 해제하면 보관으로 남음)가 보입니다 |
+| **정지·재개** | SSH(비밀번호·키)·열린 세션·컨테이너·파일·Samba·DB·웹 공개를 한꺼번에 막고, 재개하면 **정지 전 상태 그대로만** 되돌립니다 |
+| **삭제** | 정지 → 아카이브 → 7일 유예 기간 → 관리자가 인증 코드와 ID 를 직접 입력해 최종 삭제. 그 전에는 언제든 취소할 수 있습니다. 회원에게 Obsidian vault 가 있으면 «vault 도 함께 영구 삭제» 체크(기본 체크, 해제하면 보관으로 남음)가 보입니다 |
 | **아카이브** | 회원 데이터·홈·DB 를 검증된 압축 파일로 보관하고, 웹에서 내려받습니다(이어받기 지원) |
 | **자원 한도** | 메모리·CPU·swap 을 회원별로 조절합니다. 실행 중인 tmux 작업은 끊기지 않습니다 |
 | **웹 공개·DB** | 회원 사이트·앱 공개를 켜고 끄고, 회원 DB 의 크기·연결 수를 보고 암호를 교체합니다 |
@@ -147,7 +148,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 ![웹 관리 화면 — 접속 지역 탭의 «서버 전체(SSH 포함)» 영역(확정 대기·두 IP 검사)](docs/assets/screens/geo-server.png)
 
 - **웹(80/443)** 만 제한하는 것과, 따로 **SSH 를 포함한 서버 전체**(nftables, docker 가 게시한 tcp 포트 포함)를 제한하는 것이 있습니다.
-- 서버 전체 제한은 접속 불능 위험이 있어 확정 대기 · 자동 롤백 · «내 접속 IP» 검사를 거칩니다. 콘솔 접근을 먼저 확보하세요. UDP · 포트 범위 게시 · docker 를 거치지 않는 호스트 서비스는 다루지 않습니다.
+- 서버 전체 제한은 접속 불능 위험이 있어 확정 대기 · 자동 되돌리기 · «내 접속 IP» 검사를 거칩니다. 콘솔 접근을 먼저 확보하세요. UDP · 포트 범위 게시 · docker 를 거치지 않는 호스트 서비스는 다루지 않습니다.
 - 설치 때는 아무것도 막지 않습니다(기본 «전 세계»). 설치 뒤 직접 고릅니다.
 - 국가 대역은 RIR 공개 할당 기준이라 «실제 위치» 와 다를 수 있고 VPN · 프록시로 우회됩니다. 접근 통제의 유일한 수단으로 쓰지 마세요. → [운영 가이드](docs/OPERATIONS.md#접속-지역-제한)
 
@@ -312,7 +313,7 @@ flowchart TB
 | [설치 가이드](docs/INSTALL.md) | 처음 설치하는 분용 — 준비물 · 질문 · 진행 · 문제 해결 |
 | [구조](docs/ARCHITECTURE.md) | 유지보수자용 — 이름 체계 · 단계 · 모듈 추가 · 보안 스캔 예외 |
 | [개발 가이드](docs/DEVELOPING.md) · [기여](docs/CONTRIBUTING.md) · [릴리스](docs/RELEASING.md) · [핀](docs/PINS.md) · [시험](tests/README.md) | 새 개발자·AI 용 — 소스 구조 · 시험 · 추가·갱신 체크리스트 · 기여 규칙 · 릴리스 · 고정 버전 위치 |
-| [업데이트 가이드](docs/UPDATING.md) | 운영자용 — 확인·적용·되돌리기 · 로컬 수정이 덮이는 곳 |
+| [업데이트 가이드](docs/UPDATING.md) | 관리자용 — 확인·적용·되돌리기 · 로컬 수정이 덮이는 곳 |
 | [맥 미니(Apple Silicon)에 세우기](docs/MAC.md) | 한 줄 설치(`install-mac.sh`) · Lima VM 로 직접 세우는 순서 · 한계(접속자 IP) · VM 사양 바꾸기 |
 | [Windows 에서 설치](docs/INSTALL.md#windows-pc-에-설치하려면) | VM(Hyper-V · VirtualBox) 만드는 순서 · WSL2(실험적) 준비 스크립트 |
 | [설치 화면](docs/INSTALL-SCREENS.md) | 터미널·웹 설치 화면 미리보기 |

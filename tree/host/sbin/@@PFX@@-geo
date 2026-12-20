@@ -299,7 +299,7 @@ def do_status(L, js):
     if want is not None and not sync: problems.append("스니펫이 site.env 와 다릅니다(sudo @@PFX@@-geo apply)")
     sd = os.path.join(CADDY_DIR, "sites.d")   # 이 도구가 생기기 전에 만든 멤버 사이트 블록에는 import 가 없다 — 제한이 적용되지 않는다
     miss = sorted(f for f in (os.listdir(sd) if os.path.isdir(sd) else []) if f.endswith(".caddy") and f"import {PFX}_geo" not in (read_text(os.path.join(sd, f)) or ""))
-    if cfg["mode"] != "world" and miss: problems.append(f"멤버 사이트 블록 {len(miss)}개에 접속 지역 import 가 없어 제한이 적용되지 않습니다(@@PFX@@-site-caddy remove 후 add 로 다시 만드세요): {', '.join(m[:-6] for m in miss[:5])}")
+    if cfg["mode"] != "world" and miss: problems.append(f"회원 사이트 블록 {len(miss)}개에 접속 지역 import 가 없어 제한이 적용되지 않습니다(@@PFX@@-site-caddy remove 후 add 로 다시 만드세요): {', '.join(m[:-6] for m in miss[:5])}")
     pw = cfg["mode"] != "world" and proxy_warning()
     if pw: problems.append("Caddy 설정에 trusted_proxies 가 있습니다 — 앞단 프록시 뒤에서는 remote_ip 가 프록시 주소가 되어 국가 판정이 어긋날 수 있습니다")
     sd, sp = srv_status(L, m, age); problems += sp
@@ -636,7 +636,7 @@ def srv_plan(L, cur, new, tmo, console_ok, js):
            "blocked_ports": {k: (info["ports"] or {}).get(k, []) for k in ("input", "forward")}, "docker_read": (info["ports"] or {}).get("docker_read"), "elements": info["elements"]}
     if js: print(json.dumps(out, ensure_ascii=False)); return 0 if not errs else 2
     print(f"계획: 서버 전체 {cur['mode']} → {new['mode']}" + (f" (국가 {','.join(new['countries'])})" if new["countries"] else "") +
-          (f" — 좁히는 방향: 적용 뒤 {tmo}초 안에 confirm server 가 없으면 자동 롤백" if narrowing else " — 넓히는 방향/제한 없음: 즉시 반영·확정 불필요"))
+          (f" — 좁히는 방향: 적용 뒤 {tmo}초 안에 confirm server 가 없으면 자동으로 되돌림" if narrowing else " — 넓히는 방향/제한 없음: 즉시 반영·확정 불필요"))
     if new["mode"] != "world" and info["ports"]:
         p = info["ports"]
         print("  막히는 포트(허용 대역 밖에서 오는 연결): SSH(input) tcp " + ", ".join(map(str, p["input"])) + " · 게시 포트(forward) tcp " + (", ".join(map(str, p["forward"])) or "없음"))
@@ -674,7 +674,7 @@ def srv_set(L, mode, extra, tmo, console_ok, plan, js):
         run([SYSTEMCTL, "reset-failed", ROLLBACK_UNIT + ".service", ROLLBACK_UNIT + ".timer"])     # 이전 실패 흔적이 있으면 같은 이름의 transient 유닛을 못 만든다
         rc, out = run([SYSTEMD_RUN, "--quiet", f"--unit={ROLLBACK_UNIT}", f"--on-active={tmo}s", "--timer-property=AccuracySec=1s", f"--description={PFX}-geo server auto rollback", SELF, "rollback", "server", "--auto"])
         if rc != 0:
-            rm(SRV_STATE); raise Fail("롤백 타이머를 만들지 못했습니다 — 적용하지 않습니다")
+            rm(SRV_STATE); raise Fail("자동 되돌리기 타이머를 만들지 못했습니다 — 적용하지 않습니다")
         try: srv_load(info["text"], PEND_NFT)
         except Fail:
             stop_timer(); rm(SRV_STATE); raise
@@ -689,7 +689,7 @@ def srv_confirm(js):
     try:
         st = srv_state()
         if not st: raise Fail("확정할 적용이 없습니다(시간이 지나 자동으로 되돌렸을 수 있습니다 — status 확인)")
-        if not timer_active(): raise Fail("롤백 타이머가 없습니다 — rollback server 로 정리한 뒤 다시 적용하세요")
+        if not timer_active(): raise Fail("자동 되돌리기 타이머가 없습니다 — rollback server 로 정리한 뒤 다시 적용하세요")
         if not table_exists() or not os.path.exists(PEND_NFT): raise Fail("nft 표 또는 대기 파일이 없습니다 — rollback server 로 정리한 뒤 다시 적용하세요")
         if run([SYSTEMCTL, "enable", BOOT_UNIT])[0] != 0: raise Fail("부팅 유닛 enable 실패 — 타이머는 그대로 두므로 곧 이전 상태로 돌아갑니다")
         old = write_env_keys({"GEO_SERVER_MODE": st["mode"], "GEO_SERVER_COUNTRIES": ",".join(st.get("extra", [])) if st["mode"] == "kr+" else ""})
@@ -698,7 +698,7 @@ def srv_confirm(js):
             write_atomic(SITE_ENV, old, os.stat(SITE_ENV).st_mode & 0o777); raise Fail(f"확정본으로 교체하지 못했습니다({e}) — 타이머는 그대로 둡니다")
         stop_timer_and_service(); rm(SRV_STATE)
     finally: release()
-    say(js, {"ok": True, "message": "확정했습니다"}, "확정했습니다. 롤백 타이머를 해제하고 새 규칙을 확정본으로 바꿨으며 부팅 유닛이 이 규칙을 올립니다."); return 0
+    say(js, {"ok": True, "message": "확정했습니다"}, "확정했습니다. 자동 되돌리기 타이머를 해제하고 새 규칙을 확정본으로 바꿨으며 부팅 유닛이 이 규칙을 올립니다."); return 0
 
 
 def srv_rollback(auto, js):
@@ -718,7 +718,7 @@ def srv_rollback(auto, js):
         else:
             srv_teardown(); write_env_keys({"GEO_SERVER_MODE": "", "GEO_SERVER_COUNTRIES": ""}); msg = "서버 전체 제한을 해제했습니다(표 삭제·부팅 유닛 비활성)"
     finally: release()
-    msg += " — 자동 롤백" if auto else ""
+    msg += " — 자동 되돌리기" if auto else ""
     say(js, {"ok": True, "message": msg}, msg); return 0
 
 
@@ -775,7 +775,7 @@ def srv_status(L, m, age):
     if c["mode"] != "world" and age is not None and age > STALE_DAYS: probs.append(f"서버 전체: 대역 목록이 {age}일 지났습니다(sudo @@PFX@@-geo refresh)")
     if c["mode"] != "world" and not d["table_exists"] and not pend: probs.append(f"서버 전체 모드({c['mode']})인데 nft 표가 없습니다(재부팅 뒤 유닛이 안 올라왔거나 nftables.service 가 지웠을 수 있음 — sudo @@PFX@@-geo set server {c['mode']} 로 다시 적용)")
     if pend and timer: probs.append("서버 전체 적용이 확정 대기 중입니다 — 새 접속을 확인한 뒤 sudo @@PFX@@-geo confirm server")
-    if pend and not timer: probs.append("서버 전체: 확정 대기 상태인데 롤백 타이머가 없습니다(재부팅 등) — sudo @@PFX@@-geo rollback server")
+    if pend and not timer: probs.append("서버 전체: 확정 대기 상태인데 자동 되돌리기 타이머가 없습니다(재부팅 등) — sudo @@PFX@@-geo rollback server")
     return d, probs
 
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ 회원 작업 중 판정 표본 — 5분마다(golden-auto 모듈을 켜면 설치기가 켠다)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

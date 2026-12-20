@@ -154,7 +154,7 @@ def cmd_request(id_):
     d.update(state="pending_delete", archive=m.group(1), requested_at=iso(t), requested_ts=t, retention_days=days, delete_after=iso(t + days * DAY),
              delete_after_ts=t + days * DAY, last_error="", notified={})
     save(d)
-    print(f"삭제 예정: {id_} · 아카이브 {m.group(1)} · 삭제 가능일 {day(d['delete_after_ts'])}({days}일 보관)")
+    print(f"삭제 예정: {id_} · 아카이브 {m.group(1)} · 삭제 가능일 {day(d['delete_after_ts'])}({days}일 유예 기간)")
     return 0
 
 
@@ -176,7 +176,7 @@ def refuse_reason(d, id_, arch):
     """최종 삭제 검사. 거부 이유 문자열 또는 None. 외부 명령은 값싼 검사가 모두 통과한 뒤에만 부른다."""
     if d is None or d["state"] != "pending_delete": return "삭제 예정(pending_delete) 상태가 아닙니다"
     if d.get("archive") != arch: return "삭제 예정 아카이브와 --archive 값이 다릅니다"
-    if d.get("delete_after_ts") is None or now_ts() < d["delete_after_ts"]: return f"아직 보관 기간 중입니다(삭제 가능일 {day(d['delete_after_ts']) if d.get('delete_after_ts') else '알 수 없음'})"
+    if d.get("delete_after_ts") is None or now_ts() < d["delete_after_ts"]: return f"아직 유예 기간입니다(삭제 가능일 {day(d['delete_after_ts']) if d.get('delete_after_ts') else '알 수 없음'})"
     rc, out = run([ARCHIVE, "verify", arch])
     if rc != 0: return "아카이브 검증 실패: " + last_line(out)
     if suspend_state(id_) != "suspended": return "회원이 정지 상태가 아닙니다"

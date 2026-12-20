@@ -79,7 +79,7 @@
 - **수렴형**: 단계·도구는 여러 번 실행해도 같은 결과여야 합니다(`update` 는 모든 단계를 다시 실행).
 - **`--plan` 기본**: 상태를 바꾸는 도구는 기본이 «계획만 보여 주기»이고 `--apply`/확인을 요구합니다(`service-update`·`firewall`·`devmaru-install --plan`).
 - **백업 먼저**: 데이터를 건드리는 도구는 백업 → 적용 → 헬스 → 실패 시 되돌림(`service-update`, n8n 메이저 보호).
-- **해시로 상태 판정**: 파일을 덮어쓸지는 내용 해시·기록 파일로 판단하고, 운영자가 고쳤을 수 있는 파일(`host/etc`, `/ops` 안내 페이지)은 `--ignore-existing`·«있으면 그대로 둠».
+- **해시로 상태 판정**: 파일을 덮어쓸지는 내용 해시·기록 파일로 판단하고, 관리자가 고쳤을 수 있는 파일(`host/etc`, `/ops` 안내 페이지)은 `--ignore-existing`·«있으면 그대로 둠».
 - **`site.env`**: 설치기가 다시 쓰되 알려진 키 + 목록 밖 키(관리 도구가 적은 값)는 보존합니다. 단 이름에 `PASSWORD·SECRET·TOKEN·KEY·CREDENTIAL` 이 있거나 `_URL` 로 끝나는 키는 **보존되지 않으므로**, 그런 이름의 새 키는 `write_site` 의 키 목록에 넣어야 합니다(`bin/devmaru-install` 의 `SITE_SECRET_RE`).
 - 웹 관리 도우미는 root 로 돌지만 uid 를 바꾸는 명령(`setpriv --reuid`·`runuser`·`su`·`sudo -u`)을 쓰면 안 됩니다([ARCHITECTURE](ARCHITECTURE.md) 해당 절, `safedir_test.sh` 가 막음).
 

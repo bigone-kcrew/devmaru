@@ -386,7 +386,7 @@ put("site-status.txt", fx_text("site-caddy-status.txt")); put("published.json", 
 sp = http("GET", "/status", {"Cookie": CK}); b = sp["body"]
 chk("⑩ /status: 서비스 표(이름·헬스 배지·재시작·메모리 부족)·알림·디스크·점검·정비 락·백업·갱신 준비·활동", sp["status"] == 200 and 'class="mono">postgres<' in b and "정상" in b and "비정상" in b and "kordoc" in b and "메모리 부족으로 종료" in b and "<h2>디스크</h2>" in b and "<h2>점검(doctor)</h2>" in b
     and "<h2>정비 락</h2>" in b and 'title="idle">없음</span>' in b and "<h2>백업</h2>" in b and "<h2>회원 갱신 준비</h2>" in b and '<h2 id="audit">최근 관리자 활동</h2>' in b and 'title="READY">준비됨</span>' in b)
-chk("⑩ /status: 점검 요약(경고 1개·마지막 점검 시각)·«점검 새로고침» 버튼(5분 안이라 비활성)", "경고 1개" in b and "마지막 점검" in b and "점검 새로고침" in b and re.search(r'<button type="submit" class="secondary" disabled>점검 새로고침', b) is not None and "최소 5분 간격" in b)
+chk("⑩ /status: 점검 요약(경고 1개·마지막 점검 시각)·«점검 다시 실행» 버튼(5분 안이라 비활성)", "경고 1개" in b and "마지막 점검" in b and "점검 다시 실행" in b and re.search(r'<button type="submit" class="secondary" disabled>점검 다시 실행', b) is not None and "최소 5분 간격" in b)
 chk("⑩ /status: SMTP 줄(마스킹)·가짜 비밀·환경변수 값 없음", "SMTP 연결 실패" in b and DBPW not in b and ENVSEC not in b)
 chk("⑩ /status: 회원 시작 시각(마지막 접속 대체 안내)·tmux 개수만·접속 IP 없음", "컨테이너 시작 시각" in b and "wtmp" in b and "2026-11-20 03:04:05" in b and "tmux 세션 수" in b and "203.0.113.9" not in b)
 chk("⑩ /status: 활동 표에 args 값·src_ip 없음", "최근 50건(인자 값·접속 IP 는 보여 주지 않습니다)" in b and "ARGSECRETVALUE" not in b and "203.0.113.9" not in b and "10.0.0.5" not in b)
@@ -416,7 +416,7 @@ os.remove(flag("setupfail")); chk("⑩b (단위) 도구가 실패하면 tool_fai
 pg = http("GET", "/publish", {"Cookie": CK}); b = pg["body"]; tp = csrf_of(pg)
 chk("⑩ /publish: 공용 상태·켜기 확인 상자·회원별 표(ID·포트·상태 배지·정적 프로젝트)·앱 표", pg["status"] == 200 and "<h2>공용 정적 공개</h2>" in b and "꺼짐" in b and 'action="/publish/shared"' in b and 'name="mode" value="on"' in b and "<h2>회원별 공개 상태</h2>" in b
     and "<h2>앱</h2>" in b and "공개 중(일치)" in b and "sus1" in b)
-chk("⑩ /publish: 블록 없는 회원(alice·carol 등)에 «공개 만들기»·블록 있는 곳(bob 등)에 «공개 끄기» 확인 상자(details)", 'action="/member/alice/site-add"' in b and re.search(r'<details class="act danger"><summary>공개 끄기</summary><form method="post" action="/member/sus1/site-remove"', b) is not None)
+chk("⑩ /publish: 블록 없는 회원(alice·carol 등)에 «공개 만들기»·블록 있는 곳(bob 등)에 «공개 중단» 확인 상자(details)", 'action="/member/alice/site-add"' in b and re.search(r'<details class="act danger"><summary>공개 중단</summary><form method="post" action="/member/sus1/site-remove"', b) is not None)
 chk("⑩ /publish: 앱 행(상태 배지·접근·만료·운영 지정)·중단 확인 상자·중단 해제·운영 해제 버튼", "main-long-app-name-x" in b and "중단됨" in b and "운영(만료 없음)" in b and '<h3>앱 공개 중단</h3>' in b and 'vdanger' in b and 'name="act" value="unkill"' in b and 'name="act" value="unkeep"' in b)
 chk("1.14 /publish: 앱은 행 목록(.vlist)·«관리» 패널(details)·위험 패널은 같은 /publish/app 폼(act=kill, 확인 입력·코드 없음 — 기존과 동일)·중단 해제는 summary 밖 폼 참조", 'class="vlist"' in b and '<span class="tg">관리</span>' in b and re.search(r'class="vf vdanger"><input type="hidden" name="csrf" value="[^"]+"><h3>앱 공개 중단</h3>.*?name="act" value="kill"', b, re.S) and 'form="vun-' in b and 'name="code"' not in re.search(r'class="vlist">.*?</div></div>\s*(?:<h2|<p class="hint")', b, re.S).group(0))
 chk("⑩ /publish: 정적 프로젝트(published.json)가 해당 회원 행에 표시되고 이스케이프", "portfolio" in b and XSS not in b and "secret-folder" not in b)
@@ -446,7 +446,7 @@ chk("⑩ 상세(carol): 블록이 없어서 공개 만들기·DB 있음", 'actio
 # 상세의 웹 공개 «끄기»: bob 에 블록이 생긴 상태(site.add bob 으로 캐시 비움 전에 status 가 어떻든) — 상태 파일에 bob 블록을 둔다
 put("site-status.txt", "bob  블록 포트 18105  일치\n공용: off  (ai 블록 import: 있음)\n"); req("site.shared", sid, {"mode": "off"})
 db2 = http("GET", "/member/bob", {"Cookie": CK}); sw = sec(db2["body"], "웹 공개")
-chk("⑩ 상세(bob·블록 있음): 일치 배지·포트·«공개 끄기» 확인 상자(서비스 중단 경고)·코드 칸 없음", "공개 중(일치)" in sw and "18105" in sw and re.search(r'<details class="act danger"><summary>공개 끄기</summary>', sw) and "서비스 중단" in sw and 'name="code"' not in sw)
+chk("⑩ 상세(bob·블록 있음): 일치 배지·포트·«공개 중단» 확인 상자(주소를 닫는다는 경고)·코드 칸 없음", "공개 중(일치)" in sw and "18105" in sw and re.search(r'<details class="act danger"><summary>공개 중단</summary>', sw) and "주소를 닫습니다" in sw and 'name="code"' not in sw)
 tb = csrf_of(db2); n = len(calls())
 chk("⑩ 상세 POST: CSRF 없음/틀림·Origin 없음 403·GET 405·쿠키 없으면 로그인·도구 0", all(post(f"/member/bob/{a}", CK, csrf="x" * 40)["status"] == 403 for a in ("site-add", "site-remove", "db-create", "db-rotate"))
     and post("/member/bob/db-create", CK, origin=False, csrf=tb)["status"] == 403 and http("GET", "/member/bob/db-rotate", {"Cookie": CK})["status"] == 405 and http("GET", "/member/bob/site-remove", {"Cookie": CK})["status"] == 405

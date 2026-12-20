@@ -16,6 +16,8 @@
   ⑤ RC 빌드·selftest·canary(·회차 검증) PASS → 승격 계획(--plan) 성공 → 승격(selftest·canary 를 다시 돌린다) PASS
 회원 컨테이너는 작업 중(tmux 세션)이 아닌 회원만 다시 만든다. 작업 중인 회원은 «대기» 로 남기고 세션을 끊지 않는다 — 다시 실행하면 그 회원만 갱신한다.
 다시 실행하면 처음부터 다시 확인한다. 이전 시도에서 검증까지 통과한 RC 는 Dockerfile 이 그대로이면 다시 빌드하지 않고 쓴다.
+(golden-auto 모듈 전용) --pin-file <JSON>(이름→버전): 그 항목·그 버전만 채택하고 나머지 새 버전·★major 는 이번 회차에서 뺀다(멈추지 않음). 업스트림이 목록과 다르면 ① 에서 멈춘다.
+  --no-members: 승격까지만 하고 회원 컨테이너 갱신은 부른 쪽(@@PFX@@-golden-auto)이 한다. 두 옵션을 주지 않으면 예전과 같다.
 종료 코드: 0 완료(할 일 없음 포함) · 3 조건 불충족·거부로 멈춤(포인터 불변) · 4 승격(또는 되돌리기)은 됐고 회원 갱신 일부 실패 · 1 오류 · 2 사용법
 """
 import sys; sys.dont_write_bytecode = True
@@ -36,6 +38,9 @@ STEPS = 5
 _LK = None
 STRICT = False          # 1.13.0: --strict-manual — 옛 동작(손으로 vendoring 할 항목이 있으면 ① 로 멈춤)
 MINS = RELEASES + "/mins.conf"      # 1.13.0: PASEO_EVALUATED(사람이 평가한 Paseo 버전) — 설치 단계 60 이 처음 값을 놓는다
+PINS = None            # golden-auto: --pin-file 의 {이름: 버전}(None = 옛 동작)
+PIN_OUT = []           # golden-auto: 이번 회차에서 뺀 항목 이름(golden rc --without 으로 넘김)
+NOMEM = False          # golden-auto: --no-members
 
 
 VERS = "/usr/local/sbin/@@PFX@@-versions"                   # 채널 lock 기록·읽기(1.12.0) — 실패해도 업데이트 흐름에는 영향이 없다. 기본 채널 stable 의 동작은 바뀌지 않는다
@@ -216,6 +221,14 @@ def update_all(yes, min_gb, disk_path):
         say("  참고: 포인터와 다른 회원 컨테이너 %d개(지난번에 대기한 회원 등 — 이번 회원 갱신 단계에서 다시 시도)" % len(cur["stale"]))
     say("  ② golden check: 이상 없음")
     g = grc()
+    if PINS is not None:      # golden-auto: 고정 목록만 채택 — 목록 밖 새 버전·★major 는 이번 회차에서 뺀다(멈추지 않음). «same» 은 지난 시도가 이미 Dockerfile 에 올린 경우
+        bad = ["%s %s(지금 %s)" % (n, v, next((x.get("latest") for x in up if x.get("name") == n), "없음")) for n, v in sorted(PINS.items())
+               if not any(x.get("name") == n and x.get("latest") == v and x.get("state") in ("new", "same") for x in up)]
+        if bad:
+            stop("①", "고정 목록(--pin-file)과 지금 업스트림이 다릅니다: %s — 이번 회차는 바꾸지 않습니다" % ", ".join(bad))
+        PIN_OUT[:] = [x["name"] for x in up if x.get("state") in ("new", "major") and x.get("name") not in PINS]
+        up = [x for x in up if x.get("name") in PINS or x.get("state") not in ("new", "major")]
+        say("  ① 고정 목록: 채택 후보 %d개 · 이번 회차에서 뺌 %d개" % (len(PINS), len(PIN_OUT)))
     adopt = [x for x in up if x.get("state") == "new" and x.get("name") in g.AUTO]
     manual = [x["name"] for x in up if x.get("state") == "new" and x.get("name") not in g.AUTO]
     major = ["%s %s -> %s" % (x["name"], x.get("pinned"), x.get("latest")) for x in up if x.get("state") == "major"]
@@ -270,12 +283,16 @@ def update_all(yes, min_gb, disk_path):
         else:
             jsave("state.json", st)
             step(2, "RC 빌드 · selftest · canary — sudo @@PFX@@-golden rc %s --yes (수십 분)" % ver)
-            rc = subprocess.run([GOLDEN, "rc", ver, "--yes"], stdin=subprocess.DEVNULL).returncode
+            pre = {a: g.arg(a) for n in PIN_OUT for a in g.AUTO.get(n, [])}      # golden-auto: 뺀 항목의 ARG(RC 뒤 그대로인지 본다)
+            rc = subprocess.run([GOLDEN, "rc", ver, "--yes"] + [a for n in PIN_OUT for a in ("--without", n.lower())], stdin=subprocess.DEVNULL).returncode
             if rc != 0:
                 stop("⑤", {2: "RC 빌드 실패", 3: "selftest 실패", 4: "canary 실패", 5: "회차 전용 검증 실패", 75: "정비 락"}.get(rc, "golden rc 실패") + "(종료 코드 %d) — 위 로그" % rc)
             tag = g.rc_tag(ver, new=False)
             if not tag or not image_id(tag):
                 stop("⑤", "RC 이미지를 찾지 못했습니다")
+            moved_out = [a for a, v in pre.items() if g.arg(a) != v]      # golden-auto: --without 이 지켜졌는지(RC 안 재조회와의 경쟁)
+            if moved_out:
+                stop("⑤", "고정 목록 밖 항목의 Dockerfile ARG 가 RC 에서 바뀌었습니다: %s — 이 RC 는 승격하지 않습니다" % ", ".join(moved_out))
             st.update(rc=tag, rc_id=image_id(tag), rc_ok=True, dockerfile=sha(DOCKERFILE))
         jsave("state.json", st)
         say("  ⑤ RC: %s PASS" % st["rc"])
@@ -313,6 +330,9 @@ def update_all(yes, min_gb, disk_path):
     else:
         say("\n[2-4/%d] RC·승격 건너뜀 — %s" % (STEPS, "새 버전 없음(보류 %d개)" % len(held) if held else "업스트림 새 버전이 없습니다"))
 
+    if NOMEM:      # golden-auto
+        say("\n[5/%d] 회원 컨테이너 갱신 건너뜀(--no-members — 부른 쪽이 따로 합니다)" % STEPS)
+        say("RESULT: DONE"); return 0
     step(5, "회원 컨테이너 갱신 — 작업 중이 아닌 회원만(@@PFX@@-member-update-all --skip-busy)")
     rc = members()
     say("\n%s(%d분 %02d초)" % ("완료했습니다. " if rc == 0 else "", *divmod(int(time.time() - t0), 60)))
@@ -357,25 +377,34 @@ def rollback(yes):
 
 
 def main(argv):
-    global STRICT
-    usage = "사용: sudo @@PFX@@-golden update-all [--yes] [--strict-manual] [--min-free-gb N] [--disk-path 경로] | update-all --status [--json] | rollback [--yes]"
+    global STRICT, PINS, NOMEM
+    usage = "사용: sudo @@PFX@@-golden update-all [--yes] [--strict-manual] [--pin-file 경로] [--no-members] [--min-free-gb N] [--disk-path 경로] | update-all --status [--json] | rollback [--yes]"
     if "--status" in argv:
         if set(argv) - {"--status", "--json"}:
             say(usage); return 2
         return status("--json" in argv)
-    yes, min_gb, disk, mode, i = False, 60, "/var/lib/docker", "update", 0
+    yes, min_gb, disk, mode, i, pinf = False, 60, "/var/lib/docker", "update", 0, None
     while i < len(argv):
         a = argv[i]
         if a == "--yes": yes = True
         elif a == "--rollback": mode = "rollback"
         elif a == "--strict-manual": STRICT = True
+        elif a == "--pin-file" and i + 1 < len(argv) and argv[i + 1].startswith("/"): i += 1; pinf = argv[i]      # golden-auto
+        elif a == "--no-members": NOMEM = True      # golden-auto
         elif a == "--min-free-gb" and i + 1 < len(argv) and argv[i + 1].isdigit(): i += 1; min_gb = int(argv[i])
         elif a == "--disk-path" and i + 1 < len(argv) and argv[i + 1].startswith("/"): i += 1; disk = argv[i]
         else:
             say(usage); return 2
         i += 1
-    if STRICT and mode == "rollback":
+    if (STRICT or pinf or NOMEM) and mode == "rollback":
         say(usage); return 2
+    if pinf:      # golden-auto
+        try:
+            with open(pinf, encoding="utf-8") as fh:
+                PINS = json.load(fh)
+            assert isinstance(PINS, dict) and all(isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[0-9A-Za-z._-]{1,40}", v) for k, v in PINS.items())
+        except (OSError, ValueError, AssertionError):
+            say("ERROR: --pin-file 을 읽지 못했습니다(이름→버전 JSON 객체): %s" % pinf); return 2
     if os.geteuid() != 0:
         say("ERROR: root 로 실행하세요: sudo @@PFX@@-golden %s" % ("rollback" if mode == "rollback" else "update-all")); return 1
     return rollback(yes) if mode == "rollback" else update_all(yes, min_gb, disk)

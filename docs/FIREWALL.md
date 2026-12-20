@@ -4,7 +4,7 @@
 
 ```bash
 sudo <접두어>-firewall plan                 # 넣을 규칙·현재 SSH 접속 점검·막힐 포트(기본, 아무것도 바꾸지 않음)
-sudo <접두어>-firewall apply [--timeout 120] # 적용. N초 안에 confirm 이 없으면 자동 롤백
+sudo <접두어>-firewall apply [--timeout 120] # 적용. N초 안에 confirm 이 없으면 자동으로 되돌림
 sudo <접두어>-firewall confirm              # 새 접속이 되는 것을 확인한 뒤 확정
 sudo <접두어>-firewall rollback             # 확정 «전»에 즉시 되돌림
 sudo <접두어>-firewall off                  # 확정 «뒤»에 방화벽 끄기(ufw 끄기 + 키트 도커 규칙 제거)
@@ -34,7 +34,7 @@ sudo <접두어>-firewall status
 
 ## 끄기 — 확정한 뒤에는 `rollback` 이 아니라 `off`
 
-`confirm` 은 롤백용 백업을 지우므로, 확정한 뒤의 `rollback` 은 «되돌릴 백업이 없습니다» 만 알리고 아무것도 하지 않습니다. 확정한 방화벽을 끄려면:
+`confirm` 은 되돌리기용 백업을 지우므로, 확정한 뒤의 `rollback` 은 «되돌릴 백업이 없습니다» 만 알리고 아무것도 하지 않습니다. 확정한 방화벽을 끄려면:
 
 ```bash
 sudo <접두어>-firewall off
@@ -51,10 +51,10 @@ sudo <접두어>-firewall off
 웹 관리 화면(`admin` 모듈)을 사설 IP(`ADMIN_LAN_ADDR`)로 열려면 방화벽도 그 포트를 열어야 하는데, 이 도구는 `ADMIN_CIDRS` 대역에만 관리 포트를 허용합니다. 따라서 **사설 대역이 `ADMIN_CIDRS` 에도 있어야** 하고(웹 쪽 허용 목록 `ADMIN_WEB_CIDRS` 에도 있어야 함), 바꾼 뒤에는 `apply` 를 다시 실행하세요.
 
 ## 한계·주의
-- 이미 켜져 있는 ufw 규칙은 `apply` 때 위 규칙으로 **교체**됩니다(롤백하면 복원). `plan` 이 켜짐 여부를 알려 줍니다.
-- 롤백 타이머는 임시(transient)라서 `confirm` 전에 서버가 재부팅되면 롤백되지 않고 새 규칙이 남습니다(SSH 는 열려 있음).
+- 이미 켜져 있는 ufw 규칙은 `apply` 때 위 규칙으로 **교체**됩니다(되돌리면 원래 규칙으로 돌아감). `plan` 이 켜짐 여부를 알려 줍니다.
+- 자동 되돌리기 타이머는 임시(transient)라서 `confirm` 전에 서버가 재부팅되면 되돌려지지 않고 새 규칙이 남습니다(SSH 는 열려 있음).
 - **도커가 0.0.0.0 으로 게시한 포트**(예: Files 의 SFTP 2022)는 도커 규칙이 먼저 적용되어 ufw 규칙만으로는 막히지 않습니다. 그래서 `apply` 는 `/etc/ufw/after.rules` 끝에 `DOCKER-USER` 블록(`# BEGIN <접두어>-firewall docker` ~ `# END`)을 덧붙여, 게시 포트로 들어오는 새 연결(DNAT)에도 위 허용 목록을 적용합니다. 컨테이너 쪽(`docker0`·`br-*`)에서 오는 연결과 이미 맺어진 연결은 건드리지 않습니다. `plan` 의 «docker 가 외부로 게시한 포트» 가 허용/차단을 미리 보여 줍니다.
-  - 블록은 ufw 설정(`/etc/ufw`)의 일부라서 `confirm` 이 없으면 자동 롤백 때 함께 원복되고, 재부팅 뒤에도 ufw 와 함께 유지됩니다. 허용 목록을 바꾸면(site.env 수정 등) `apply` 를 다시 실행하세요.
+  - 블록은 ufw 설정(`/etc/ufw`)의 일부라서 `confirm` 이 없으면 자동 되돌리기 때 함께 원래대로 돌아가고, 재부팅 뒤에도 ufw 와 함께 유지됩니다. 허용 목록을 바꾸면(site.env 수정 등) `apply` 를 다시 실행하세요.
   - 막힌 게시 포트를 쓰려면 접속하는 쪽 대역을 `ADMIN_CIDRS` 에 넣어 다시 `apply` 하거나, 게시를 127.0.0.1 로 바꾸고 리버스 프록시(Caddy)로 여세요. 예) Files 의 SFTP 2022 는 허용 목록에 없으므로 외부에서는 **차단**됩니다.
   - IPv6(`after6.rules`)와, 도커 브리지 이름이 `docker0`·`br-*` 가 아닌 구성은 다루지 않습니다.
 - 클라우드·상위 방화벽(공유기·보안 그룹)은 별도입니다.

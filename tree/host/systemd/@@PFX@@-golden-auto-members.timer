@@ -1,0 +1,10 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 매일 03:10 대기 회원 재시도. 기본 꺼짐 — 켜는 것은 관리자 결정
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

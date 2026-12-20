@@ -41,7 +41,7 @@ vault_load_admin
 couch GET /_up; [ "$CODE" = 200 ] || die "CouchDB 응답 없음 또는 관리자 인증 실패(HTTP $CODE): $VAULT_COUCH_URL"
 reg has "$ID"; case $? in 0)
   # L4 재사용 거부: 보관 항목은 uid 가 같아도 다시 만들지 않는다(옛 DB·폴더·비밀이 남아 있음). uid 가 다르면 사유를 분명히.
-  ou=$(reg get "$ID" owner_uid 2>/dev/null); [ -n "$ou" ] && [ "$ou" != "$MUID" ] && die "보관된 항목의 소유 uid($ou)와 다름 — ID 재사용 거부: $ID"
+  ou=$(reg get "$ID" owner_uid 2>/dev/null); [ -n "$ou" ] && [ "$ou" != "$MUID" ] && die "보관 상태 항목의 소유 uid($ou)와 다름 — ID 재사용 거부: $ID"
   die "이미 레지스트리에 있음(보관 포함): $ID";; 1) ;; *) die "레지스트리를 읽을 수 없음(올바른 JSON 이 아님?): $VAULT_REGISTRY";; esac
 couch GET "/$DB"; [ "$CODE" = 404 ] || die "DB 가 이미 있음: $DB (HTTP $CODE)"
 couch GET "/_users/org.couchdb.user:$CUSER"; [ "$CODE" = 404 ] || die "CouchDB 사용자가 이미 있음: $CUSER (HTTP $CODE)"
@@ -87,7 +87,7 @@ LIVESYNC_HOST=$PUBLIC LIVESYNC_USER=$CUSER LIVESYNC_PASS=$PW LIVESYNC_DB=$DB LIV
 rm -f "$SDIR/.err"
 for f in uri uri-pass recovery; do [ -s "$SDIR/$f" ] || die "Setup URI 산출 파일 누락: $f"; done
 chmod 600 "$SDIR"/*; unset PW E2EE
-pass_keep_save "$SDIR" "$SDIR/uri-until" "$SDIR/uri-pass" || echo "경고: URI 암호문 보관 실패(URI 는 정상)" >&2
+pass_keep_save "$SDIR" "$SDIR/uri-until" "$SDIR/uri-pass" || echo "경고: URI 암호문 저장 실패(URI 는 정상)" >&2
 echo "OK    $SDIR/{couch-password,e2ee-passphrase,uri,uri-pass,recovery}  (값은 출력하지 않음)"
 
 echo; echo "===== 3. 폴더(회원 uid, 0700) ====="

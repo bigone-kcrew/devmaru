@@ -14,7 +14,7 @@ while IFS= read -r n; do
 done
 ((${#names[@]} <= 10)) || { echo "공용 프로젝트는 최대 10개: ${#names[@]}" >&2; exit 2; }
 # 주석 처리된 행이나 부분 일치는 인정하지 않는다(행 전체가 «import <파일>» 이어야 한다)
-awk -v s="import $SF" '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 == s) f = 1 } END { exit !f }' "$F" || { echo "Caddyfile 의 ai 블록에 'import $SF' 가 없다(install-v3.sh 가 넣는다)" >&2; exit 3; }
+awk -v s="import $SF" '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 == s) f = 1 } END { exit !f }' "$F" || { echo "Caddyfile 의 ai 블록에 'import $SF' 가 없습니다(설치기가 넣습니다)" >&2; exit 3; }
 ((DRY)) || { exec 9>"${AI_PASEO_LOCK:-/run/@@PFX@@-paseo-caddy.lock}"; flock 9; }   # @@PFX@@-site-caddy · @@PFX@@-paseo-caddy 와 같은 락
 had=0; [[ -f $SF ]] && { had=1; cp -p "$SF" "$SF.prev"; }
 undo(){ if ((had)); then mv -f "$SF.prev" "$SF"; else rm -f "$SF"; fi; echo "실패 — 원복함" >&2; exit 1; }

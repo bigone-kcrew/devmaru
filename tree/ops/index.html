@@ -262,7 +262,7 @@ pre.block { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); bo
     <li><a href="#docker"><span class="n">16</span>Docker · 서비스 점검</a></li>
     <li><a href="#backup"><span class="n">17</span>Backup · DR</a></li>
     <li><a href="#migrate"><span class="n">18</span>이관 · 신규 설치</a></li>
-    <li><a href="#emergency"><span class="n">19</span>긴급 · 롤백</a></li>
+    <li><a href="#emergency"><span class="n">19</span>긴급 · 되돌리기</a></li>
   </ol>
 </nav>
 
@@ -306,7 +306,7 @@ pre.block { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); bo
       <li>VM 은 로그인한 사용자의 LaunchAgent(<code>limactl autostart enable</code>)라 <strong>맥에 GUI 로그인한 뒤에야</strong> 시작합니다.</li>
       <li><strong>FileVault 가 켜져 있으면</strong> 부팅 뒤 사람이 비밀번호를 넣기 전에는 SSH · VM · 서비스가 모두 올라오지 않습니다.</li>
       <li>맥 기본값(<code>autorestart 0</code>)이면 정전 뒤 자동으로 켜지지 않습니다. <code>sudo pmset -a autorestart 1</code> 의 실제 효과는 <span class="unv">킷에서도 확인 못 함</span>.</li>
-      <li>FileVault · 자동 로그인 · autorestart 는 운영자가 정합니다(보안과 편의의 선택, docs/MAC.md).</li>
+      <li>FileVault · 자동 로그인 · autorestart 는 관리자가 정합니다(보안과 편의의 선택, docs/MAC.md).</li>
       <li>DHCP 로 맥 IP 가 바뀌면 공유기 포워딩(80/443)이 끊깁니다 → 공유기에서 맥에 IP 고정(DHCP 예약).</li>
     </ul>
   </div>
@@ -547,7 +547,7 @@ sudo @@PFX@@-member-suspend resume &lt;ID&gt;</code><button type="button" class=
 sudo @@PFX@@-member-lifecycle request-delete &lt;ID&gt;
 sudo @@PFX@@-member-lifecycle cancel &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
-      <p class="cmd-desc">권장 삭제 경로: 정지 + 아카이브 → 보관(<code>ADMIN_RETENTION_DAYS</code>, 기본 7일, 그동안 <code>cancel</code> 로 되돌림) → 최종 삭제. 아카이브는 <code>/srv/@@PFX@@/archives/members/</code>(root 전용), 백업에는 들어가지 않습니다.</p></article>
+      <p class="cmd-desc">권장 삭제 경로: 정지 + 아카이브 → 유예 기간(<code>ADMIN_RETENTION_DAYS</code>, 기본 7일, 그동안 <code>cancel</code> 로 되돌림) → 최종 삭제. 아카이브는 <code>/srv/@@PFX@@/archives/members/</code>(root 전용), 백업에는 들어가지 않습니다.</p></article>
     <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-lifecycle final-delete &lt;ID&gt; --archive &lt;아카이브ID&gt; --confirm &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
       <p class="cmd-desc">삭제 가능일이 지난 뒤 관리자가 직접. 아카이브 재검증(sha256) 등을 모두 통과해야 실행. <strong>되돌릴 수 없음.</strong></p></article>
@@ -556,7 +556,7 @@ sudo @@PFX@@-member-lifecycle cancel &lt;ID&gt;</code><button type="button" clas
       <p class="cmd-desc">회원 데이터 · 홈 · DB 덤프를 zstd 로 묶음(온보딩 파일 · 초기 비밀번호는 넣지 않음). 디스크 · 시간을 많이 씁니다. <code>delete</code> 는 아카이브 삭제. 인자 형식은 CHANGELOG · AGENTS.md 기준이며 세부 옵션은 <span class="unv">확인 못 함</span>.</p></article>
     <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-member-remove &lt;ID&gt;</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span><span class="badge b-danger">DANGER</span></div>
-      <p class="cmd-desc">즉시 삭제(컨테이너 · 파일 서비스 계정 · 리눅스 계정 · 홈 · 웹 블록, DB 는 잠그고 보관 표시). <strong>되돌릴 수 없음</strong> — 보통은 위 <code>member-lifecycle</code> 을 씁니다.</p></article>
+      <p class="cmd-desc">바로 삭제(컨테이너 · 파일 서비스 계정 · 리눅스 계정 · 홈 · 웹 블록, DB 는 잠그고 잠금 표시). <strong>되돌릴 수 없음</strong> — 보통은 위 <code>member-lifecycle</code> 을 씁니다.</p></article>
   </div>
   <a class="top-link" href="#top">↑ 맨 위로</a>
 </section>
@@ -586,9 +586,9 @@ sudo @@PFX@@-member-update-all</code><button type="button" class="copy">복사</
   <div class="callout">
     <p class="ttl">알아 둘 것</p>
     <ul>
-      <li>arm64 서버(맥 Lima 포함)에서는 Golden 도 arm64 로 빌드됩니다. 킷은 맥에서 arm64 빌드 · <code>golden selftest</code> · <code>canary</code> 통과를 확인했습니다(docs/MAC.md 4절). 운영자 흐름(rc → promote → 롤백) 전체는 <span class="unv">VM 에서만 시험, 실서버 미시험</span>(docs/GOLDEN.md).</li>
+      <li>arm64 서버(맥 Lima 포함)에서는 Golden 도 arm64 로 빌드됩니다. 킷은 맥에서 arm64 빌드 · <code>golden selftest</code> · <code>canary</code> 통과를 확인했습니다(docs/MAC.md 4절). 관리자 흐름(rc → promote → 되돌리기) 전체는 <span class="unv">VM 에서만 시험, 실서버 미시험</span>(docs/GOLDEN.md).</li>
       <li>canary 의 MCP 확인은 kordoc · markitdown · crawl4ai 를 봅니다 — 설치한 모듈만 해당합니다.</li>
-      <li>롤백은 <a href="#emergency">19절</a>.</li>
+      <li>되돌리기는 <a href="#emergency">19절</a>.</li>
     </ul>
   </div>
   <a class="top-link" href="#top">↑ 맨 위로</a>
@@ -750,7 +750,7 @@ sudo @@PFX@@-doctor</code><button type="button" class="copy">복사</button></di
       <p class="cmd-desc">실행 중 이미지와 compose 이미지가 다른지 · 헬스. 서비스 하나는 <code>&lt;서비스&gt; --plan</code>.</p></article>
     <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-service-update &lt;서비스&gt; --apply</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-appr">승인 필요</span></div>
-      <p class="cmd-desc">백업 → 이미지 → 올리기 → 헬스, 실패하면 이전 이미지 · compose 로 자동 롤백. <strong>DB 데이터는 자동으로 되돌리지 않습니다</strong>(실패 메시지의 복원 명령 참고). 웹 «서비스» 탭에서도 하나씩 가능(TOTP · 이름 재입력 · 10일 안 백업 필요).</p></article>
+      <p class="cmd-desc">백업 → 이미지 → 올리기 → 헬스, 실패하면 이전 이미지 · compose 로 자동으로 되돌림. <strong>DB 데이터는 자동으로 되돌리지 않습니다</strong>(실패 메시지의 복원 명령 참고). 웹 «서비스» 탭에서도 하나씩 가능(TOTP · 이름 재입력 · 10일 안 백업 필요).</p></article>
     <article class="cmd" data-risk="read"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-support-bundle</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-read">READ</span></div>
       <p class="cmd-desc">진단 묶음(<code>/root/@@PFX@@-support-&lt;호스트&gt;-&lt;날짜&gt;.tar.gz</code>). 비밀은 마스킹되지만 도메인 · 회원 ID · IP 는 들어 있으니 전달 전에 직접 열어 확인.</p></article>
@@ -835,7 +835,7 @@ sudo @@PFX@@-migrate import &lt;묶음.mig&gt; --passfile /root/migrate.pass --a
 
 <!-- ==================== 19 긴급 ==================== -->
 <section class="sec" id="emergency" aria-labelledby="emergency-h">
-  <h2 id="emergency-h">긴급 · 롤백 <span class="en">Emergency</span></h2>
+  <h2 id="emergency-h">긴급 · 되돌리기 <span class="en">Emergency</span></h2>
   <p class="prose">먼저 무엇이 돌고 있는지 보고(<code>maintenance status</code> · <code>doctor</code>), 한 번에 하나씩 되돌립니다. 원인을 모르면 추측으로 고치지 말고 <code>support-bundle</code> 을 만들어 둡니다.</p>
   <div class="table-scroll" role="region" tabindex="0" aria-label="긴급 상황 표">
     <table>
@@ -847,7 +847,7 @@ sudo @@PFX@@-migrate import &lt;묶음.mig&gt; --passfile /root/migrate.pass --a
         <tr><td>회원 DB 접속 실패</td><td><code>sudo @@PFX@@-member-status &lt;ID&gt;</code>, 필요하면 <code>member-db-setup &lt;ID&gt; --rotate</code>(승인)</td></tr>
         <tr><td>1회 열람 링크가 안 열림 · 중간에 끊김 · 남이 먼저 염</td><td><code>sudo @@PFX@@-member-password reset &lt;ID&gt;</code>(승인). 링크 서비스는 <code>journalctl -u @@PFX@@-link</code></td></tr>
         <tr><td>웹 관리 화면 잠김 · TOTP 분실</td><td><code>sudo @@PFX@@-admin-setup unlock --restart</code> · <code>totp-reset</code></td></tr>
-        <tr><td>디스크 부족</td><td><code>doctor</code> 의 <code>/srv</code> 여유, <code>docker system df</code>. 롤백 태그 · 서비스 업데이트 백업은 자동 삭제되지 않음. VM 디스크 늘리기는 <span class="unv">확인 못 함</span></td></tr>
+        <tr><td>디스크 부족</td><td><code>doctor</code> 의 <code>/srv</code> 여유, <code>docker system df</code>. 되돌리기용 태그(<code>rollback/*</code>) · 서비스 업데이트 백업은 자동 삭제되지 않음. VM 디스크 늘리기는 <span class="unv">확인 못 함</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -858,10 +858,10 @@ sudo @@PFX@@-migrate import &lt;묶음.mig&gt; --passfile /root/migrate.pass --a
     <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo sed -i 's|^GOLDEN_IMAGE=.*|GOLDEN_IMAGE=@@PFX@@-dev:&lt;이전 버전&gt;|' /opt/@@PFX@@/config/dev-container.env
 sudo @@PFX@@-member-update-all</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
-      <p class="cmd-desc">Golden 롤백 = 포인터만 되돌리기(이전 이미지가 남아 있어야 함). 승격 때 남은 <code>dev-container.env.bak.&lt;시각&gt;</code> 참고.</p></article>
+      <p class="cmd-desc">Golden 되돌리기 = 포인터만 되돌림(이전 이미지가 남아 있어야 함). 승격 때 남은 <code>dev-container.env.bak.&lt;시각&gt;</code> 참고.</p></article>
     <article class="cmd" data-risk="approve"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-update &lt;이전 릴리스 주소&gt;</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
-      <p class="cmd-desc">킷 전체 업데이트의 롤백은 백업과 이전 릴리스로(서비스 하나는 <code>service-update</code> 가 자동 롤백).</p></article>
+      <p class="cmd-desc">킷 전체 업데이트는 백업과 이전 릴리스로 되돌립니다(서비스 하나는 <code>service-update</code> 가 자동으로 되돌림).</p></article>
     <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-firewall rollback
 sudo @@PFX@@-firewall off</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
@@ -869,7 +869,7 @@ sudo @@PFX@@-firewall off</code><button type="button" class="copy">복사</butto
     <article class="cmd" data-risk="danger"><div class="cmd-top"><code class="cmd-code">sudo @@PFX@@-ssh-port status
 sudo @@PFX@@-ssh-port rollback</code><button type="button" class="copy">복사</button></div>
       <div class="cmd-meta"><span class="badge b-vm">VM</span><span class="badge b-roll">ROLLBACK</span><span class="badge b-appr">승인 필요</span></div>
-      <p class="cmd-desc">SSH 포트 변경을 즉시 원래대로(멱등). 확정하지 않으면 제한 시간 뒤 자동 롤백. 맥 Lima 서버라면 «콘솔» 은 맥에서 <code>limactl shell &lt;VM 이름&gt;</code> 이지만, <span class="unv">VM 의 sshd 가 막혔을 때 <code>limactl shell</code> 이 되는지는 확인 못 함</span>(Lima 는 SSH 로 접속). 그 밖의 서버는 콘솔(KVM·IPMI)을 확보해 두세요.</p></article>
+      <p class="cmd-desc">SSH 포트 변경을 즉시 원래대로(멱등). 확정하지 않으면 제한 시간 뒤 자동으로 되돌림. 맥 Lima 서버라면 «콘솔» 은 맥에서 <code>limactl shell &lt;VM 이름&gt;</code> 이지만, <span class="unv">VM 의 sshd 가 막혔을 때 <code>limactl shell</code> 이 되는지는 확인 못 함</span>(Lima 는 SSH 로 접속). 그 밖의 서버는 콘솔(KVM·IPMI)을 확보해 두세요.</p></article>
   </div>
   <div class="callout warn">
     <p class="ttl">하지 말 것</p>

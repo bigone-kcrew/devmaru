@@ -43,7 +43,7 @@ run()    { if [ "$DRY" = 1 ]; then echo "  [dry-run] $*"; else "$@"; fi; }
 echo "===== PRECHECK ====="
 command -v docker >/dev/null 2>&1 || { echo "ERROR: docker 없음" >&2; exit 1; }
 docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || { echo "ERROR: 컨테이너 없음: $PG_CONTAINER" >&2; exit 1; }
-docker inspect "$CONTAINER"    >/dev/null 2>&1 || { echo "ERROR: 멤버 컨테이너 없음: $CONTAINER" >&2; exit 1; }
+docker inspect "$CONTAINER"    >/dev/null 2>&1 || { echo "ERROR: 회원 컨테이너 없음: $CONTAINER" >&2; exit 1; }
 docker network inspect "$NET"  >/dev/null 2>&1 || { echo "ERROR: 네트워크 없음: $NET (docker network create $NET)" >&2; exit 1; }
 psql_q 'select 1' >/dev/null || { echo "ERROR: postgres 응답 없음" >&2; exit 1; }
 
@@ -121,7 +121,7 @@ echo
 echo "===== RESULT PASS ====="
 cat <<EOF
 
-멤버에게 전달할 접속 정보 (암호는 이 화면에만 나옵니다):
+회원에게 전달할 접속 정보 (암호는 이 화면에만 나옵니다):
 
   PGHOST=$PG_CONTAINER
   PGPORT=5432
@@ -130,5 +130,5 @@ cat <<EOF
   PGPASSWORD=$PW
 
 암호를 문서나 git 에 남기지 말고 당사자에게 직접 전달하세요.
-멤버용 규약: /srv/@@PFX@@/shared/documents/DB_ACCESS_규약.md
+회원용 규약: /srv/@@PFX@@/shared/documents/DB_ACCESS_규약.md
 EOF

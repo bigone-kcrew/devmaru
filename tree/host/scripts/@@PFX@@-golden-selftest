@@ -53,7 +53,7 @@ print("=== 이미지 ===")
 print(subprocess.run(["docker", "images", IMG, "--format", "  {{.Repository}}:{{.Tag}}  {{.ID}}"],
                      capture_output=True, text=True).stdout.rstrip())
 
-print("=== 런타임 — 기대값은 Dockerfile ARG 에서 읽는다 ===")
+print("=== 런타임 — 기대값은 Dockerfile ARG 에서 읽음 ===")
 for label, argname, cmd in [
     ("Claude Code",   "CLAUDE_CODE_VERSION",   "claude --version"),
     ("Codex",         "CODEX_VERSION",         "codex --version"),
@@ -92,7 +92,7 @@ ck("옛 경로 정리 코드", "GEMINI_LEGACY_ROOT", "grep -o GEMINI_LEGACY_ROOT
 print("=== Antigravity (agy) ===")
 have("agy CLI", "/usr/local/bin/agy")
 
-print("=== Superpowers 동기화 (0.4.29: 번들 경로·버전을 번들에서 읽는다 — 0.4.28 은 경로가 낡아 멤버 Claude 에서 로드 실패) ===")
+print("=== Superpowers 동기화 (0.4.29: 번들 경로·버전을 번들에서 읽음 — 0.4.28 은 경로가 낡아 회원 Claude 에서 로드 실패) ===")
 ck("Superpowers 동기화", "exit=0", "H=$(mktemp -d); HOME=$H @@PFX@@-plugin-sync >/dev/null 2>&1; echo exit=$?; rm -rf $H")
 ck("muse 기본 끄기 마커", "@@PFX@@-providers-v3", "grep -o @@PFX@@-providers-v3 /usr/local/bin/@@PFX@@-entrypoint | head -1")
 
@@ -103,7 +103,7 @@ ck("superpowers 차단", "true", "printenv SUPERPOWERS_DISABLE_TELEMETRY")
 ck("AGY 자동갱신 차단", "true", "printenv AGY_CLI_DISABLE_AUTO_UPDATE")
 
 # [0.6.1-office-begin] 사무 문서 도구 — 버전은 apt 최신이라 ARG 기대값이 없다. «동작하는가» 만 본다.
-print("=== 사무 문서 도구 (0.6.1: LibreOffice·한글 글꼴 — 버전은 고정하지 않는다) ===")
+print("=== 사무 문서 도구 (0.6.1: LibreOffice·한글 글꼴 — 버전은 고정하지 않음) ===")
 got = run("HOME=$(mktemp -d) soffice --headless --version")
 if re.match(r"LibreOffice \d+\.\d+\.\d+", got):
     print("  OK    %-24s %s" % ("LibreOffice", got)); npass += 1

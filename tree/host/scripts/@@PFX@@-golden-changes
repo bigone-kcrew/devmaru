@@ -73,7 +73,7 @@ def main(argv):
     if plan:
         print("PLAN — 쓸 파일: %s\n----\n%s----" % (cf, text)); return 0
     if os.geteuid() != 0:
-        print("root 로 실행한다: sudo @@PFX@@-golden changes %s   (내용만 볼 때는 --plan)" % ver); return 1
+        print("root 로 실행하세요: sudo @@PFX@@-golden changes %s   (내용만 볼 때는 --plan)" % ver); return 1
     tmp = "%s/.%s.changes.%d.tmp" % (RELEASES, ver, os.getpid())
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -82,13 +82,13 @@ def main(argv):
         os.chmod(tmp, 0o644)
         os.link(tmp, cf)          # 이미 있으면(그 사이 사람이 만들었으면) 실패 — 덮어쓰지 않는다
     except FileExistsError:
-        print("그 사이 파일이 생겼다 — 그대로 둔다: %s" % cf); return 0
+        print("그사이 파일이 생겼습니다 — 그대로 둡니다: %s" % cf); return 0
     except OSError as e:
         print("쓰기 실패: %s" % e); return 1
     finally:
         try: os.unlink(tmp)
         except OSError: pass
-    print("만들었다: %s\n%s" % (cf, text), end="")
+    print("만들었습니다: %s\n%s" % (cf, text), end="")
     return 0
 
 

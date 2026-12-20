@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 월요일 08:30 하트비트 점검. 기본 꺼짐 — 켜는 것은 관리자 결정
+
+[Timer]
+OnCalendar=Mon *-*-* 08:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

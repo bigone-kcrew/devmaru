@@ -257,7 +257,7 @@ if [ -n "$DR_EXTRA_DBS" ]; then
   done
   pass "extra DB dumps: $DR_EXTRA_DBS"
 else
-  echo "SKIP: DR_EXTRA_DBS empty (회원 DB 는 이번 DR 에 들어가지 않는다 — /etc/@@PFX@@/dr.conf)"
+  echo "SKIP: DR_EXTRA_DBS empty (회원 DB 는 이번 DR 에 들어가지 않습니다 — /etc/@@PFX@@/dr.conf)"
 fi
 
 # ---- mem0: DB(약 15MB) + SQLite 둘(ACL 색인 · history) + 설정·게이트웨이 코드

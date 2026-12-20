@@ -1,4 +1,4 @@
-# 업데이트 가이드 (운영자용)
+# 업데이트 가이드 (관리자용)
 
 > 자세한 서비스별 절차는 [SERVICE-UPDATE](SERVICE-UPDATE.md), 개발환경 이미지는 [GOLDEN](GOLDEN.md), 일상 운영은 [OPERATIONS](OPERATIONS.md) 4절. 핀 값 자체는 [PINS](PINS.md).
 
@@ -39,7 +39,7 @@
 | `/etc/caddy/Caddyfile` | 템플릿+모듈로 **다시 생성**(이전 파일은 `Caddyfile.bak.<시각>`) |
 | 비밀·env (`/opt/<접두어>/config/env/*.env`, `/etc/<접두어>/secrets/`) | **유지**(이미 있으면 안 건드림) |
 | `/etc/<접두어>/site.env` | 다시 쓰되 알려진 키와 **목록 밖 키는 그대로 보존**. 단 이름에 `PASSWORD·SECRET·TOKEN·KEY·CREDENTIAL` 이 있거나 `_URL` 로 끝나는 키는 목록에 없으면 보존되지 않습니다 |
-| `/etc/<접두어>/` 아래 기본 설정(공개 샌드박스 설정·앱 한도 등, 킷의 `host/etc`) | 없을 때만 생성(`--ignore-existing`) — **운영자 수정 유지** |
+| `/etc/<접두어>/` 아래 기본 설정(공개 샌드박스 설정·앱 한도 등, 킷의 `host/etc`) | 없을 때만 생성(`--ignore-existing`) — **관리자 수정 유지** |
 | 운영 안내 페이지(`/srv/<접두어>/admin-ops/site/index.html`) | 이미 있으면 **그대로**(새 판은 파일을 지우고 단계 재실행) |
 | `host/sudoers`→`/etc/sudoers.d/`, `host/sshd`→`/etc/ssh/sshd_config.d/`, `host/pam`→`/usr/share/pam-configs/`, `host/profile.d`→`/etc/profile.d/`, `host/libexec`→`/usr/local/libexec` | **덮어씀**(sudoers·sshd 는 검증 실패 시 되돌림). 직접 고친 sudoers·sshd 드롭인은 같은 파일 이름이면 사라집니다 — 별도 이름의 파일로 두세요 |
 | `/opt/<접두어>/bootstrap`·`samba`·`n8n-workflows`·`config/agent-defaults` | **덮어씀**(킷 것으로 동기화) |
@@ -59,7 +59,7 @@
 | 범위 | 방법 |
 |---|---|
 | 킷 전체 | 이전 릴리스 주소로 `sudo <접두어>-update <이전 tarball 주소>`(+ `--force`). 데이터 형식이 바뀐 변경은 되돌려지지 않으니 **백업**으로 복원(`<접두어>-restore plan`) |
-| 서비스 하나 | `service-update` 가 실패 시 자동 롤백. 수동: `<접두어>-rollback/<서비스>:<시각>` 이미지 태그와 `/var/backups/<접두어>/service-update/` 백업 |
+| 서비스 하나 | `service-update` 가 실패하면 자동으로 되돌림. 수동: `<접두어>-rollback/<서비스>:<시각>` 이미지 태그와 `/var/backups/<접두어>/service-update/` 백업 |
 | n8n 3.x → 2.x | n8n 보호가 만든 `/var/backups/<접두어>/n8n-pre-…/` 백업에서 복원([N8N](N8N.md)) |
 | Golden | `sudo <접두어>-golden rollback`(마지막 승격 이전 포인터) |
 

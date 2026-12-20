@@ -6,7 +6,7 @@ set -euo pipefail
 CADDY_DIR=${CADDY_DIR:-/etc/caddy}; BASE=paseo.@@DOMAIN@@; NET=@@PFX@@-dev-net
 HERE=$(cd "$(dirname "$0")" && pwd); DRY=${DRY:-0}
 act=${1:-}; m=${2:-}
-[[ $act == add || $act == remove ]] && [[ $m =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { echo "사용: $0 add|remove <멤버>" >&2; exit 2; }
+[[ $act == add || $act == remove ]] && [[ $m =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { echo "사용: $0 add|remove <회원>" >&2; exit 2; }
 F=$CADDY_DIR/Caddyfile; MD=$CADDY_DIR/members.d; MF=$MD/$m.caddy
 mkdir -p "$MD"
 B=$F.bak.pre-paseo-caddy-$(date +%Y%m%d-%H%M%S); cp -p "$F" "$B"

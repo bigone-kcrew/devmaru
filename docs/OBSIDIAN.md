@@ -86,9 +86,9 @@ sudo <접두어>-vault-deliver <ID>                        # 연결 정보(Setup
 - n8n Code 노드 샌드박스에는 JS `URL` 클래스가 없습니다. `URL` 로 파싱하지 말고 정규식으로 검사하세요(예: `^https://([^/@:?#]+)(?::\d+)?/open#`, 호스트 그룹을 `server` 의 호스트와 비교).
 - **URI 암호문(passphrase)은 절대 메일로 보내지 마세요.** 별도 경로(터미널·`pass-show`)로 전달합니다.
 
-### URI 암호문 임시 보관 (관리자가 URI 수명 동안 다시 볼 수 있게)
+### URI 암호문 임시 저장 (관리자가 URI 수명 동안 다시 볼 수 있게)
 - 회원 발급(`<접두어>-member-vault-setup`)과 `<접두어>-vault-deliver` 가 **성공한 뒤에만** URI 암호문을 `/opt/<접두어>/config/vaults/<ID>/uri-pass.keep`(root 0600, 1줄 만료 epoch + 2줄 암호문)에 보관합니다. 만료는 생성기의 실제 `usableUntil`(없으면 지금+7일). 전달·표시되지 않은 쌍(`rotate` 등)은 저장하지 않고, `rotate-credentials` 는 옛 보관분을 지웁니다. 새 쌍은 옛것을 대체합니다.
-- `sudo <접두어>-vault-admin pass-show <ID> --passphrase-fd N` — 보관분을 **fd N 에만** 씁니다(stdout 은 비어 있음; rc 0 성공·1 없음/만료·2 사용법). `pass-clear <ID>` 는 삭제(멱등). `status` 는 `pass_saved_until=<epoch>` 만 보여 주고 값은 보이지 않습니다.
+- `sudo <접두어>-vault-admin pass-show <ID> --passphrase-fd N` — 저장된 암호문을 **fd N 에만** 씁니다(stdout 은 비어 있음; rc 0 성공·1 없음/만료·2 사용법). `pass-clear <ID>` 는 삭제(멱등). `status` 는 `pass_saved_until=<epoch>` 만 보여 주고 값은 보이지 않습니다.
 - 만료분은 **아무 vault-admin 호출이나 주 1회 compaction** 때 지워집니다. `disable` 은 유지, `retire`·`purge` 는 삭제.
 - **DR 백업(`config-extra/vaults`)에서 제외**됩니다(킷 DR 은 회원 비밀을 담지만 이 임시 파일은 빼서 «URI 와 암호문이 한 백업에 함께» 가 되지 않게 함).
 
@@ -101,13 +101,13 @@ sudo <접두어>-vault-deliver <ID>                        # 연결 정보(Setup
 | `rotate ID` | Setup URI 파일만 다시 만듭니다(아무것도 폐기하지 않음) |
 | `rotate-credentials ID [--resume\|--rollback] [--channel …] [--to …]` | **접속 자격 회전**(유출 의심·회원 변경): CouchDB 비밀번호를 바꿔 모든 기기·옛 URI 를 끊고 서버 데몬은 재구축 없이 새 자격으로 이어 붙입니다. 새 Setup URI 를 `deliver` 로 전달. 중간에 끊기면 `rotate.state` 가 남아 새 회전을 거부 → `--resume` 또는 `--rollback`. rc: 1 변경 없음/자동 복원, 2 복원도 실패(수동 명령 출력), 3 전달만 실패(회전은 완료) |
 | `retire ID` | 접근 차단 후 보관(DB·폴더·비밀은 지우지 않음) |
-| `pass-show ID --passphrase-fd N` · `pass-clear ID` | 보관된 URI 암호문을 fd 로만 꺼내기 · 삭제(위 «URI 암호문 임시 보관») |
-| `purge ID [--plan] --yes` | **보관(retired)된 vault 영구 삭제**(아래). 되돌릴 수 없음 |
+| `pass-show ID --passphrase-fd N` · `pass-clear ID` | 저장된 URI 암호문을 fd 로만 꺼내기 · 삭제(위 «URI 암호문 임시 저장») |
+| `purge ID [--plan] --yes` | **보관 상태(retired)인 vault 영구 삭제**(아래). 되돌릴 수 없음 |
 
 `rotate-credentials`·`retire`·`disable`·`purge` 는 **관리자 승인이 필요한 명령**입니다(AI 에이전트는 명령을 준비만).
 
-### 보관 vault 영구 삭제 (`<접두어>-vault-admin purge ID [--plan] --yes`)
-`retire` 는 DB·폴더·복구 코드·E2EE 암호문을 «보관» 하고 같은 회원 ID 의 재사용을 거부합니다. 시험 계정처럼 같은 ID 를 반복해 쓰려면 보관본을 비워야 하며 `purge` 가 그 일을 합니다. **되돌릴 수 없습니다.**
+### 보관 상태 vault 영구 삭제 (`<접두어>-vault-admin purge ID [--plan] --yes`)
+`retire` 는 DB·폴더·복구 코드·E2EE 암호문을 지우지 않고 남겨 두며(보관 상태) 같은 회원 ID 의 재사용을 거부합니다. 시험 계정처럼 같은 ID 를 반복해 쓰려면 보관 상태의 vault 를 영구 삭제해야 하며 `purge` 가 그 일을 합니다. **되돌릴 수 없습니다.**
 - 순서: `retire ID` → 회원 계정 삭제(`member-remove`) → `purge ID --plan`(지울 것만 출력, 변경 없음) → `purge ID --yes`. 끝나면 같은 ID 를 다시 발급할 수 있습니다.
 - 지우는 순서(`[n/5]` 진행 줄): ① 사전 점검 ② CouchDB DB `vault-<ID>`(+남은 `v_<ID>` 사용자 문서) ③ 폴더 `/srv/<접두어>/vaults/<ID>` ④ 비밀·실행 상태 `/opt/<접두어>/config/vaults/<ID>` ⑤ 레지스트리 항목(**맨 마지막** — 중간에 끊기면 «보관» 항목이 남으므로 같은 명령을 다시 실행). 마지막에 `OK purge <ID>`.
 - 거부(rc 1, 한 줄 사유): 보관 상태 아님 · 시스템 회원 계정이 아직 있음 · 데몬 `<접두어>-vault-<ID>` 실행 중 · 폴더·비밀 경로가 «심볼릭 링크 아님·정확히 root/<ID>» 가 아님. `--yes`·`--plan` 둘 다 없거나 잘못된 ID 는 rc 2, 정비 락 사용 중은 rc 75.
@@ -128,7 +128,7 @@ sudo <접두어>-vault-deliver <ID>                        # 연결 정보(Setup
 | CouchDB 데이터 `/srv/<접두어>/services/vault/couchdb/data` | ✅ **중지 복사**(1차 rsync 는 실행 중, 2차는 `vault-couchdb` 를 잠깐(보통 수 초) 멈추고) → `vault/couchdb-data/` |
 | 레지스트리 `vaults.json` | ✅ `vault/vaults.json` |
 | 회원 비밀(CouchDB 비밀번호·**E2EE 암호문**·복구 코드) `/opt/<접두어>/config/vaults/` | ✅ `config-extra/vaults/` |
-| URI 암호문 임시 보관 `config/vaults/<ID>/uri-pass.keep` | ❌ **일부러 뺍니다**(config-extra 복사에서 제외, 위 «URI 암호문 임시 보관») |
+| URI 암호문 임시 저장 `config/vaults/<ID>/uri-pass.keep` | ❌ **일부러 뺍니다**(config-extra 복사에서 제외, 위 «URI 암호문 임시 저장») |
 | 관리자 자격 `env/vault.env` | ✅ `config/env/vault.env`(기존 env 포함 규칙) |
 | 회원 노트 폴더 `/srv/<접두어>/vaults/<ID>` | ❌ DB 의 작업 사본이라 넣지 않습니다(복원 뒤 데몬이 DB 에서 다시 만들거나 폴더의 새 파일을 올림). 회원 홈·workspace 백업(`backup-run`)에도 들어가지 않습니다 |
 

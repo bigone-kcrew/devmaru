@@ -98,7 +98,7 @@ update_one() { # <name> <dir> <ctr> <secs>
   if [ "$ok" = 1 ]; then echo "[$name] 4/5 헬스 확인(최대 ${secs}초)"; wait_ok "$ctr" "$secs" || ok=0; fi
   if [ "$ok" = 1 ]; then
     echo "[$name] 5/5 성공: $(running_ref "$ctr")"
-    install -d -m 0700 "$LG" && tar -C "$C" --exclude='*.failed-*' -cf "$LG/$name.tar.new" . && mv -f "$LG/$name.tar.new" "$LG/$name.tar" && echo "  > 성공 상태 저장(롤백용): $LG/$name.tar"
+    install -d -m 0700 "$LG" && tar -C "$C" --exclude='*.failed-*' -cf "$LG/$name.tar.new" . && mv -f "$LG/$name.tar.new" "$LG/$name.tar" && echo "  > 성공 상태 저장(되돌리기용): $LG/$name.tar"
     return 0
   fi
   echo "[$name] 실패 — 롤백합니다"
@@ -123,10 +123,10 @@ for n in $NAMES; do
   IFS='|' read -r name dir ctr secs <<<"$(grep "^$n|" <<<"$LIST")"
   if [ "$MODE" != apply ]; then
     echo "[$name]"; show_state "$name" "$dir" "$ctr"
-    [ "$MODE" = plan ] && echo "  적용하면: 백업($([ "$name" = postgres ] && echo 'DB 덤프 포함' || echo 'compose·env·데이터')) → 이미지 받기·빌드 → 올리기 → 헬스(${secs}초) → 실패 시 롤백"
+    [ "$MODE" = plan ] && echo "  적용하면: 백업($([ "$name" = postgres ] && echo 'DB 덤프 포함' || echo 'compose·env·데이터')) → 이미지 받기·빌드 → 올리기 → 헬스(${secs}초) → 실패 시 되돌리기"
     continue
   fi
-  update_one "$name" "$dir" "$ctr" "$secs" || { rc=1; vrec "$name" "" fail; echo "중단: $name 에서 실패(롤백 시도 완료). 남은 서비스는 건드리지 않았습니다."; break; }
+  update_one "$name" "$dir" "$ctr" "$secs" || { rc=1; vrec "$name" "" fail; echo "중단: $name 에서 실패(되돌리기 시도 완료). 남은 서비스는 건드리지 않았습니다."; break; }
   vrec "$name" "$(running_ref "$ctr")" ok
 done
 [ "$MODE" = plan ] && echo "안내: 위는 계획입니다. 실제로 갱신하려면 sudo $PFX-service-update $TARGET --apply"

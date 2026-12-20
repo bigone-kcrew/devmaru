@@ -1,6 +1,6 @@
 # 릴리스 가이드
 
-> 개발은 [DEVELOPING](DEVELOPING.md), 기여 규칙은 [CONTRIBUTING](CONTRIBUTING.md). 운영자가 받는 쪽은 [UPDATING](UPDATING.md).
+> 개발은 [DEVELOPING](DEVELOPING.md), 기여 규칙은 [CONTRIBUTING](CONTRIBUTING.md). 관리자가 받는 쪽은 [UPDATING](UPDATING.md).
 >
 > **두 가지 레이아웃.** 이 문서의 `kit/…` 경로는 둘 다에서 같습니다(공개 저장소에서는 `kit` 가 `.` 를 가리키는 링크).
 > - **소유자 작업 폴더**: `kit/`(정본)·`dev/`·`publish-github.sh`(루트)·`kit/make-repo.sh` 가 있습니다.
@@ -43,6 +43,15 @@
 - 수동 경로 — **소유자 작업 폴더**: 루트의 `publish-github.sh`(`--dry-run`: 점검·트리 생성·변경 요약까지 · 인자 없음: 푸시+릴리스 · `--no-release`: 푸시만). 저장소 기본값은 소유자 저장소이고 `DEVMARU_GH_REPO` 로 바꿉니다. 릴리스 본문은 CHANGELOG 의 해당 버전 절입니다. force push 는 하지 않습니다.
 - 수동 경로 — **공개 저장소**: `bash dev/publish-github.sh [--dry-run|--no-release]`(범용). 저장소는 `DEVMARU_GH_REPO=<owner>/<name>`(없으면 `git remote` origin·`gh repo view` 에서 찾고, 못 찾으면 멈춤). 순서: `check-release` → `make-kit.sh` 로 tarball(`./out`) → 임시 clone 에 tarball 내용을 덮어쓰기 → **변경 요약·계획 출력** → 커밋 → 푸시(force 없음) → `gh release create v<V>`(tarball·`.sha256`·있으면 `.sig` 첨부, 본문은 CHANGELOG 의 `## <V>` 절). 커밋 작성자 이메일은 `gh api user` 의 id·계정으로 만든 `<id>+<계정>@users.noreply.github.com`, `Co-Authored-By` 는 넣지 않습니다. 이미 같은 태그의 릴리스가 있으면 푸시 전에 멈춥니다. tarball 에 없는 파일(`dev/`·`tests/`·`.github/`)과 킷에서 지운 옛 파일 정리는 일반 `git` 흐름으로 합니다.
 - 공개 저장소에서의 전체 흐름 예: `DEVMARU_GH_REPO=<owner>/<name> bash dev/release.sh --baseline <직전 tarball> --publish`(드라이런은 `--publish` 없이).
+
+### 3-1. 푸시 전 관문과 CI 대기 (두 공개 스크립트 공통)
+
+2026-12-18 에 전역 gitignore 가 파일 2개를 떨어뜨려 공개 `main` 이 불완전했고 CI 가 연달아 빨개졌습니다. 그래서 `publish-github.sh`(소유자 폴더)·`dev/publish-github.sh`(공개 저장소)는 푸시 **전에** 다음을 하고, 하나라도 실패하면 푸시하지 않습니다(`--dry-run` 도 여기까지 똑같이 돕니다).
+
+1. **트리 완전성**: 만든 트리(소유자 폴더는 `make-repo.sh` 결과, 공개 저장소는 tarball 목록)의 모든 파일이 `git add` 뒤 커밋 대상에 있는지 비교 — 빠진 파일 이름을 출력하고 멈춥니다.
+2. **CI 와 같은 점검**을, 커밋한 바로 그 임시 clone 에서: `bash kit/check-release.sh` · `bash kit/tests/run-all.sh --fast` · `bash dev/ci-lint.sh bash-n` · `bash dev/ci-lint.sh pyast`. 실패한 항목 이름을 출력합니다. 비상시에만 `--skip-tree-test` 로 건너뛸 수 있고(크게 경고, 트리 완전성은 그대로 검사), CI 가 빨개질 수 있습니다.
+
+푸시(·릴리스) **뒤**에는 `gh` 가 있으면 그 커밋의 `CI` 워크플로 실행을 최대 12분 기다려 결론을 출력합니다. 실패하면 실패 단계(`gh run view --log-failed` 에서 `실패|FAIL` 줄 20개까지)를 보이고 비영으로 끝나며, 12분 안에 끝나지 않으면 종료 코드 3 입니다. `--no-ci-wait` 로 건너뜁니다. 시험은 `kit/tests/publish_gate_test.sh`(로컬 bare 저장소·가짜 `gh`).
 
 ## 4. 익명 재검증 (로그인 없이)
 

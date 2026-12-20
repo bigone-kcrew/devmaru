@@ -1,0 +1,1002 @@
+#!/usr/bin/env python3
+"""@@PFX@@-golden-auto — Golden 자동 업데이트 컨트롤러(선택 모듈 golden-auto, 기본 꺼짐 · docs/GOLDEN-AUTO.md). root.
+  @@PFX@@-golden-auto run [--plan]       주간 흐름(타이머 «run --scheduled» 는 매일 01:10 — 일요일만 새로 시작, 다른 날은 메모리 부족으로 멈춘 실행 이어 하기만).
+                                       사전 점검 → 후보 계산 → RC·승격 → 회원 컨테이너 갱신 → 점검 → 이미지 정리. 같은 날(12시간 안) 끝나지 않은 실행은 남은 단계부터 이어 합니다.
+  @@PFX@@-golden-auto members [--plan]   대기 회원 컨테이너 갱신 재시도와 이미지 정리(매일 03:10 타이머). GitHub 조회 0회.
+  @@PFX@@-golden-auto heartbeat          월요일 아침 점검: 일요일 08:00 까지 주간 실행 기록이 없으면 긴급 알림.
+  @@PFX@@-golden-auto status             상태 요약(읽기 전용 — 회원 이름은 내지 않습니다).
+--plan 은 아무것도 바꾸지 않습니다(상태·감사 기록·알림·정비 락·Dockerfile 그대로. 업스트림 판정은 golden check 30분 캐시 기준, GitHub 숙성 조회 0회).
+
+정책(사용자 결정)
+  승인 단계 없는 무인 실행 · 알림은 한 방향. 시간 창 00:40~04:25(하드 스톱 04:25).
+  시작 조건: 검사 파일(guards.d, GA_PHASE=start)이 모두 통과할 때 — 02:30 까지 2분 간격으로 기다리고, 안 되면 그 주 건너뜀(주의). 검사 파일이 없으면 바로 시작.
+  멈추는 조건: HOLD(/etc/@@PFX@@/golden-auto/HOLD) · VETO(/etc/@@PFX@@/golden-auto/veto.d/* — 있으면 유효, «expires=<epoch>» 가 지났으면 무효, 못 읽으면 유효) · 루트 여유 < 15 GiB(긴급).
+  채택: @@PFX@@-golden-rc 의 AUTO 항목 중 패치·마이너, 게시 뒤 72시간 이상 지난 판만. ★major·손 핀·역행·deprecated/yanked·게시 시각 모름은 건너뜀(주의).
+        Paseo 는 사람이 평가한 판(releases/mins.conf 의 PASEO_EVALUATED)일 때만 채택, 아니면 건너뜀(주의 — NEEDS_HUMAN).
+  RC·승격은 원클릭(@@PFX@@-golden update-all --yes --pin-file --no-members)이 합니다. RC·selftest·canary·승격 FAIL 은 회차 중단(긴급).
+  회원 컨테이너: @@PFX@@-member-update-all --skip-busy --deadline(04:20). 작업 중 판정은 @@PFX@@-member-busy(최근 15분 CPU·새 에이전트 프로세스, tmux 제외).
+        작업 중인 회원은 절대 강제로 다시 만들지 않습니다. 대기 회원은 매일 03:10 다시 시도하고 7일 넘으면 주의 알림(이름 없이 인원만).
+  이미지 정리: 현재·직전 1개·컨테이너가 쓰는 이미지·보관 목록(keep-images.list)은 지우지 않습니다.
+        @@PFX@@-dev:<X.Y.Z>[-rcN] 태그 중 포인터에서 밀려난 지 7일 지났고 마지막 점검이 정상이면 docker rmi(강제 아님).
+  메모리(선택): golden-auto.conf 의 MEM_START_GIB(이 값 이상일 때만 RC 시작)·MEM_ABORT_GIB(RC 도중 이 아래면 멈춤, 다음 날 01:10 이어 하기). 기본 0 = 보지 않음.
+  알림: /etc/@@PFX@@/apps/config.json 의 notify_url·notify_token_file(웹훅, 실패하면 outbox 에 남겨 다음에 다시) + golden-auto.conf 의 NOTIFY_EMAIL(메일).
+        둘 다 없으면 로그·감사 기록에만 남깁니다.
+종료 코드: 0 완료(할 일 없음·건너뜀 포함) · 3 멈춤(포인터 그대로) · 4 승격은 됐고 뒤 단계 일부 실패 · 1 오류·긴급 · 2 사용법
+"""
+import sys; sys.dont_write_bytecode = True
+import datetime, fcntl, importlib.machinery, importlib.util, json, os, re, shutil, signal, subprocess, tempfile, time, urllib.request
+
+STATE = "/var/lib/@@PFX@@/golden-auto"                 # state.json · audit.jsonl · outbox.jsonl · ALERT · pins.json · logs/ (0700/0600)
+CONF = "/etc/@@PFX@@/golden-auto"                       # golden-auto.conf · HOLD · veto.d/ · guards.d/ · github.token(root 0600) · keep-images.list
+NOTIFY_CFG = "/etc/@@PFX@@/apps/config.json"            # 킷 공용 웹훅(앱 동기화·DB 정책과 같은 값)
+MAIL = "/usr/local/sbin/@@PFX@@-notify-mail"
+LOCK = "/run/@@PFX@@-golden-auto.lock"
+GOLDEN = "/usr/local/sbin/@@PFX@@-golden"
+RC_SRC = "/opt/@@PFX@@/scripts/@@PFX@@-golden-rc"
+MUA = "/opt/@@PFX@@/scripts/@@PFX@@-member-update-all"
+MINS = "/opt/@@PFX@@/images/dev/releases/mins.conf"
+POINTER = "/opt/@@PFX@@/config/dev-container.env"
+GU = "/var/lib/@@PFX@@/golden-update"                   # 원클릭 상태(last-promote.json)
+DISK = "/"
+OWNER_UID = 0                                           # guards.d 파일 소유자(시험만 바꿈)
+
+WIN = ((0, 40), (4, 25))         # 시간 창 00:40~04:25 · 하드 스톱 04:25
+MEMBERS_END = (4, 20)            # 회원 갱신: 이 시각 뒤에는 다음 회원을 시작하지 않음
+GRACE_END = (4, 29)              # 하드 스톱 때 원클릭이 승격 단계([4/5])면 여기까지 기다림
+START_GIVEUP = (2, 30)           # 시작 조건(guards.d start)을 이 시각까지 기다림
+START_POLL = 120
+RC_BUDGET_MIN = 150              # RC·승격 예상 최대(콜드 빌드 ~100분 + selftest·canary)
+MIN_FREE_GIB = 15
+MIN_AGE_H = 72
+GH_MIN = 48                      # 판정·원클릭 재조회·RC·숙성 확인 + 여유
+WAIT_ALERT_DAYS = 7
+IMG_KEEP_DAYS = 7
+RESUME_H = 12
+RESUME_MEM_H = 36                # 메모리 부족으로 멈춘 실행은 다음 날 01:10 에 한 번 이어 함
+MEMINFO = "/proc/meminfo"
+POLL = 10
+STAGES = ["candidates", "promote", "members", "verify", "cleanup"]
+OUR_TAG = re.compile(r"^@@PFX@@-dev:(\d+)\.(\d+)\.(\d+)(-rc\d+)?$")
+VER = re.compile(r"^(\d{1,4})\.(\d{1,4})\.(\d{1,6})$")
+# 숙성(게시 시각) 확인 출처 — AUTO 항목과 같은 이름(@@PFX@@-golden-check 의 조회처)
+SOURCES = {"Claude Code": ("npm", "@anthropic-ai/claude-code"), "Codex": ("npm", "@openai/codex"), "Paseo": ("npm", "@getpaseo/cli"),
+           "pnpm": ("npm", "pnpm"), "Playwright": ("npm", "playwright"), "Bun": ("gh", "oven-sh/bun"), "uv": ("gh", "astral-sh/uv"),
+           "Antigravity": ("gh", "google-antigravity/antigravity-cli"), "python-pptx": ("pypi", "python-pptx"), "lxml": ("pypi", "lxml"),
+           "Pillow": ("pypi", "Pillow"), "XlsxWriter": ("pypi", "XlsxWriter")}
+PLAN = False
+LEVEL = {"info": "정보", "warn": "주의", "crit": "긴급"}
+_LK = None
+_GH_LAST = [0.0]
+_TERM = [False]                  # SIGTERM 받음(systemd 시간 제한·종료)
+_CHILD = [None]                  # run_until 이 지켜보는 자식 — 있으면 신호는 자식 처리에 맡긴다
+
+
+def now():
+    return time.time()
+
+
+def sleep(s):
+    time.sleep(s)
+
+
+def say(s=""):
+    print(s, flush=True)
+
+
+def hhmm(t=None):
+    lt = time.localtime(now() if t is None else t)
+    return lt.tm_hour * 60 + lt.tm_min
+
+
+def today_at(hm, t=None):
+    lt = time.localtime(now() if t is None else t)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hm[0], hm[1], 0, 0, 0, -1))
+
+
+def in_window(t=None):
+    m = hhmm(t)
+    return WIN[0][0] * 60 + WIN[0][1] <= m < WIN[1][0] * 60 + WIN[1][1]
+
+
+# ---- 파일·상태 ------------------------------------------------------------
+def jload(p, default=None):
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def jsave(p, d):
+    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".tmp.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(d, fh, ensure_ascii=False, indent=1); fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def sp(name):
+    return os.path.join(STATE, name)
+
+
+def conf():
+    """golden-auto.conf(KEY=VALUE, # 주석). 없으면 빈 값"""
+    d = {}
+    try:
+        for ln in open(os.path.join(CONF, "golden-auto.conf"), encoding="utf-8"):
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and "=" in ln:
+                k, v = ln.split("=", 1)
+                d[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return d
+
+
+def conf_gib(key):
+    """메모리 기준(GiB). 비었거나 잘못된 값은 0(= 보지 않음)"""
+    try:
+        return max(0.0, float(conf().get(key) or 0))
+    except ValueError:
+        return 0.0
+
+
+def load_state():
+    d = jload(sp("state.json"), {})
+    return d if isinstance(d, dict) else {}
+
+
+def save_state(st):
+    if not PLAN:
+        jsave(sp("state.json"), st)
+
+
+def audit(event, **kw):
+    """감사 기록(JSON 한 줄, 0600). 회원 이름은 넣지 않는다"""
+    if PLAN:
+        return
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(os.open(sp("audit.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(dict(at=time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now())), event=event, **kw), ensure_ascii=False) + "\n")
+
+
+def lock():
+    """컨트롤러끼리 한 번에 하나(주간·매일 흐름). 바쁘면 False"""
+    global _LK
+    _LK = open(os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600), "r+")
+    try:
+        fcntl.flock(_LK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+# ---- 알림 -------------------------------------------------------------------
+def post(url, token, text):
+    req = urllib.request.Request(url, data=json.dumps({"text": text}, ensure_ascii=False).encode(),
+                                 headers={"Content-Type": "application/json", "X-Token": token})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
+def mail(addr, subject, text):
+    """관리자 메일 1통(@@PFX@@-notify-mail notice — mail 모듈의 SMTP 설정). -> 오류 사유 또는 None"""
+    try:
+        r = subprocess.run([MAIL, "notice", "--email", addr, "--subject", subject], input=text[:1900], capture_output=True, text=True, timeout=60)
+        return None if r.returncode == 0 else "종료 코드 %d" % r.returncode
+    except (OSError, subprocess.SubprocessError) as e:
+        return type(e).__name__
+
+
+def notify(level, text):
+    """웹훅(설정돼 있으면 — 일시 실패는 outbox 에 남겨 다음에) + 메일(설정돼 있으면). 둘 다 없으면 로그·감사 기록만(나중에 켜도 옛 알림이 쏟아지지 않게)"""
+    msg = "[Golden 자동·%s] %s" % (LEVEL[level], text)
+    if PLAN:
+        say("  (알림 %s — --plan 이라 보내지 않음) %s" % (LEVEL[level], text)); return
+    say("  알림 %s: %s" % (LEVEL[level], text))
+    cfg = jload(NOTIFY_CFG, {}) or {}
+    url, tokf = cfg.get("notify_url") or "", cfg.get("notify_token_file") or ""
+    sent, err, queued, rejected = 0, None, 0, []
+    if re.match(r"^https?://", url):
+        box = sp("outbox.jsonl")
+        queue = []
+        try:
+            with open(box, encoding="utf-8") as fh:
+                queue = [json.loads(ln) for ln in fh if ln.strip()]
+        except (OSError, ValueError):
+            pass
+        queue = [msg] + queue if level == "crit" else queue + [msg]      # 새 긴급을 먼저
+        rest = []
+        try:
+            token = open(tokf, encoding="utf-8").read().strip() if tokf else ""
+        except OSError as e:
+            err, rest, queue = type(e).__name__, list(queue), []
+        for i, m in enumerate(queue):
+            try:
+                post(url, token, m); sent += 1
+            except Exception as e:      # 알림 실패로 흐름을 죽이지 않는다
+                if http_4xx(e):         # 영구 거부(형식·토큰) — 다시 보내도 같으니 outbox.rejected 로 옮기고 다음 메시지를 계속
+                    rejected.append(m); continue
+                err, rest = type(e).__name__, queue[i:]      # 일시 실패 — 남은 것을 outbox 에 두고 다음 알림 때 다시
+                break
+        if len(rest) > 50:      # 넘치면 오래된 것부터 버리되 방금 메시지는 남긴다
+            rest = [m for m in rest if m == msg][:1] + [m for m in rest if m != msg][-49:]
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        if rejected:
+            with open(os.open(box.replace(".jsonl", ".rejected.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(m, ensure_ascii=False) + "\n" for m in rejected)
+        with open(os.open(box + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(m, ensure_ascii=False) + "\n" for m in rest)
+        os.replace(box + ".tmp", box)
+        queued = len(rest)
+    addr = conf().get("NOTIFY_EMAIL", "")
+    merr = mail(addr, "Golden 자동 업데이트 — %s" % LEVEL[level], msg) if addr else None
+    audit("notify", level=level, webhook=bool(url), sent=sent, queued=queued, rejected=len(rejected), error=err, mail=bool(addr), mail_error=merr)
+
+
+def http_4xx(e):
+    c = getattr(e, "code", None)
+    if not isinstance(c, int):
+        m = re.search(r"HTTP(?: Error)? (\d{3})\b", str(e))
+        c = int(m.group(1)) if m else None
+    return c is not None and 400 <= c < 500
+
+
+# ---- 멈춤 조건·검사 파일 -------------------------------------------------------
+def veto():
+    """유효한 VETO 의 사유 또는 None. veto.d 의 파일(링크 가능)은 있으면 유효, «expires=<epoch>» 줄이 있고 지났으면 무효, 못 읽으면 유효(보수적)"""
+    d = os.path.join(CONF, "veto.d")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return None
+    for n in names:
+        f = os.path.join(d, n)
+        try:
+            kv = dict(ln.split("=", 1) for ln in open(f, encoding="utf-8").read().splitlines() if "=" in ln)
+            if "expires" in kv and int(kv["expires"].strip()) <= now():
+                continue
+            return "VETO %s(%s%s)" % (n, kv.get("reason", "").strip()[:60] or "사유 없음", ", 만료 %s" % kv["expires"].strip()[:12] if "expires" in kv else "")
+        except (OSError, ValueError, UnicodeDecodeError):
+            return "VETO %s(내용을 읽지 못해 유효로 봄)" % n
+    return None
+
+
+def stopper():
+    """HOLD·VETO 사유 또는 None"""
+    if os.path.lexists(os.path.join(CONF, "HOLD")):
+        return "HOLD(%s/HOLD)" % CONF
+    return veto()
+
+
+def guards(phase):
+    """guards.d 의 검사 파일(이름 NN-이름[.sh] · root 소유 · 그룹/기타 쓰기 없음 · 실행 가능 · 일반 파일)을 인자 없이 부른다(환경 GA_PHASE=start|rc|members).
+    사이트마다 다른 조건(다른 작업이 끝났는지·부하 등)은 여기에 넣는다. 실패 사유 또는 None"""
+    d = os.path.join(CONF, "guards.d")
+    if not os.path.isdir(d):
+        return None
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        stt = os.lstat(p)
+        if not re.fullmatch(r"[0-9]{2}-[a-z0-9-]+(\.sh)?", n) or not os.path.isfile(p) or os.path.islink(p) \
+                or stt.st_uid != OWNER_UID or stt.st_mode & 0o022 or not stt.st_mode & 0o100:
+            return "검사 파일 규칙 위반: %s(이름·소유자·권한·링크) — 이 파일이 있는 동안은 진행하지 않습니다" % n
+        if PLAN:
+            say("  (검사 파일 %s — 실제 실행 때 GA_PHASE=%s 로 부릅니다)" % (n, phase)); continue
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "GA_PHASE": phase}
+        if os.environ.get("TZ"):
+            env["TZ"] = os.environ["TZ"]
+        try:
+            r = subprocess.run([p], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL, env=env)
+            last = (r.stdout.strip().splitlines() or [""])[-1][:160]
+            if r.returncode != 0:
+                return "검사 %s 실패(%d): %s" % (n, r.returncode, last)
+        except subprocess.TimeoutExpired:
+            return "검사 %s 시간 초과(20초)" % n
+    return None
+
+
+def guards_retry(phase):
+    """검사 실패면 5분 뒤 다시(최대 3번, 하드 스톱 전까지). 통과면 None"""
+    for i in range(3):
+        why = guards(phase)
+        if not why or PLAN or i == 2 or now() + 300 >= today_at(WIN[1]):
+            return why
+        say("  %s — 5분 뒤 다시 봅니다" % why); sleep(300)
+    return why
+
+
+def wait_start():
+    """시작 조건(guards.d, GA_PHASE=start)을 02:30 까지 기다림(2분 간격). 통과면 None, 못 하면 마지막 사유"""
+    while True:
+        why = guards("start")
+        if not why or PLAN or now() >= today_at(START_GIVEUP):
+            return why
+        say("  시작 조건 대기: %s — %d초 뒤 다시" % (why, START_POLL)); sleep(START_POLL)
+
+
+def mem_gib():
+    """MemAvailable(GiB). 못 읽으면 0(= 부족으로 봄)"""
+    try:
+        m = re.search(r"(?m)^MemAvailable:\s+(\d+) kB", open(MEMINFO, encoding="utf-8").read())
+        return int(m.group(1)) / 2 ** 20 if m else 0.0
+    except OSError:
+        return 0.0
+
+
+def free_gib():
+    return shutil.disk_usage(DISK).free / 2 ** 30
+
+
+# ---- 업스트림·숙성 ------------------------------------------------------------
+def gh_token():
+    """root 소유 0600 토큰 파일이면 값, 아니면 None(익명 — 조회 사이 2초 간격)"""
+    p = os.path.join(CONF, "github.token")
+    try:
+        s = os.stat(p)
+        if s.st_uid != 0 or s.st_mode & 0o077:
+            return None
+        return open(p, encoding="utf-8").read().strip() or None
+    except OSError:
+        return None
+
+
+def http_json(url):
+    h = {"User-Agent": "@@PFX@@-golden-auto", "Accept": "application/json"}
+    if "api.github.com" in url:
+        tok = gh_token()
+        if tok:
+            h["Authorization"] = "Bearer " + tok
+        else:
+            wait = _GH_LAST[0] + 2 - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _GH_LAST[0] = time.time()
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
+        return json.load(r)
+
+
+def gh_remaining():
+    """GitHub API 남은 조회 수(rate_limit 조회는 한도를 쓰지 않는다). 모르면 None"""
+    try:
+        v = http_json("https://api.github.com/rate_limit")["resources"]["core"]["remaining"]
+        return v if type(v) is int else None
+    except Exception:
+        return None
+
+
+def iso_epoch(s):
+    s = s.strip().replace("Z", "+00:00")
+    s = re.sub(r"\.\d+", "", s)
+    return datetime.datetime.fromisoformat(s).timestamp()
+
+
+def published(name, ver):
+    """(게시 epoch, 문제 사유 또는 None) — 알 수 없으면 (None, 사유)"""
+    kind, ref = SOURCES.get(name, (None, None))
+    try:
+        if kind == "npm":
+            d = http_json("https://registry.npmjs.org/%s" % ref.replace("/", "%2f"))
+            dep = (d.get("versions", {}).get(ver) or {}).get("deprecated")
+            return iso_epoch(d["time"][ver]), ("deprecated" if dep else None)
+        if kind == "pypi":
+            d = http_json("https://pypi.org/pypi/%s/%s/json" % (ref, ver))
+            ups = [iso_epoch(u["upload_time_iso_8601"]) for u in d.get("urls") or []]
+            bad = d.get("info", {}).get("yanked") or any(u.get("yanked") for u in d.get("urls") or [])
+            return (min(ups) if ups else None), ("yanked" if bad else None if ups else "파일 없음")
+        if kind == "gh":
+            d = http_json("https://api.github.com/repos/%s/releases/latest" % ref)
+            tag = d.get("tag_name", "")
+            for pre in ("bun-", "v"):
+                tag = tag[len(pre):] if tag.startswith(pre) else tag
+            if tag != ver:
+                return None, "최신 릴리스가 %s 로 바뀜" % tag[:20]
+            return iso_epoch(d["published_at"]), ("prerelease" if d.get("prerelease") or d.get("draft") else None)
+    except Exception as e:
+        return None, "조회 실패 %s" % type(e).__name__
+    return None, "숙성 확인 출처 없음"
+
+
+def vt(v):
+    m = VER.match(v or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def golden(*args, timeout=600):
+    return subprocess.run([GOLDEN] + list(args), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
+
+
+def auto_names():
+    """@@PFX@@-golden-rc 의 AUTO(자동으로 올릴 수 있는 항목) 이름 — 원클릭과 같은 목록"""
+    ld = importlib.machinery.SourceFileLoader("golden_rc", RC_SRC)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("golden_rc", ld))
+    ld.exec_module(m)
+    return set(m.AUTO)
+
+
+def paseo_evaluated():
+    try:
+        m = re.search(r"(?m)^PASEO_EVALUATED=(\S+)[ \t]*$", open(MINS, encoding="utf-8").read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def pointer():
+    try:
+        for ln in open(POINTER, encoding="utf-8"):
+            if ln.startswith("GOLDEN_IMAGE="):
+                return ln.strip().split("=", 1)[1]
+    except OSError:
+        pass
+    return ""
+
+
+def docker(*args, timeout=60):
+    return subprocess.run(["docker"] + list(args), capture_output=True, text=True, timeout=timeout)
+
+
+def image_id(img):
+    r = docker("image", "inspect", "--format", "{{.Id}}", img)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def running_dev():
+    r = docker("ps", "--format", "{{.Names}}")
+    return sum(1 for n in r.stdout.split() if n.startswith("dev-")) if r.returncode == 0 else -1
+
+
+# ---- 단계 -------------------------------------------------------------------
+class Stop(Exception):
+    """단계가 흐름을 멈춤. level: warn(포인터 그대로·다음 주 다시) · crit(긴급)"""
+    def __init__(self, level, msg, code=None, resume=False, kind=None):
+        super().__init__(msg); self.level, self.msg, self.resume, self.kind = level, msg, resume, kind
+        self.code = code if code is not None else 1 if level == "crit" else 3
+
+
+def on_term(signum, frame):
+    """SIGTERM: run_until 이 자식을 지켜보는 중이면 그쪽이 안전하게 멈추게(승격 단계 기다림·회원 1명 단위) 표시만, 아니면 지금 단계를 긴급으로 멈춤"""
+    _TERM[0] = True
+    if _CHILD[0] is None:
+        raise Stop("crit", "SIGTERM 을 받아 멈췄습니다(systemd 시간 제한 또는 종료)")
+
+
+def stage_candidates(run, st):
+    if not PLAN:
+        gh = gh_remaining()
+        if gh is not None and gh < GH_MIN:
+            raise Stop("warn", "GitHub 남은 조회 %d회 < 필요 %d회 — 이번 주 건너뜀(github.token 을 두면 한도가 늘어납니다)" % (gh, GH_MIN))
+    r = golden("check", "--json", *([] if PLAN else ["--refresh"]), timeout=900)
+    try:
+        d = json.loads(r.stdout); up = d["upstream"]; assert isinstance(up, list)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise Stop("warn", "golden check 결과를 읽지 못했습니다(종료 코드 %d)" % r.returncode)
+    errs = [x.get("name") for x in up if x.get("state") == "error"]
+    if errs:
+        raise Stop("warn", "업스트림 조회 실패 %d개(%s) — 원클릭이 ② 에서 멈추므로 이번 주 건너뜀" % (len(errs), ", ".join(map(str, errs[:5]))))
+    auto = auto_names()
+    pins, skipped, aging = {}, [], []
+    for x in up:
+        n, s, cur, new = x.get("name"), x.get("state"), x.get("pinned"), x.get("latest")
+        if s in ("same", "moved"):
+            continue
+        if s == "major":
+            skipped.append("%s %s -> %s: ★major" % (n, cur, new)); continue
+        if n not in auto:
+            skipped.append("%s %s -> %s: 손 핀·자동 범위 밖" % (n, cur, new)); continue
+        if not vt(cur) or not vt(new) or vt(new) <= vt(cur):
+            skipped.append("%s %s -> %s: 버전 형식이 다르거나 역행" % (n, cur, new)); continue
+        if PLAN and SOURCES.get(n, ("",))[0] == "gh":
+            aging.append("%s %s(숙성 확인은 실제 실행 때 — --plan 은 GitHub 0회)" % (n, new)); continue
+        t, why = published(n, new)
+        if t is None or why:
+            skipped.append("%s %s -> %s: %s" % (n, cur, new, why or "게시 시각 모름")); continue
+        age_h = (now() - t) / 3600
+        if age_h < MIN_AGE_H:
+            aging.append("%s %s(%d시간)" % (n, new, age_h)); continue
+        pins[n] = new
+    if "Paseo" in pins and paseo_evaluated() != pins["Paseo"]:      # 평가 관문 — 사람이 평가한 판만(자동 평가 도구는 킷에 없음)
+        skipped.append("Paseo %s: 평가 전(PASEO_EVALUATED=%s) — 사람 확인 필요(NEEDS_HUMAN, docs/PINS.md)" % (pins.pop("Paseo"), paseo_evaluated() or "없음"))
+    run.update(pins=pins, skipped=skipped, aging=aging)
+    say("  채택 %d개: %s" % (len(pins), ", ".join("%s %s" % kv for kv in sorted(pins.items())) or "없음"))
+    for s in skipped:
+        say("  건너뜀  %s" % s)
+    for a in aging:
+        say("  숙성 대기  %s" % a)
+    if skipped:
+        notify("warn", "건너뜀 %d개 — %s" % (len(skipped), " · ".join(skipped)[:900]))
+    if pins and not PLAN:
+        jsave(sp("pins.json"), pins)
+
+
+def last_step(log):
+    """원클릭 로그의 마지막 단계 번호(«[4/5] 승격» → "4"). 모르면 \"\""""
+    try:
+        steps = re.findall(r"(?m)^\[(\d)/\d\] ", open(log, encoding="utf-8", errors="replace").read())
+    except OSError:
+        return ""
+    return steps[-1] if steps else ""
+
+
+def run_until(cmd, log, stop_at, grace_at=0, member_atomic=False):
+    """하드 스톱·SIGTERM·도중에 생긴 HOLD/VETO·(설정 시) 메모리 부족을 지키며 실행. -> (종료 코드, 끊은 사유 None|hardstop|sigterm|stopper|memory)
+    원클릭: 승격 단계([4/5])면 grace_at 까지 기다린 뒤 프로세스 그룹에 SIGTERM(60초 뒤 SIGKILL).
+    회원 갱신(member_atomic): 회원 갱신 셸에만 SIGTERM — 지금 회원을 마친 뒤 나머지를 Deferred 로 두고 끝나므로 끝날 때까지 기다린다(강제 종료 안 함)"""
+    if _TERM[0]:      # 이미 종료 중이면 새로 시작하지 않는다
+        return None, "sigterm"
+    os.makedirs(os.path.dirname(log), mode=0o700, exist_ok=True)
+    why = None
+    low = conf_gib("MEM_ABORT_GIB")
+    with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        _CHILD[0] = p
+        try:
+            while p.poll() is None:
+                if why is None:
+                    t = now()
+                    cause = "sigterm" if _TERM[0] else "hardstop" if t >= stop_at else "stopper" if stopper() else \
+                        "memory" if not member_atomic and low and mem_gib() < low else None
+                    if cause and not member_atomic and last_step(log) == "4" and t < grace_at:
+                        cause = None      # 승격 중 — 끝나기를 기다림
+                    if cause:
+                        why = cause
+                        if member_atomic:
+                            os.kill(p.pid, signal.SIGTERM)
+                        else:
+                            os.killpg(p.pid, signal.SIGTERM)
+                            try:
+                                p.wait(60)
+                            except subprocess.TimeoutExpired:
+                                os.killpg(p.pid, signal.SIGKILL); p.wait()
+                            break
+                time.sleep(POLL)
+        finally:
+            _CHILD[0] = None
+    return p.returncode, why
+
+
+def stage_promote(run, st):
+    if not run.get("pins"):
+        say("  채택할 것이 없어 RC·승격을 건너뜁니다"); return
+    if PLAN:
+        guards("rc")
+        say("  실행 예정: %s update-all --yes --pin-file %s --no-members(시작 전 남은 시간 %d분 이상·검사 파일 확인, 하드 스톱 04:25)" % (GOLDEN, sp("pins.json"), RC_BUDGET_MIN)); return
+    end = today_at(WIN[1])
+    why = guards_retry("rc")
+    if why:
+        raise Stop("warn", why)
+    if now() + RC_BUDGET_MIN * 60 > end:      # 검사 파일 대기 «뒤» 에 다시 잰다
+        raise Stop("warn", "남은 시간 %d분 < RC·승격 예상 %d분 — 이번 주 RC 를 시작하지 않습니다" % ((end - now()) // 60, RC_BUDGET_MIN))
+    need = conf_gib("MEM_START_GIB")
+    if need and mem_gib() < need:      # 다음 날 01:10 에 한 번 더
+        raise Stop("warn", "서버 메모리 여유 %.1f GiB < %g GiB — RC 를 시작하지 않습니다(다음 날 01:10 이어 하기)" % (mem_gib(), need), resume=True, kind="memory")
+    prev = run.get("prev") or pointer()      # 이어하기: 끊기기 전에 적어 둔 이전 포인터(그 사이 승격됐어도 알아본다)
+    run["prev"] = prev
+    save_state(st)
+    log = sp("logs/update-all-%s.log" % time.strftime("%Y%m%d-%H%M%S", time.localtime(now())))
+    say("  원클릭 실행(로그 %s)" % log)
+    rc, cut = run_until([GOLDEN, "update-all", "--yes", "--pin-file", sp("pins.json"), "--no-members"], log, end, today_at(GRACE_END))
+    try:
+        text = open(log, encoding="utf-8", errors="replace").read()
+    except OSError:
+        text = ""
+    res = (re.findall(r"(?m)^RESULT: (.+)$", text) or ["없음"])[-1]
+    cur = pointer()
+    audit("update-all", rc=rc, result=res, cut=cut, prev=prev, now=cur)
+    if cur != prev and OUR_TAG.match(cur):
+        run["promoted"] = {"from": prev, "to": cur, "at": now()}
+        st.setdefault("images", {}).setdefault("noncurrent", {}).setdefault(prev, now())
+    if cut == "memory" and not run.get("promoted"):
+        raise Stop("warn", "RC 도중 서버 메모리 여유가 %g GiB 아래로 떨어져 원클릭을 멈췄습니다(포인터 그대로 · 다음 날 01:10 이어 하기)" % conf_gib("MEM_ABORT_GIB"), resume=True, kind="memory")
+    if cut == "stopper" and not run.get("promoted"):
+        raise Stop("warn", "원클릭 도중 %s — 원클릭을 멈췄습니다(포인터 그대로). 해제한 뒤 같은 날 «sudo @@PFX@@-golden-auto run» 으로 이어 할 수 있습니다" % stopper(), resume=True)
+    if cut:
+        raise Stop("crit", "%s — 원클릭을 끊었습니다(포인터 %s). 로그 %s" % ({"hardstop": "하드 스톱 04:25", "sigterm": "SIGTERM", "stopper": "도중 HOLD·VETO", "memory": "메모리 부족"}[cut], "승격됨 " + cur if run.get("promoted") else "그대로", log),
+                   4 if run.get("promoted") else 1)
+    if rc == 0 and run.get("promoted"):
+        say("  승격: %s → %s" % (prev, cur)); return
+    if rc == 0:
+        say("  원클릭 완료 — 포인터 변화 없음(%s)" % res); return
+    why = (re.findall(r"(?m)^중단: (.+)$", text) or [res])[-1][:300]
+    if rc == 3 and "⑤" not in why:
+        raise Stop("warn", "원클릭 멈춤(포인터 그대로): %s" % why)
+    raise Stop("crit", "원클릭 실패(종료 코드 %s): %s — 로그 %s" % (rc, why, log), 4 if run.get("promoted") else 1)
+
+
+def members_step(st, origin):
+    """회원 컨테이너 갱신(작업 중인 회원은 대기). 대기 회원·7일 경과는 state 에만 이름으로(0600), 알림은 인원만"""
+    mem = st.setdefault("members", {})
+    if PLAN:
+        r = subprocess.run([MUA, "--check"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        n = dict(re.findall(r"(?m)^\s+(members|busy|outdated|current|missing|suspended):\s+(\d+)\s*$", r.stdout))
+        say("  회원 점검(지금 포인터 기준): 회원 %s · 작업 중 %s · 갱신 필요 %s · 최신 %s" % tuple(n.get(k, "?") for k in ("members", "busy", "outdated", "current")))
+        return 0
+    deadline = today_at(MEMBERS_END)
+    why = guards_retry("members")
+    if why:
+        raise Stop("warn", why)
+    if now() + 300 > deadline:      # 기다린 «뒤» 에 다시 잰다
+        raise Stop("warn", "회원 갱신 시작 시각이 지났습니다(04:20 전 5분 필요) — 내일 03:10 다시")
+    before = running_dev()
+    log = sp("logs/members-%s.log" % time.strftime("%Y%m%d-%H%M%S", time.localtime(now())))
+    rc, cut = run_until([MUA, "--skip-busy", "--deadline", str(int(deadline))], log, today_at(WIN[1]), member_atomic=True)
+    try:
+        text = open(log, encoding="utf-8", errors="replace").read()
+    except OSError:
+        text = ""
+    waiting = re.findall(r"(?m)^(?:Waiting \(busy, not touched\)|Deferred \(deadline, not touched\)): (\S+)\s*$", text)
+    upd = int((re.search(r"(?m)^Updated: (\d+)", text) or [0, 0])[1])
+    old = mem.get("waiting") or {}
+    t = now()
+    if rc == 0:
+        mem["waiting"] = {u: old.get(u, t) for u in waiting}
+    after = running_dev()
+    mem.update(last_try=t, last_rc=rc, last_updated=upd, running_before=before, running_after=after)
+    audit("members", origin=origin, rc=rc, cut=cut, updated=upd, waiting=len(waiting), running_before=before, running_after=after)
+    say("  회원 갱신: 갱신 %d명 · 대기 %d명(작업 중·04:20 이후·HOLD/VETO) · 로그 %s%s" % (upd, len(waiting), log, " · 도중 멈춤 %s(회원 사이에서)" % cut if cut else ""))
+    if cut == "sigterm":
+        raise Stop("crit", "회원 갱신 도중 SIGTERM — 지금 회원을 마친 뒤 멈췄습니다(갱신 %d명 · 대기 %d명). 로그 %s" % (upd, len(waiting), log), 4)
+    if rc == 75:
+        raise Stop("warn", "정비 락 사용 중 — 회원 갱신은 내일 03:10 다시 시도합니다")
+    if rc != 0:
+        raise Stop("crit", "회원 갱신 실패(종료 코드 %d) — 로그 %s(root 전용)" % (rc, log), 4)
+    if 0 <= after < before:
+        raise Stop("crit", "회원 갱신 뒤 실행 중 개발 컨테이너가 줄었습니다(%d → %d) — 로그 %s" % (before, after, log), 4)
+    long_wait = [u for u, s in mem["waiting"].items() if t - s > WAIT_ALERT_DAYS * 86400]
+    day = time.strftime("%Y-%m-%d", time.localtime(t))
+    if long_wait and mem.get("long_alert_day") != day:
+        mem["long_alert_day"] = day
+        notify("warn", "회원 %d명이 %d일 넘게 작업 중이라 새 Golden 을 받지 못했습니다(강제로 다시 만들지 않음 — 이름은 root 전용 상태 파일)" % (len(long_wait), WAIT_ALERT_DAYS))
+    return upd
+
+
+def stage_members(run, st):
+    """주의 수준(시간·정비 락·검사 파일)이면 알리고 다음 단계로 — 대기 회원은 매일 03:10 다시. 긴급이면 멈춤"""
+    try:
+        run["members_updated"] = members_step(st, "weekly")
+    except Stop as e:
+        if e.level == "crit":
+            raise
+        notify("warn", "회원 갱신: %s" % e.msg)
+        run.setdefault("problems", []).append("회원 갱신 미룸")
+
+
+def stage_verify(run, st):
+    """점검: 포인터·이미지(실행 중 개발 컨테이너 수는 members_step 이 이미 본다)"""
+    p = run.get("promoted")
+    if PLAN:
+        say("  점검: 포인터 %s" % pointer()); return
+    if not p:      # 승격이 없었으면 지난 승격의 점검 결과(last_check)를 그대로 둔다
+        st["last_verify"] = {"result": "해당 없음", "at": now()}
+        say("  점검: 이번 회차 승격 없음 — 해당 없음"); return
+    ok = pointer() == p["to"] and bool(image_id(p["to"]))
+    st["last_check"] = {"ok": ok, "at": now(), "to": p["to"]}
+    if not ok:
+        raise Stop("crit", "점검 실패: 포인터(%s)·이미지가 승격 결과(%s)와 다릅니다" % (pointer(), p["to"]), 4)
+    say("  점검 정상")
+
+
+def keep_list():
+    try:
+        return {ln.strip() for ln in open(os.path.join(CONF, "keep-images.list"), encoding="utf-8") if ln.strip() and not ln.startswith("#")}
+    except OSError:
+        return set()
+
+
+def cleanup(st):
+    """우리 태그(@@PFX@@-dev:X.Y.Z[-rcN]) 중 현재·직전·컨테이너가 쓰는 이미지·보관 목록이 아니고, 포인터에서 밀려난 지 7일 지났고,
+    마지막 점검이 정상인 것만 docker rmi(강제 아님 — 같은 이미지를 가리키는 다른 태그가 있으면 태그만 떨어짐)"""
+    cur = pointer()
+    r = docker("images", "--no-trunc", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}", "@@PFX@@-dev")
+    ps = docker("ps", "-aq", "--no-trunc")
+    if r.returncode != 0 or ps.returncode != 0 or not OUR_TAG.match(cur):
+        say("  이미지 정리: 이미지·컨테이너 목록이나 포인터를 읽지 못해 건너뜀"); return []
+    if not vt(cur.split(":", 1)[1]):
+        say("  이미지 정리: 포인터(%s)가 정식 판(X.Y.Z)이 아니어서 건너뜀" % cur); return []
+    tags = dict(ln.split() for ln in r.stdout.splitlines() if len(ln.split()) == 2 and OUR_TAG.match(ln.split()[0]))      # 우리 태그 밖(다른 서비스 이미지)은 목록에 섞여 와도 버린다
+    cur_id = tags.get(cur) or image_id(cur)
+    rec = jload(os.path.join(GU, "last-promote.json"), {}) or {}
+    prev = rec.get("from") if rec.get("to") == cur and OUR_TAG.match(str(rec.get("from"))) else None
+    if not prev:      # 기록이 없으면 현재보다 낮은 정식 판(RC 아님) 중 가장 높은 것을 직전으로 본다
+        older = [t for t in tags if not OUR_TAG.match(t).group(4) and vt(t.split(":")[1]) < vt(cur.split(":")[1])]
+        prev = max(older, key=lambda t: vt(t.split(":")[1]), default=None)
+    used = set(docker("inspect", "--format", "{{.Image}}", *ps.stdout.split()).stdout.split()) if ps.stdout.split() else set()
+    kl = keep_list()
+    keep_ids = {cur_id, tags.get(prev)} | used | {tags[t] for t in tags if t in kl} | {i for i in kl if i.startswith("sha256:")}
+    nc = st.setdefault("images", {}).setdefault("noncurrent", {})
+    t = now()
+    for tag in list(nc):
+        if tag not in tags or tags[tag] == cur_id:
+            del nc[tag]
+    for tag, iid in tags.items():
+        if iid != cur_id:
+            nc.setdefault(tag, t)
+    ok_check = (st.get("last_check") or {}).get("ok") is True
+    gone = []
+    for tag, iid in sorted(tags.items()):
+        if iid in keep_ids or tag in kl or tag not in nc or t - nc[tag] < IMG_KEEP_DAYS * 86400 or not ok_check:
+            continue
+        if PLAN:
+            say("  (정리 대상 — 실제 실행이면 docker rmi) %s" % tag); continue
+        rr = docker("rmi", tag, timeout=300)
+        audit("rmi", tag=tag, rc=rr.returncode)
+        if rr.returncode == 0:
+            gone.append(tag); nc.pop(tag, None)
+    say("  이미지 정리: %s" % (", ".join(gone) if gone else "지운 것 없음(현재 %s · 직전 %s 보존%s)" % (cur, prev or "없음", "" if ok_check else " · 마지막 점검이 정상이 아니어서 정리 안 함")))
+    return gone
+
+
+def stage_cleanup(run, st):
+    run["removed"] = cleanup(st)
+
+
+FUNCS = {"candidates": stage_candidates, "promote": stage_promote, "members": stage_members, "verify": stage_verify, "cleanup": stage_cleanup}
+TITLES = {"candidates": "후보 계산", "promote": "RC·승격", "members": "회원 컨테이너 갱신", "verify": "점검", "cleanup": "이미지 정리"}
+
+
+# ---- 명령 -------------------------------------------------------------------
+def summary(run):
+    p = run.get("promoted")
+    parts = ["승격 %s → %s" % (p["from"].split(":")[-1], p["to"].split(":")[-1]) if p else "승격 없음",
+             "채택 %d개" % len(run.get("pins") or {}), "건너뜀 %d개" % len(run.get("skipped") or []),
+             "숙성 대기 %d개" % len(run.get("aging") or [])]
+    if "members_updated" in run:
+        parts.append("회원 갱신 %d명" % run["members_updated"])
+    if run.get("removed"):
+        parts.append("정리 %d개" % len(run["removed"]))
+    if run.get("problems"):
+        parts.append("문제: " + ", ".join(run["problems"]))
+    return " · ".join(parts)
+
+
+def mark_end(st, result):
+    """주간 실행 끝 기록 — 하트비트는 일요일 기록만 본다(월요일 01:10 이어 하기가 일요일 기록을 덮지 않게)"""
+    key = "last_weekly" if time.localtime(now()).tm_wday == 6 else "last_resume"
+    st[key + "_end"], st[key + "_result"] = now(), result
+
+
+def cmd_run(scheduled=False):
+    st = load_state()
+    run = st.get("run") if isinstance(st.get("run"), dict) else None
+    age = now() - (run or {}).get("started", 0)
+    resume = bool(run and run.get("status") == "running" and not PLAN
+                  and (age < RESUME_H * 3600 or run.get("pending_kind") == "memory" and age < RESUME_MEM_H * 3600))
+    if scheduled and time.localtime(now()).tm_wday != 6 and not resume:      # 타이머는 매일 01:10 — 일요일이 아니면 메모리로 멈춘 실행 이어 하기만
+        say("오늘은 주간 실행 날이 아니고 이어 할 실행도 없습니다"); return 0
+    if not resume:
+        run = {"id": time.strftime("%Y%m%d-%H%M", time.localtime(now())), "started": now(), "stage": STAGES[0], "status": "running", "pid": os.getpid()}
+    why = stopper()
+    if why:
+        say("이번 주 실행 안 함: %s" % why)
+        notify("info", "이번 주 실행 안 함 — %s" % why)
+        if not PLAN:
+            mark_end(st, "skipped"); save_state(st); audit("run", result="skipped", why=why)
+        return 0
+    if not in_window():
+        say("시간 창(00:40~04:25) 밖입니다 — %s" % ("계획만 보여 줍니다" if PLAN else "실행하지 않습니다(타이머는 일요일 01:10)"))
+        if not PLAN:
+            audit("run", result="out-of-window"); return 3
+    gib = free_gib()
+    if gib < MIN_FREE_GIB:
+        notify("crit", "루트 여유 %.1f GiB < %d GiB — 이번 주 RC·승격 안 함. 디스크를 비운 뒤 다시" % (gib, MIN_FREE_GIB))
+        if not PLAN:
+            run.update(status="stopped", reason="disk"); st["run"] = run; mark_end(st, "disk"); save_state(st)
+        return 3
+    tok = gh_token()
+    if tok and not PLAN:
+        os.environ["GITHUB_TOKEN"] = tok      # golden check·rc 가 읽는다(값은 출력하지 않는다)
+    why = wait_start()
+    if why and PLAN:
+        say("  시작 조건: 지금은 안 됨 — %s(실제 실행이면 02:30 까지 기다린 뒤 건너뜀)" % why)
+    elif why:
+        say("이번 주 건너뜀: 시작 조건 안 됨 — %s" % why)
+        notify("warn", "이번 주 건너뜀: 02:30 까지 시작 조건 안 됨 — %s" % why)
+        if resume:
+            run.update(status="stopped", reason="시작 조건"); st["run"] = run
+        mark_end(st, "start-gate"); save_state(st); audit("run", result="start-gate", why=why)
+        return 0
+    say("Golden 자동 업데이트 %s %s(루트 여유 %.0f GiB · 포인터 %s)" % (run["id"], "이어하기 — %s 단계부터" % run["stage"] if resume else "시작", gib, pointer()))
+    if not PLAN:
+        notify("info", "%s — 포인터 %s · 루트 여유 %.0f GiB" % ("이어서 시작(%s 단계부터)" % run["stage"] if resume else "주간 실행 시작", pointer(), gib))
+    audit("run", result="resume" if resume else "start", id=run["id"], stage=run["stage"])
+    code = 0
+    for name in STAGES[STAGES.index(run["stage"]):]:
+        run["stage"] = name
+        st["run"] = run; save_state(st)
+        if name in ("promote", "members"):
+            why = stopper()
+            if why:
+                run.update(status="stopped", reason=why); st["run"] = run
+                notify("warn", "%s 단계 전에 멈춤 — %s" % (name, why))
+                code = 3; break
+        say("\n[%d/%d] %s" % (STAGES.index(name) + 1, len(STAGES), TITLES[name]))
+        try:
+            FUNCS[name](run, st)
+        except Stop as e:
+            audit("stop", stage=name, level=e.level, msg=e.msg)
+            notify(e.level, "%s 단계: %s" % (name, e.msg))
+            run.update(status="failed" if e.level == "crit" else "stopped", reason=e.msg)
+            if e.resume:      # 이어 할 수 있게 «진행 중» 으로 둔다(pending) — 메모리면 다음 날 01:10 에 한 번
+                run.update(status="running", pending=e.msg, pending_kind=e.kind)
+            code = e.code
+            if e.code == 0:
+                run["status"] = "done"
+            break
+    else:
+        run["status"] = "done"
+        run["stage"] = "done"
+    run["ended"] = now()
+    st["run"] = run
+    mark_end(st, run["status"])
+    save_state(st)
+    audit("run", result=run["status"], id=run["id"], promoted=bool(run.get("promoted")))
+    if run["status"] == "done":
+        notify("info", "완료 — " + summary(run))
+    elif run.get("promoted") and code == 3:
+        code = 4
+    return code
+
+
+def members_blocked(st):
+    """매일 재시도를 막을 사유 또는 None: 마지막 주간 실행 실패 · 마지막 승격 점검이 정상 아님(기록 없음 포함) · 포인터가 마지막 승격 기록과 다름"""
+    run = st.get("run") or {}
+    if run.get("status") == "failed":
+        return "마지막 주간 실행이 실패로 끝났습니다(%s)" % str(run.get("reason", ""))[:120]
+    chk = st.get("last_check") or {}
+    if chk.get("ok") is not True:
+        return "마지막 승격 점검이 정상이 아닙니다(%s)" % ("기록 없음" if not chk else "실패")
+    rec = jload(os.path.join(GU, "last-promote.json"), {}) or {}
+    if rec and rec.get("to") != pointer():
+        return "포인터(%s)가 마지막 승격 기록(%s)과 다릅니다 — 손으로 바꾼 것으로 봅니다" % (pointer(), rec.get("to"))
+    return None
+
+
+def cmd_members():
+    st = load_state()
+    why = stopper()
+    if why:
+        say("회원 갱신 재시도 안 함: %s" % why); audit("members", origin="daily", result="skipped", why=why); return 0
+    if not in_window() and not PLAN:
+        say("시간 창(00:40~04:25) 밖입니다 — 실행하지 않습니다"); return 3
+    why = guards("start")
+    if why:      # 시작 조건이 안 되면 시작하지 않음(매일은 기다리지 않고 내일 다시)
+        say("회원 갱신 재시도 안 함 — 시작 조건: %s" % why); audit("members", origin="daily", result="start-gate", why=why); return 0
+    why = members_blocked(st)
+    if why:
+        say("회원 갱신 재시도 안 함: %s" % why)
+        if st.get("last_check") or st.get("run"):      # 설치 직후(기록이 하나도 없음)에는 조용히
+            notify("warn", "매일 회원 갱신 안 함 — %s. 확인 뒤 «sudo @@PFX@@-golden-auto run»(창 안) 또는 원클릭으로 처리하세요" % why)
+        audit("members", origin="daily", result="blocked", why=why)
+        return 3
+    r = subprocess.run([MUA, "--check"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    n = {k: int(v) for k, v in re.findall(r"(?m)^\s+(outdated|busy|missing):\s+(\d+)\s*$", r.stdout)}
+    if n.get("missing"):
+        notify("warn", "개발 컨테이너가 없는 회원 %d명 — 자동 갱신은 만들지 않습니다(sudo @@PFX@@-member-update-all --check 로 확인)" % n["missing"])
+    code = 0
+    if r.returncode == 0 and n.get("outdated") == 0:
+        say("갱신할 회원 컨테이너 없음")
+        if not PLAN:
+            st.setdefault("members", {})["waiting"] = {}
+    else:
+        try:
+            members_step(st, "daily")
+        except Stop as e:
+            notify(e.level, "매일 회원 갱신: %s" % e.msg)
+            code = e.code
+    if code == 0:
+        try:
+            cleanup(st)
+        except Exception as e:
+            notify("crit", "이미지 정리 오류 %s" % type(e).__name__); code = 1
+    save_state(st)
+    return code
+
+
+def alert_file(text):
+    """알림이 안 나가도 남는 로컬 흔적(root 0600) — 관리자가 status·로그인 때 본다"""
+    if PLAN:
+        return
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(os.open(sp("ALERT"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as fh:
+        fh.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now())), text))
+
+
+def cmd_heartbeat():
+    st = load_state()
+    t = now()
+    lt = time.localtime(t)
+    sun = today_at((1, 0), t - ((lt.tm_wday + 1) % 7) * 86400)      # 직전 일요일 01:00(오늘이 일요일이면 오늘)
+    end = st.get("last_weekly_end") or 0
+    if sun <= end <= sun + 7 * 3600:
+        say("지난 일요일 주간 실행 기록 있음(%s · %s)" % (time.strftime("%m-%d %H:%M", time.localtime(end)), st.get("last_weekly_result")))
+        st["heartbeat"] = {"at": t, "ok": True}; save_state(st)
+        if os.path.exists(sp("outbox.jsonl")) and os.path.getsize(sp("outbox.jsonl")):
+            notify("info", "하트비트 — 밀린 알림을 다시 보냅니다")
+        return 0
+    msg = "하트비트: 지난 일요일 08:00 까지 주간 실행 기록이 없습니다(마지막 %s) — systemctl status @@PFX@@-golden-auto.timer 를 확인하세요" \
+        % (time.strftime("%Y-%m-%d %H:%M", time.localtime(end)) if end else "없음")
+    st["heartbeat"] = {"at": t, "ok": False}; save_state(st)
+    alert_file(msg)
+    notify("crit", msg)
+    return 1      # 유닛 실패 → OnFailure(@@PFX@@-golden-auto-onfailure@) 가 한 번 더 알린다
+
+
+def cmd_onfailure(unit):
+    """systemd OnFailure: 유닛 실패를 로컬 흔적 + 긴급 알림으로(밀린 outbox 도 같이 보냄)"""
+    msg = "systemd 유닛 %s 실패 — journalctl -u %s 를 확인하세요" % (unit, unit)
+    alert_file(msg)
+    notify("crit", msg)
+    return 0
+
+
+def cmd_status():
+    st = load_state()
+    run = st.get("run") or {}
+    say("마지막 주간 실행  %s · %s · 단계 %s%s" % (run.get("id", "없음"), run.get("status", "-"), run.get("stage", "-"), " · " + run["reason"][:120] if run.get("reason") else ""))
+    if run:
+        say("요약              %s" % summary(run))
+    w = (st.get("members") or {}).get("waiting") or {}
+    t = now()
+    say("대기 회원         %d명%s" % (len(w), " · 가장 오래 %.1f일" % (max(t - s for s in w.values()) / 86400) if w else ""))
+    chk = st.get("last_check") or {}
+    say("마지막 승격 점검  %s" % ("정상" if chk.get("ok") else "정상 아님" if chk else "기록 없음"))
+    say("멈춤 조건         %s" % (stopper() or "없음"))
+    say("포인터            %s" % pointer())
+    cfg = jload(NOTIFY_CFG, {}) or {}
+    say("알림 대상         웹훅 %s · 메일 %s" % ("있음" if re.match(r"^https?://", cfg.get("notify_url") or "") else "없음", "있음" if conf().get("NOTIFY_EMAIL") else "없음"))
+    try:
+        n = sum(1 for _ in open(sp("outbox.jsonl"), encoding="utf-8"))
+    except OSError:
+        n = 0
+    say("못 보낸 알림      %d개" % n)
+    try:
+        al = open(sp("ALERT"), encoding="utf-8").read().splitlines()
+        say("로컬 경고(ALERT)  %d줄 · 마지막: %s" % (len(al), al[-1][:160] if al else "-"))
+    except OSError:
+        pass
+    return 0
+
+
+def main(argv):
+    global PLAN
+    usage = "사용: @@PFX@@-golden-auto run [--plan|--scheduled] | members [--plan] | heartbeat | status | onfailure <유닛>"
+    if argv[:1] == ["onfailure"]:
+        if len(argv) != 2 or not re.fullmatch(r"[A-Za-z0-9@._:-]{1,120}", argv[1]):
+            say(usage); return 2
+        return cmd_onfailure(argv[1])
+    sched = argv == ["run", "--scheduled"]      # 타이머 전용
+    if sched:
+        argv = ["run"]
+    if not argv or argv[0] not in ("run", "members", "heartbeat", "status") or argv[1:] not in ([], ["--plan"]) \
+            or argv[1:] and argv[0] in ("heartbeat", "status"):
+        say(usage); return 2
+    PLAN = argv[1:] == ["--plan"]
+    if argv[0] == "status":
+        return cmd_status()
+    if os.geteuid() != 0 and not os.environ.get("GA_TEST"):
+        say("ERROR: root 로 실행하세요: sudo @@PFX@@-golden-auto %s" % " ".join(argv)); return 1
+    os.umask(0o022)      # 원클릭 shim 과 같은 조건 — 회원 컨테이너 다시 만들기·canary 가 만드는 파일 권한(상태·로그는 0600/0700 으로 직접 만든다)
+    os.environ.setdefault("HOME", "/root")
+    if not PLAN:
+        if not lock():
+            say("다른 @@PFX@@-golden-auto 실행이 진행 중입니다 — 이번에는 건너뜁니다"); return 0
+        signal.signal(signal.SIGTERM, on_term)
+    try:
+        return {"run": lambda: cmd_run(sched), "members": cmd_members, "heartbeat": cmd_heartbeat}[argv[0]]()
+    except Exception as e:      # 알 수 없는 오류도 조용히 끝내지 않는다
+        if not PLAN:
+            try:
+                notify("crit", "컨트롤러 오류 %s: %s" % (type(e).__name__, str(e)[:200]))
+            except Exception:
+                pass
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

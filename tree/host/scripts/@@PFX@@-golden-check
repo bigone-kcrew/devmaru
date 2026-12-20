@@ -268,7 +268,7 @@ def main():
         print("\n업스트림 대조  (조회 %s%s)" % (meta["checked_at"], " · 30분 캐시 — 새로 보려면 --refresh" if meta["from_cache"] else ""))
         for r in rows:
             if r.get("cached_at"):
-                print("  ※ %s: 조회 한도 초과로 직전 성공 값(%s 조회)을 표시한다" % (r["name"], r["cached_at"]))
+                print("  ※ %s: 조회 한도 초과로 직전 성공 값(%s 조회)을 표시합니다" % (r["name"], r["cached_at"]))
         order = {"major": 0, "new": 1, "moved": 2, "error": 3, "same": 4}
         for r in sorted(rows, key=lambda x: (order[x["state"]], x["name"])):
             if r["state"] == "same":
@@ -276,10 +276,10 @@ def main():
             elif r["state"] == "new":
                 print("  새것   %-16s %-12s -> %s" % (r["name"], r["pinned"], r["latest"]))
             elif r["state"] == "major":
-                print("  ★major %-16s %-12s -> %-12s  자동 채택 금지 — 노트를 읽고 판단한다"
+                print("  ★major %-16s %-12s -> %-12s  자동 채택 금지 — 노트를 읽고 판단하세요"
                       % (r["name"], r["pinned"], r["latest"]))
             elif r["state"] == "moved":
-                print("  움직임 %-16s %s -> HEAD %s  (릴리스가 아니면 따라가지 않는다)"
+                print("  움직임 %-16s %s -> HEAD %s  (릴리스가 아니면 따라가지 않음)"
                       % (r["name"], r["pinned"], r["latest"]))
             else:
                 print("  ?      %-16s %-12s 조회 실패 — %s" % (r["name"], r["pinned"], r["note"][:60]))
@@ -292,7 +292,7 @@ def main():
                  sum(1 for r in rows if r["state"] == "moved"),
                  sum(1 for r in rows if r["state"] == "same"), n_err))
         if any(r["state"] == "major" for r in rows):
-            print("  ★ major 는 릴리스 노트를 «직접» 읽고 판단한다. GitHub 릴리스가 비어 있어도")
+            print("  ★ major 는 릴리스 노트를 «직접» 읽고 판단하세요. GitHub 릴리스가 비어 있어도")
             print("    벤더 docs 에 노트가 있을 수 있다 (2026-09-25 Vercel 60 사례).")
     if n_err:
         return 1

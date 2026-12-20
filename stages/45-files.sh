@@ -19,5 +19,5 @@ KEY=$(curl -fs "${H[@]}" -X POST "$API/apikeys" -d '{"name":"provisioner","scope
 [ -n "$KEY" ] && [ "$KEY" != null ] || { echo "실패: API 키 생성 실패"; echo "결과: 실패"; exit 1; }
 curl -fs -o /dev/null -H "X-SFTPGO-API-KEY: $KEY" "$API/users" || { echo "실패: 만든 API 키로 호출이 되지 않음"; echo "결과: 실패"; exit 1; }
 install -d -m 0700 "/etc/$PFX/secrets"; umask 077; printf '%s' "$KEY" > "$KEYF"; chmod 0600 "$KEYF"
-echo "성공: 멤버 저장소 등록용 API 키 → $KEYF"
+echo "성공: 회원 저장소 등록용 API 키 → $KEYF"
 echo "결과: 통과"

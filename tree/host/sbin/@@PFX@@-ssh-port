@@ -248,13 +248,13 @@ def do_rollback(st, auto=False):
                     except OSError: pass
             else: write_atomic(f["path"], f["orig"])
         step("파일 복원 " + f["path"], restore)
-    if st.get("fw") == "pending": step("방화벽 롤백", lambda: sh([FIREWALL, "rollback"], "firewall rollback"))
+    if st.get("fw") == "pending": step("방화벽 되돌리기", lambda: sh([FIREWALL, "rollback"], "firewall rollback"))
     step("ssh 재적용", lambda: reload_ssh(st["socket"]))
     if errs:
         for m in errs: print("실패: " + m, file=sys.stderr)
         print("일부 복원에 실패했습니다 — 콘솔에서 같은 명령(rollback)을 다시 실행하세요", file=sys.stderr); return 1
     drop_state()
-    print(f"원래 구성으로 되돌렸습니다(SSH 포트 {st['old']})" + (" — 자동 롤백" if auto else "")); return 0
+    print(f"원래 구성으로 되돌렸습니다(SSH 포트 {st['old']})" + (" — 자동 되돌리기" if auto else "")); return 0
 
 
 # ---------- 명령 ----------
@@ -305,7 +305,7 @@ def do_apply(port, tmo):
     try:
         # 롤백 타이머를 «먼저» — 적용 중 연결이 끊겨도 돌아간다
         run([SYSTEMCTL, "reset-failed", UNIT + ".service", UNIT + ".timer"])     # 이전 실패 흔적이 있으면 같은 이름의 transient 유닛을 못 만든다
-        sh([SYSTEMD_RUN, "--quiet", f"--unit={UNIT}", f"--on-active={tmo}s", "--timer-property=AccuracySec=1s", f"--description={PFX}-ssh-port auto rollback", SELF, "rollback", "--auto"], "롤백 타이머 예약")
+        sh([SYSTEMD_RUN, "--quiet", f"--unit={UNIT}", f"--on-active={tmo}s", "--timer-property=AccuracySec=1s", f"--description={PFX}-ssh-port auto rollback", SELF, "rollback", "--auto"], "자동 되돌리기 타이머 예약")
         write_config(st, True); check_sshd({old, port})
         if st["fw"] == "active":
             st["fw"] = "pending"; save_state(st)       # 방화벽 타이머는 우리 것보다 60초 길다(우리가 먼저 되돌리며 firewall rollback 도 부른다)

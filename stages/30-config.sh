@@ -77,7 +77,7 @@ if has obsidian; then
   if [ -s "$E/vault.env" ]; then echo "안내: 유지 $E/vault.env"
   else rm -f "$E/vault.env"; "/usr/local/sbin/$PFX-vault-couchdb-init" --gen-env "$E/vault.env" >/dev/null && chmod 0600 "$E/vault.env" && echo "성공: 생성 $E/vault.env" || { echo "실패: vault.env 생성 실패"; exit 1; }; fi
 fi
-[ -e "$E/catalog-api.env" ] || { : > "$E/catalog-api.env"; chmod 0600 "$E/catalog-api.env"; echo "성공: 생성 $E/catalog-api.env (빈 파일 — 공공데이터 API 키가 있으면 DATA_GO_KR_API_KEY=… 를 넣는다)"; }
+[ -e "$E/catalog-api.env" ] || { : > "$E/catalog-api.env"; chmod 0600 "$E/catalog-api.env"; echo "성공: 생성 $E/catalog-api.env (빈 파일 — 공공데이터 API 키가 있으면 DATA_GO_KR_API_KEY=… 를 넣으세요)"; }
 mk "$O/config/platform.env" <<X
 POSTGRES_MAJOR=18
 POSTGRES_IMAGE=$PFX-postgres:18-pgvector087-bigm

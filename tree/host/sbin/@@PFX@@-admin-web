@@ -211,7 +211,7 @@ function paint(el,text){while(el.firstChild)el.removeChild(el.firstChild);text.s
 document.querySelectorAll('pre.log').forEach(function(p){paint(p,p.textContent)});
 document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){var t=document.getElementById(b.dataset.copy).textContent;if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨'},function(){b.textContent='복사 실패 - 직접 선택하세요'})}else{b.textContent='이 브라우저는 복사를 지원하지 않습니다 - 직접 선택하세요'}})});
 document.querySelectorAll('[data-job]').forEach(function(box){var log=document.getElementById('joblog');var stop=setInterval(function(){fetch(box.dataset.job,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():{state:'x'}}).then(function(j){if(j.state==='queued'||j.state==='running'){if(log&&typeof j.log==='string')paint(log,j.log);var pg=document.getElementById('jobprog');if(pg&&typeof j.progress==='string')pg.textContent=j.progress}else{clearInterval(stop);location.reload()}}).catch(function(){})},2000)});
-document.querySelectorAll('[data-countdown]').forEach(function(e){var n=parseInt(e.dataset.countdown,10);if(isNaN(n))return;var t=setInterval(function(){n--;if(n<=0){clearInterval(t);e.textContent='0초 (자동 롤백 중일 수 있습니다)';setTimeout(function(){location.assign(e.dataset.next||'/system')},4000)}else e.textContent=n+'초'},1000)});
+document.querySelectorAll('[data-countdown]').forEach(function(e){var n=parseInt(e.dataset.countdown,10);if(isNaN(n))return;var t=setInterval(function(){n--;if(n<=0){clearInterval(t);e.textContent='0초 (자동으로 되돌리는 중일 수 있습니다)';setTimeout(function(){location.assign(e.dataset.next||'/system')},4000)}else e.textContent=n+'초'},1000)});
 document.querySelectorAll('form[method=post]:not([action="/login"]):not([action="/logout"])').forEach(function(f){f.addEventListener('submit',function(e){if(f.dataset.busy){e.preventDefault();return}f.dataset.busy='1';var b=e.submitter||f.querySelector('button[type=submit],button:not([type])');if(b){b.dataset.orig=b.textContent;setTimeout(function(){b.disabled=true;b.textContent='적용 중…'},0)}})});
 addEventListener('pageshow',function(e){if(!e.persisted)return;document.querySelectorAll('form[data-busy]').forEach(function(f){delete f.dataset.busy;f.querySelectorAll('button[data-orig]').forEach(function(b){b.disabled=false;b.textContent=b.dataset.orig})})});
 document.querySelectorAll('input[data-focus]').forEach(function(e){e.focus()});
@@ -284,7 +284,7 @@ def ok_msg(name, t0, extra=""):
 def login_body(token, note=""):
     return (f'<div class="card"><h1>관리자 로그인</h1>{note}<form method="post" action="/login" autocomplete="off">'
             f'<input type="hidden" name="csrf" value="{E(token)}">'
-            '<label for="u">사용자</label><input id="u" name="user" required maxlength="32" autocomplete="username" data-focus>'
+            '<label for="u">계정</label><input id="u" name="user" required maxlength="32" autocomplete="username" data-focus>'
             '<label for="p">비밀번호</label><input id="p" name="password" type="password" required maxlength="1024" autocomplete="current-password">'
             '<label for="c">인증 코드</label><input id="c" name="code" required maxlength="14" inputmode="numeric" autocomplete="one-time-code">'
             '<p class="hint">인증 앱의 6자리 코드 또는 복구 코드(xxxx-xxxx-xxxx)</p>'
@@ -310,7 +310,7 @@ PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
 LIMIT_ACTS = ("limits-set", "limits-reset")
 SITE_ACTS, DB_ACTS = {"site-add": "site.add", "site-remove": "site.remove"}, {"db-create": "db.create", "db-rotate": "db.rotate"}
 APP_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
-SVC_NAME = {"site-add": "웹 공개 켜기", "site-remove": "웹 공개 끄기", "db-create": "DB 생성", "db-rotate": "DB 암호 교체"}
+SVC_NAME = {"site-add": "웹 공개 켜기", "site-remove": "웹 공개 중단", "db-create": "DB 생성", "db-rotate": "DB 암호 교체"}
 PUB_APP_ACTS = {"kill": "app.kill", "unkill": "app.unkill", "keep": "app.keep", "unkeep": "app.unkeep"}
 MEMBER_PATH = re.compile(r"/member/([a-z][a-z0-9_-]{1,31})(|/link-issue|/link-revoke|/link-status|/seal|/pair-refresh|/pw-reset|/suspend|/resume|/delete-request|/delete-cancel|/delete-final|/archive-verify|/archive-dl|/limits-set|/limits-reset|/site-add|/site-remove|/db-create|/db-rotate)")
 def badge(text, cls="", title=""): return f'<span class="badge {cls}"' + (f' title="{E(title)}"' if title else "") + f'>{E(text)}</span>'
@@ -345,7 +345,7 @@ def pw_badge(pw, mid, long=False):
     if st == "excluded": return badge("제외(정지·삭제 중)")
     if st == "off": return badge("기한 없음")
     return badge("알 수 없음")
-def susp_badge(m): return badge("일시정지", "warn") if m.get("suspended") is True else "-"
+def susp_badge(m): return badge("정지", "warn") if m.get("suspended") is True else "-"
 def life_of(life, mid): return life.get(mid) if isinstance(life, dict) and isinstance(mid, str) and isinstance(life.get(mid), dict) else None
 def life_badge(m, rec):
     """수명주기 배지: 삭제 가능 / 삭제 예정 D-n / 부분 정지 / 정지. 수명주기 정보가 없으면 member-list 의 suspended 만 본다."""
@@ -359,7 +359,7 @@ def banner(life):
     """삭제 가능(기한이 지난 삭제 예정) 회원이 있으면 목록·상세 공통 안내."""
     due = sorted(k for k, v in life.items() if isinstance(v, dict) and v.get("state") == "pending_delete" and v.get("due") is True and MID.fullmatch(k)) if isinstance(life, dict) else []
     if not due: return ""
-    return f'<p class="msg warn"><b>삭제 가능 {len(due)}명</b> — ' + ", ".join(f'<a href="/member/{E(k)}">{E(k)}</a>' for k in due) + ' · 보관 기한이 지났습니다. 상세 화면에서 아카이브를 확인한 뒤 최종 삭제하세요.</p>'
+    return f'<p class="msg warn"><b>삭제 가능 {len(due)}명</b> — ' + ", ".join(f'<a href="/member/{E(k)}">{E(k)}</a>' for k in due) + ' · 유예 기간이 지났습니다. 상세 화면에서 아카이브를 확인한 뒤 최종 삭제하세요.</p>'
 def num(v): return str(v) if type(v) is int else "-"
 def day(v): return v[:10] if isinstance(v, str) else "-"
 
@@ -391,7 +391,7 @@ def onboarding_badges(m):
     if not o.get("dir"): files = '<span class="badge">온보딩 폴더 없음</span>'
     elif o.get("sealed"): files = '<span class="badge ok">봉인됨</span> <span class="hint">페어링 파일이 지워졌습니다(README 만 남음)</span>'
     else: files = f'<span class="badge warn">페어링 파일 {E(num(o.get("files")))}개 남음</span> <span class="hint">전달을 마쳤으면 «봉인»을 누르세요</span>'
-    pw = ('<span class="badge warn">서버에 보관 중</span> <span class="hint">초기 비밀번호 파일이 아직 있습니다(전달 전이거나 링크 재발급용)</span>' if o.get("password_pending")
+    pw = ('<span class="badge warn">서버에 저장됨</span> <span class="hint">초기 비밀번호 파일이 아직 있습니다(전달 전이거나 링크 재발급용)</span>' if o.get("password_pending")
           else '<span class="badge ok">없음</span> <span class="hint">서버에 파일이 없습니다(전달을 마쳤거나, 변경·재부팅으로 지워짐)</span>')
     return files, pw
 
@@ -423,7 +423,7 @@ def dl_section(token, mid, archives):
                         for k, c in enumerate(a.get("components") or []) if isinstance(c, str) and DL_FILE.fullmatch(c))
         if forms: out += f'<p class="mono">{E(a["archive"])}</p><div class="actions">{forms}</div>'
     if not out: return ""
-    return ('<h2>아카이브 내려받기</h2>' + out + '<p class="hint">파일마다 새 인증 코드가 필요합니다. 허가는 이 로그인 세션에서 10분 유효하고(로그아웃하면 사라짐) 암호화하지 않은 원본 파일입니다 — 서버 밖으로 나가면 안전하게 보관하세요.</p>')
+    return ('<h2>아카이브 내려받기</h2>' + out + '<p class="hint">파일마다 새 인증 코드가 필요합니다. 허가는 이 로그인 세션에서 10분 유효하고(로그아웃하면 사라짐) 암호화하지 않은 원본 파일이니 내려받은 뒤에는 안전한 곳에 저장하세요.</p>')
 
 def life_section(token, mid, m, rec, archives, vault=False):
     """정지·재개·삭제 버튼. 상태에 따라 보이는 것이 다르다(버튼이 보여도 도우미가 상태를 다시 검사한다)."""
@@ -435,7 +435,7 @@ def life_section(token, mid, m, rec, archives, vault=False):
         mine = [a for a in archives or [] if a.get("member") == mid]
         opts = {a["archive"] for a in mine if isinstance(a.get("archive"), str) and ARCH_RE.fullmatch(a["archive"])}
         if rec.get("archive"): opts.add(rec["archive"])
-        extra = "<h2>최종 삭제</h2>" + (msg("보관 기한이 지났습니다. 아카이브를 확인한 뒤 삭제하세요. 최종 삭제는 되돌릴 수 없습니다.", True) if rec.get("due") is True
+        extra = "<h2>최종 삭제</h2>" + (msg("유예 기간이 지났습니다. 아카이브를 확인한 뒤 최종 삭제하세요. 최종 삭제는 되돌릴 수 없습니다.", True) if rec.get("due") is True
                 else msg(f"삭제 가능까지 D-{rec['days_left']}" + (f" ({day(rec.get('delete_after'))})" if rec.get("delete_after") else "") + " 남았습니다. 기한이 지나기 전에는 최종 삭제를 할 수 없습니다." if type(rec.get("days_left")) is int else "아직 삭제 가능 기한이 아닙니다."))
         if archives is None and rec.get("due") is True: extra += msg("아카이브 목록을 읽지 못했습니다. 아래 선택지는 수명주기 상태에 기록된 아카이브뿐입니다.", True)
         if mine: extra += archive_rows(mine)
@@ -444,18 +444,18 @@ def life_section(token, mid, m, rec, archives, vault=False):
                           f'<button type="submit" class="ghost">검증: {E(a)}</button></form> ' for a in sorted(opts))
             sel = "".join(f'<option value="{E(a)}"{" selected" if a == rec.get("archive") else ""}>{E(a)}</option>' for a in sorted(opts))
             fields = (f'<label for="fa">삭제에 쓸 아카이브</label><select id="fa" name="archive" required>{sel}</select>'
-                      f'<label for="fc">삭제 확인: «{E(mid)}» 를 그대로 입력</label><input id="fc" name="confirm" required maxlength="32" autocomplete="off">'
-                      + ('<label class="opt"><input type="checkbox" name="vault" value="1" checked> 이 회원의 Obsidian vault 도 함께 영구 삭제(노트 DB·폴더·비밀). 체크를 해제하면 vault 는 보관(retired) 상태로 남습니다.</label>' if vault else ""))
+                      f'<label for="fc">확인 입력: «{E(mid)}»</label><input id="fc" name="confirm" required maxlength="32" autocomplete="off">'
+                      + ('<label class="opt"><input type="checkbox" name="vault" value="1" checked> 이 회원의 Obsidian vault 도 함께 영구 삭제(노트 DB·폴더·비밀). 체크를 해제하면 vault 는 보관 상태(retired)로 남습니다.</label>' if vault else ""))
             extra += ('<p class="hint">먼저 아카이브를 검증하세요(진행 화면에서 결과 확인).</p><div class="actions">' + ver + "</div>"
                       + '<div class="actions mt">' + life_form(token, mid, "delete-final", "최종 삭제", "계정·컨테이너·데이터를 삭제합니다. 되돌릴 수 없고 아카이브만 남습니다.", fields, cls=" danger l4") + "</div>")
         elif rec.get("due") is True: extra += msg("사용할 수 있는 아카이브가 없어 최종 삭제를 할 수 없습니다.", True)
         else: extra += '<div class="actions"><button type="button" disabled>최종 삭제(기한 전)</button></div>'
     elif state in ("active", "suspended", None) or ss in ("suspended", "partial"):
         if ss != "suspended":
-            f.append(life_form(token, mid, "suspend", "정지 다시 시도" if ss == "partial" else "일시 정지", "계정·컨테이너·공개 서비스 접근을 막습니다. 재개로 되돌릴 수 있습니다.",
+            f.append(life_form(token, mid, "suspend", "정지 다시 시도" if ss == "partial" else "정지", "계정·컨테이너·공개 서비스 접근을 막습니다. 재개로 되돌릴 수 있습니다.",
                                '<label for="rs">사유(선택, 200자 이하)</label><input id="rs" name="reason" maxlength="200">', step=False, btn="secondary"))
         if ss in ("suspended", "partial") or state == "suspended": f.append(life_form(token, mid, "resume", "재개", "정지 전 상태로 되돌립니다.", btn="secondary"))
-        if state in ("active", "suspended"): f.append(life_form(token, mid, "delete-request", "삭제 요청", "정지 → 아카이브 → 7일 보관 후 관리자가 최종 삭제, 그 전에는 취소 가능", cls=" danger"))
+        if state in ("active", "suspended"): f.append(life_form(token, mid, "delete-request", "삭제 요청", "정지하고 아카이브를 만든 뒤 7일 유예 기간이 지나면 관리자가 최종 삭제합니다. 그 전에는 취소할 수 있습니다.", cls=" danger"))
     return f'<h2 id="life">정지·삭제</h2><div class="actions">{"".join(f)}</div>' + extra
 
 def human(b):
@@ -497,7 +497,7 @@ def pw_section(token, mid, pw):
     """초기 비밀번호 재발급 버튼(확인 상자: 회원 ID 입력 + 인증 코드). 도구를 읽지 못했거나 대상이 아니면(정지·삭제 중·모르는 회원) 숨긴다."""
     r = pw_rec(pw, mid)
     if r is None or r.get("state") in ("excluded", "unknown"): return ""
-    fields = (f'<label for="pwc">확인: «{E(mid)}» 를 그대로 입력</label><input id="pwc" name="confirm" required maxlength="32" autocomplete="off">')
+    fields = (f'<label for="pwc">확인 입력: «{E(mid)}»</label><input id="pwc" name="confirm" required maxlength="32" autocomplete="off">')
     return ('<h2>초기 비밀번호</h2><p class="hint">초기 비밀번호는 발급 뒤 정해진 기한(신규 회원은 일 단위, 재발급한 임시 비밀번호는 «시간 단위») 안에 첫 SSH 로그인에서 바꾸지 않으면 비밀번호 로그인만 잠깁니다. 잠기면 호스트 SSH 는 재발급 뒤 새 임시 비밀번호로 첫 로그인해 바꿔야 다시 쓸 수 있고, Paseo·컨테이너는 영향 없습니다. 잠겼거나 잊었을 때 아래에서 다시 발급합니다.</p><div class="actions">'
             + life_form(token, mid, "pw-reset", "비밀번호 재발급", "새 임시 비밀번호를 만들어 기존 비밀번호를 바꾸고(현재 비밀번호는 쓸 수 없게 됨) 첫 로그인에서 다시 바꾸게 하며, 잠금을 풀고 기한을 새로 시작합니다. 새 비밀번호는 다음 화면에서 한 번만 표시되고, 새 1회 열람 링크가 필요하면 «안내 링크 발급» 을 누르세요.",
                         fields, btn="destructive", cls=" danger") + "</div>")
@@ -531,7 +531,7 @@ def stepup_body(token, note=""):
             '<button type="submit">확인</button></form></div>')
 
 def valid_port(v): return bool(PORT_RE.fullmatch(v)) and 1 <= int(v) <= 65535
-FW_TEXT = {"active": ("켜짐", "ok"), "inactive": ("꺼짐", ""), "pending": ("롤백 대기 중", "warn"), "missing": ("방화벽 도구 없음", ""), "unknown": ("알 수 없음", "warn")}
+FW_TEXT = {"active": ("켜짐", "ok"), "inactive": ("꺼짐", ""), "pending": ("되돌리기 대기 중", "warn"), "missing": ("방화벽 도구 없음", ""), "unknown": ("알 수 없음", "warn")}
 def ports_text(v): return ", ".join(str(p) for p in v if type(p) is int) or "-" if isinstance(v, list) else "-"
 
 def system_body(token, st, via, plan=None, note=""):
@@ -551,13 +551,13 @@ def system_body(token, st, via, plan=None, note=""):
         o, n, ph, left = pend.get("old_port"), pend.get("new_port"), pend.get("phase"), pend.get("remaining_seconds")
         out += f'<h2>진행 중인 변경</h2><p>{badge("진행 중", "warn")} 포트 {E(o)} → {E(n)} (단계: {E(ph)})</p>'
         if ph == "applied" and type(left) is int:
-            out += f'<p class="msg warn" role="alert">자동 롤백까지 남은 시간 <b data-countdown="{E(left)}">{E(left)}초</b> — 그 전에 새 포트({E(n)})로 접속해 되는지 확인하고 «확정» 하세요. 확정하지 않으면 원래 구성으로 돌아갑니다.</p>'
+            out += f'<p class="msg warn" role="alert">자동 되돌리기까지 남은 시간 <b data-countdown="{E(left)}">{E(left)}초</b> — 그 전에 새 포트({E(n)})로 접속해 되는지 확인하고 «확정» 하세요. 확정하지 않으면 원래 구성으로 돌아갑니다.</p>'
         out += msg(f"확정은 새 포트({n})로 접속한 세션에서 실행해야 합니다. 옛 포트로 접속한 세션에서 확정하면 방화벽에서 옛 포트를 닫는 단계가 경고로 끝나고, 열려 있던 옛 포트 접속이 끊길 수 있습니다.", via == "local")
         if via == "local": out += msg("지금 이 화면은 «로컬(SSH 터널)» 경로로 열려 있습니다. 터널이 옛 포트를 쓰고 있다면 새 포트로 터널을 다시 연결한 뒤 확정하세요(이 화면도 새 터널에서 다시 여세요).", True)
         fs = ""
         if ph in ("applied", "confirmed"):
             fs += life_form(token, "", "confirm", "확정", "새 포트로 접속해 확인했습니다. 옛 포트를 닫고 안내용 SSH_PORT 를 새 포트로 바꿉니다.", path="/system/confirm", cls=" danger", btn="destructive")
-        fs += life_form(token, "", "rollback", "롤백", "진행 중인 변경을 모두 원래대로 되돌립니다(인증 코드 불필요).", step=False, path="/system/rollback", btn="secondary", uid="r")
+        fs += life_form(token, "", "rollback", "되돌리기", "진행 중인 변경을 모두 원래대로 되돌립니다(인증 코드 불필요).", step=False, path="/system/rollback", btn="secondary", uid="r")
         return out + f'<div class="actions">{fs}</div>'
     out += ('<h2>새 포트 계획 보기</h2><form method="post" action="/system/plan" autocomplete="off" class="row"><input type="hidden" name="csrf" value="' + E(token) + '">'
             '<label for="np">새 SSH 포트</label><div class="line"><input id="np" name="port" required inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" autocomplete="off" data-focus>'
@@ -569,7 +569,7 @@ def system_body(token, st, via, plan=None, note=""):
         else:
             out += "<ul>" + "".join(f"<li>{E(x)}</li>" for x in plan.get("actions") or [] if isinstance(x, str)) + "</ul>"
             if plan.get("firewall") == "active": out += msg("방화벽(ufw)이 켜져 있습니다. 적용 때 방화벽 규칙 전체가 킷 규칙으로 교체될 수 있습니다(직접 추가한 규칙은 사라질 수 있습니다).")
-            fields = (f'<input type="hidden" name="port" value="{E(plan.get("port"))}"><label for="tm">롤백 타이머(초, 30~900)</label>'
+            fields = (f'<input type="hidden" name="port" value="{E(plan.get("port"))}"><label for="tm">자동 되돌리기 시간(초, 30~900)</label>'
                       '<input id="tm" name="timeout" required inputmode="numeric" maxlength="3" pattern="[0-9]{2,3}" value="120" autocomplete="off">'
                       '<p class="hint">옛·새 포트를 둘 다 열어 두고 이 시간 안에 «확정» 하지 않으면 자동으로 원래대로 돌아갑니다.</p>')
             out += '<div class="actions">' + life_form(token, "", "apply", "적용(타이머 시작)", "옛 포트와 새 포트를 둘 다 연 채로 시작합니다. 적용 직후 새 포트로 접속해 확인하세요.", fields, path="/system/apply", cls=" danger") + "</div>"
@@ -625,7 +625,7 @@ def status_body(token, ov, doc, ev, note="", setup=None):
         bk = col.get("backup")
         out += "<h2>백업</h2>" + ('<dl class="kv">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in (
             ("마지막 결과", badge("통과", "ok") if bk.get("result") == "PASS" else badge(bk.get("result") or "알 수 없음", "bad")), ("실패 단계", E(bk.get("failed_step") or "-")),
-            ("시작", E(tm(bk.get("started")))), ("끝", E(tm(bk.get("finished")))), ("이미지 보관 포함", E(bk.get("images") if bk.get("images") is not None else "-")), ("Drive 동기화 포함", E(bk.get("drive") if bk.get("drive") is not None else "-")))) + "</dl>"
+            ("시작", E(tm(bk.get("started")))), ("끝", E(tm(bk.get("finished")))), ("이미지 아카이브 포함", E(bk.get("images") if bk.get("images") is not None else "-")), ("Drive 동기화 포함", E(bk.get("drive") if bk.get("drive") is not None else "-")))) + "</dl>"
             if isinstance(bk, dict) else "<p class=\"hint\">백업 결과 파일이 없습니다(백업을 아직 실행하지 않았거나 backup 모듈이 꺼져 있습니다).</p>")
     out += "<h2>점검(doctor)</h2>"
     if isinstance(doc, dict):
@@ -636,12 +636,12 @@ def status_body(token, ov, doc, ev, note="", setup=None):
             out += (f'<p>{badge("통과", "ok") if res.get("status") == "pass" else badge("실패", "bad")} {badge("경고 " + str(nw) + "개", "warn" if nw else "ok")} '
                     f'<span class="hint">마지막 점검 {E(tm(doc.get("at")))}</span></p>')
             out += table(("결과", "내용"), [f'<tr><td>{badge("경고" if c["status"] == "warn" else "실패", "warn" if c["status"] == "warn" else "bad")}</td><td>{E(c.get("message"))}</td></tr>' for c in bad], "경고·실패 항목이 없습니다.")
-        else: out += '<p class="hint">아직 점검 결과가 없습니다. «점검 새로고침» 을 눌러 실행하세요(도우미를 다시 시작하면 결과가 지워집니다).</p>'
+        else: out += '<p class="hint">아직 점검 결과가 없습니다. «점검 다시 실행» 을 누르세요(도우미를 다시 시작하면 결과가 지워집니다).</p>'
         if stt == "running": out += msg("점검 중입니다(몇 분 걸립니다). 잠시 뒤 이 화면을 새로고침하세요.")
         elif stt == "failed": out += msg("마지막 점검 실행이 실패했습니다.", True)
         wait = doc.get("wait") if type(doc.get("wait")) is int else 0
         out += (f'<form class="inline" method="post" action="/status/doctor-refresh"><input type="hidden" name="csrf" value="{E(token)}">'
-                f'<button type="submit" class="secondary"{" disabled" if stt == "running" or wait > 0 else ""}>점검 새로고침</button></form>'
+                f'<button type="submit" class="secondary"{" disabled" if stt == "running" or wait > 0 else ""}>점검 다시 실행</button></form>'
                 + (f' <span class="hint">{wait}초 뒤에 다시 실행할 수 있습니다(최소 5분 간격).</span>' if wait > 0 and stt != "running" else ""))
     else: out += msg("점검 결과를 읽지 못했습니다.", True)
     out += "<h2>정비 락</h2>" + (f'<p>{badge("없음", "ok", "idle") if mt.get("state") == "idle" else badge("진행 중", "warn", "busy")} <span class="hint">{E(mt.get("holder") or "")}</span></p>' if mt else msg("정비 락 상태를 읽지 못했습니다."))
@@ -662,7 +662,7 @@ def status_body(token, ov, doc, ev, note="", setup=None):
     out += '<h2 id="audit">최근 관리자 활동</h2>'
     evs = ev.get("events") if isinstance(ev, dict) and isinstance(ev.get("events"), list) else None
     if evs is None: out += msg("관리자 활동 기록을 읽지 못했습니다.")
-    else: out += table(("시각(UTC)", "종류", "작업", "사용자", "결과", "사유", "경로"), [f'<tr><td>{E(tm(e.get("ts")))}</td><td>{E(e.get("event"))}</td><td class="mono">{E(e.get("op") or "-")}</td><td>{E(e.get("user") or "-")}</td><td>{E(e.get("result") or "-")}</td><td>{E(e.get("reason") or "-")}</td><td>{E(e.get("via") or "-")}</td></tr>' for e in evs[:50]], "기록이 없습니다.") + '<p class="hint">최근 50건(인자 값·접속 IP 는 보여 주지 않습니다).</p>'
+    else: out += table(("시각(UTC)", "종류", "작업", "관리자", "결과", "사유", "경로"), [f'<tr><td>{E(tm(e.get("ts")))}</td><td>{E(e.get("event"))}</td><td class="mono">{E(e.get("op") or "-")}</td><td>{E(e.get("user") or "-")}</td><td>{E(e.get("result") or "-")}</td><td>{E(e.get("reason") or "-")}</td><td>{E(e.get("via") or "-")}</td></tr>' for e in evs[:50]], "기록이 없습니다.") + '<p class="hint">최근 50건(인자 값·접속 IP 는 보여 주지 않습니다).</p>'
     return out
 
 def p1_vform(token, path, title, hint, fields, btn, cls="secondary", warn="", box=""):
@@ -704,7 +704,7 @@ def publish_body(token, site, apps, members, note=""):
     out += "<h2>공용 정적 공개</h2><p>" + (badge("켜짐", "ok") if sh == "on" else badge("꺼짐") if sh == "off" else badge("알 수 없음", "warn")) + "</p>"
     if sh == "on" and site.get("ai_import") is False: out += msg("공용이 켜져 있는데 포털 블록에 import 가 없습니다. 공용 주소가 동작하지 않을 수 있습니다.", True)
     if sh == "off": out += '<div class="actions">' + life_form(token, "", "shared-on", "공용 켜기", "공용 정적 주소(포털 주소/<프로젝트>)를 켭니다.", '<input type="hidden" name="mode" value="on">', step=False, path="/publish/shared", btn="secondary") + "</div>"
-    elif sh == "on": out += '<div class="actions">' + life_form(token, "", "shared-off", "공용 끄기", "공용 정적 공개를 모두 중단합니다(회원 사이트는 그대로). 다시 켜면 복구됩니다.", '<input type="hidden" name="mode" value="off">', step=False, path="/publish/shared", cls=" danger") + "</div>"
+    elif sh == "on": out += '<div class="actions">' + life_form(token, "", "shared-off", "공용 공개 중단", "공용 정적 공개를 모두 중단합니다(회원 사이트는 그대로). 다시 켜면 원래대로 열립니다.", '<input type="hidden" name="mode" value="off">', step=False, path="/publish/shared", cls=" danger") + "</div>"
     for u in site.get("unparsed") or []: out += msg("해석하지 못한 출력: " + u)
     static = {}
     for r in (pub or {}).get("static") or []: static.setdefault(r.get("member"), []).append(r)
@@ -713,7 +713,7 @@ def publish_body(token, site, apps, members, note=""):
     rows = []
     for i in ids:
         b = blocks.get(i); pr = ", ".join(f'{E(r.get("project"))}' for r in static.get(i, []))
-        act = (life_form(token, i, "site-remove", "공개 끄기", "이 회원의 웹 사이트 주소(<ID>.도메인)가 중단됩니다.", step=False, cls=" danger", uid="p" + i) if b else act_form(token, i, "site-add", "공개 만들기", True))
+        act = (life_form(token, i, "site-remove", "공개 중단", "이 회원의 웹 사이트 주소(<ID>.도메인)를 닫습니다.", step=False, cls=" danger", uid="p" + i) if b else act_form(token, i, "site-add", "공개 만들기", True))
         rows.append(f'<tr><td><a href="/member/{E(i)}">{E(i)}</a></td><td>{E(num(b.get("port")) if b else "-")}</td><td>{site_state(b)}</td><td>{pr or "-"}</td><td>{act}</td></tr>')
     out += "<h2>회원별 공개 상태</h2>" + table(("회원", "포트", "상태", "정적 프로젝트", ""), rows, "회원이 없습니다.")
     if pub is None: out += msg("published.json 을 읽지 못해 정적 프로젝트는 표시하지 않습니다.")
@@ -733,7 +733,7 @@ def site_section(token, mid, site):
     projs = [r for r in (site.get("published") or {}).get("static") or [] if r.get("member") == mid]
     kv = [("사이트 블록", site_state(b)), ("포트", E(num(b.get("port")) if b else "-")), ("정적 프로젝트", ", ".join(E(r.get("project")) for r in projs) or "-")]
     out += '<dl class="kv">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in kv) + "</dl>"
-    f = (life_form(token, mid, "site-remove", "공개 끄기", "이 회원의 웹 사이트 주소가 중단됩니다(회원 서비스 중단). 다시 만들 수 있습니다.", step=False, cls=" danger") if b else act_form(token, mid, "site-add", "공개 만들기"))
+    f = (life_form(token, mid, "site-remove", "공개 중단", "이 회원의 웹 사이트 주소를 닫습니다. «공개 만들기» 로 다시 열 수 있습니다.", step=False, cls=" danger") if b else act_form(token, mid, "site-add", "공개 만들기"))
     if b is None and "_" in mid: return out + '<p class="hint">밑줄(_)이 든 ID 는 웹 공개 주소를 만들 수 없습니다.</p>'
     return out + f'<div class="actions">{f}</div>'
 
@@ -807,7 +807,7 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
                      f'<td>{badge("진행 중", "warn") if j.get("state") in ("queued", "running") else badge("완료", "ok") if j.get("state") == "done" else badge("실패", "bad")}</td>'
                      f'<td>{E(num(j.get("rc")))}</td><td>' + (f'<a href="/jobs/{E(j["job"])}">로그 보기</a>' if isinstance(j.get("job"), str) and JOB_ID.fullmatch(j["job"]) else "") + "</td></tr>" for j in jobs], "")
     else: out += '<p class="hint">최근 Golden 작업이 없습니다(도우미를 다시 시작하면 기록이 지워집니다).</p>'
-    if active: out += msg("작업이 진행 중입니다. 브라우저를 닫아도 계속 돕니다. 끝나기 전에는 다른 변경 버튼을 쓸 수 없습니다.")
+    if active: out += msg("작업이 진행 중입니다. 브라우저를 닫아도 계속 진행됩니다. 끝나기 전에는 다른 변경 버튼을 쓸 수 없습니다.")
     if prog: out += term("golden progress", f'<pre class="log">{E(prog)}</pre>', "@@PFX@@-golden progress")
     auto = chk.get("auto") if isinstance(chk, dict) and isinstance(chk.get("auto"), dict) else {}
     nxt = auto.get("next") if isinstance(auto.get("next"), str) and GV_RE.fullmatch(auto["next"]) else None
@@ -815,7 +815,7 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
     out += ('<p class="hint">버튼 한 번으로 버전 확인 → RC 빌드·selftest·canary → 승격 → 회원 컨테이너 갱신까지 진행합니다' + (f"(다음 버전 {E(nxt)})" if nxt else "") + '. 아래 조건 중 하나라도 어긋나면 그 자리에서 멈추고 이유를 작업 로그에 남깁니다 — 승격 전에 멈추면 stable 포인터는 바뀌지 않습니다.</p>'
             '<ul class="hint"><li>새 항목이 핀 숫자만 바꾸면 되는 것뿐(★major·손으로 vendoring 할 항목 없음)</li><li>Golden 현황 점검 이상 없음</li>'
             f'<li>디스크 여유 {E(num(chk.get("min_free_gb") if isinstance(chk, dict) else None))} GiB 이상</li><li>정비 락 idle·진행 중 Golden·백업 작업 없음</li><li>RC 빌드·selftest·canary·승격 모두 PASS</li></ul>'
-            '<p class="hint">회원 컨테이너는 작업 중이 아닌 회원만 다시 만듭니다. 작업 중인 회원은 «대기» 로 남기고 세션을 끊지 않습니다(다시 누르면 그 회원만 갱신). 수십 분~몇 시간 걸리며 브라우저를 닫아도 계속 돕니다.</p>')
+            '<p class="hint">회원 컨테이너는 작업 중이 아닌 회원만 다시 만듭니다. 작업 중인 회원은 «대기» 로 남기고 세션을 끊지 않습니다(다시 누르면 그 회원만 갱신). 수십 분~몇 시간 걸리며 브라우저를 닫아도 계속 진행됩니다.</p>')
     if lock: out += '<p class="hint">진행 중인 작업이나 정비 락이 있어 지금은 시작할 수 없습니다.</p>'
     else:
         out += ('<p class="msg err"><b>서비스에 영향을 주는 큰 작업입니다.</b> 승격 뒤 작업 중이 아닌 회원 컨테이너를 모두 다시 만들기 시작하며(수십 분~몇 시간), 시작하면 이 화면에서 멈출 수 없습니다. 위 조건을 확인한 뒤 누르세요.</p>'
@@ -832,7 +832,7 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
         fields = ('<label for="rcv">RC 버전(X.Y.Z, 선택)</label><input id="rcv" name="version" maxlength="14" pattern="[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}" autocomplete="off" placeholder="' + E(nxt or "비우면 자동") + '">'
                   + (f'<p class="hint">다음 후보: <b class="mono">{E(nxt)}</b> — 비워 두면 이 버전(stable 에서 patch +1)으로 만듭니다. minor·major 를 올릴 때만 직접 넣으세요(로그에 경고가 남습니다).</p>' if nxt else '<p class="hint">비워 두면 stable 에서 patch 를 올린 버전으로 만듭니다. minor·major 를 올릴 때만 직접 넣으세요.</p>')
                   + '<p class="hint">RC 이미지를 만들고 selftest·canary 로 검증합니다. 수십 분 걸리고 디스크를 많이 씁니다. 여기서 멈춥니다 — 포인터·회원 컨테이너는 바뀌지 않습니다. 같은 버전 RC 가 있으면 번호(rc2·rc3 …)를 올려 새로 만듭니다.</p>')
-        out += '<div class="actions">' + life_form(token, "", "rc", "RC 시작", "정비 락·디스크 여유를 확인한 뒤 백그라운드로 시작합니다. 브라우저를 닫아도 계속 돕니다.", fields, path="/golden/rc", btn="secondary") + "</div>"
+        out += '<div class="actions">' + life_form(token, "", "rc", "RC 시작", "정비 락·디스크 여유를 확인한 뒤 백그라운드로 시작합니다. 브라우저를 닫아도 계속 진행됩니다.", fields, path="/golden/rc", btn="secondary") + "</div>"
     out += "<h2>승격</h2>"
     plans = [v for v in (jj.get("plans") if isinstance(jj, dict) else None) or [] if isinstance(v, str) and GV_RE.fullmatch(v)]
     if not lock:
@@ -846,7 +846,7 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
         out += term("golden promote --plan", f'<pre class="log">{E(plan.get("text", ""))}</pre>', "@@PFX@@-golden promote <버전> --plan")
     if not lock:
         for v in plans:
-            fields = (f'<input type="hidden" name="version" value="{E(v)}"><label for="pc{E(v)}">버전 {E(v)} 을 다시 입력</label><input id="pc{E(v)}" name="confirm" required maxlength="14" autocomplete="off">')
+            fields = (f'<input type="hidden" name="version" value="{E(v)}"><label for="pc{E(v)}">확인 입력: «{E(v)}»</label><input id="pc{E(v)}" name="confirm" required maxlength="14" autocomplete="off">')
             out += '<div class="actions mt">' + life_form(token, "", "promote", f"승격 {v}", "검증된 RC 를 stable 로 올립니다(selftest·canary 를 다시 돌린 뒤 stable 태그·manifest·포인터). 회원 컨테이너는 바뀌지 않습니다. 수십 분 걸릴 수 있습니다.",
                                                          fields, path="/golden/promote", cls=" danger", uid=v) + "</div>"
     out += "<h2>회원 컨테이너 갱신</h2>"
@@ -859,7 +859,7 @@ def golden_body(token, chk, mem, jj, prog=None, plan=None, note=""):
         if res == "BLOCKED": out += msg(f"작업 중인 회원이 {num(sm.get('busy'))}명 있어 갱신할 수 없습니다. 이름은 이 화면에 표시하지 않습니다. 작업이 끝난 뒤 다시 확인하세요(강제 옵션은 없습니다).", True)
         elif res == "REVIEW": out += msg("개발 컨테이너가 없는 회원이 있어 웹에서는 갱신하지 않습니다. 서버에서 상태를 확인하세요.", True)
         elif res == "READY" and not lock:
-            fields = f'<label for="uc">확인 문구 «{E(GOLDEN_CONFIRM)}» 을 입력</label><input id="uc" name="confirm" required maxlength="20" autocomplete="off">'
+            fields = f'<label for="uc">확인 입력: «{E(GOLDEN_CONFIRM)}»</label><input id="uc" name="confirm" required maxlength="20" autocomplete="off">'
             out += '<div class="actions">' + life_form(token, "", "update", "회원 컨테이너 갱신", "포인터가 가리키는 이미지로 «갱신 필요» 회원 컨테이너를 다시 만듭니다(홈·workspace 는 보존). 작업 중인 세션이 없을 때만 실행됩니다.", fields,
                                                        path="/golden/update", cls=" danger") + "</div>"
         elif res == "READY": out += '<p class="hint">진행 중인 작업이나 정비 락이 있어 지금은 시작할 수 없습니다.</p>'
@@ -899,21 +899,21 @@ def disk_body(token, st, note=""):
         if lock or not dl or it.get("refuse") or not (isinstance(it.get("fp"), str) and DISK_FP.fullmatch(it["fp"])): continue
         cf = it.get("confirm") if isinstance(it.get("confirm"), str) else ""
         if not safe and not cf: continue
-        fields = ("" if safe else f'<label for="dc-{name}">확인: «{E(cf)}» 을 그대로 입력</label><input id="dc-{name}" name="confirm" required maxlength="40" autocomplete="off">'
+        fields = ("" if safe else f'<label for="dc-{name}">확인 입력: «{E(cf)}»</label><input id="dc-{name}" name="confirm" required maxlength="40" autocomplete="off">'
                   '<p class="hint">돌이킬 수 없습니다. 위 «지울 것» 목록의 개수와 같은지 확인하세요.</p>')
         out += (f'<form method="post" action="/disk/clean" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="item" value="{name}"><input type="hidden" name="fp" value="{E(it["fp"])}">'
                 f'{fields}<label for="dk-{name}">인증 코드</label><div class="line"><input id="dk-{name}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code">'
                 f'<button type="submit" class="{"secondary" if safe else "destructive"}">{len(dl)}개 정리</button></div><p class="hint">인증 앱의 새 6자리 코드를 넣고 누르면 바로 시작합니다(백그라운드 작업, 정비 락을 잡습니다).</p></form>')
     se = d.get("settings") or {}; its = d.get("items") or {}
     cnt = lambda n: len((its.get(n) or {}).get("delete") or []) if isinstance(its.get(n), dict) and not its[n].get("error") else None
-    out += ("<h2>보관 설정</h2><p class=\"hint\">값을 줄이면 다음 정리 때 더 많이 지워집니다(돌이킬 수 없습니다). 줄일 때는 확인 문구 «" + E(DISK_REDUCE) + "» 를 함께 입력합니다. 설정만 바꾸며, 실제 삭제는 위의 정리 버튼(또는 성공한 백업 직후의 자동 보관 정리 — 백업만) 때 일어납니다.</p>")
+    out += ("<h2>보관 설정</h2><p class=\"hint\">값을 줄이면 다음 정리 때 더 많이 지워집니다(돌이킬 수 없습니다). 줄일 때는 확인 입력 «" + E(DISK_REDUCE) + "» 도 함께 넣습니다. 설정만 바꾸며, 실제 삭제는 위의 정리 버튼(또는 성공한 백업 직후의 자동 보관 정리 — 백업만) 때 일어납니다.</p>")
     for key, label, unit, lo, hi, item in (("backup_days", "백업 보관 일수", "일", 7, 3650, "backups"), ("archives_keep", "아카이브 보관 개수(종류별)", "개", 1, 100, "archives")):
         cur = se.get(key); n = cnt(item)
         out += f'<h3>{E(label)}</h3><p>현재 {E(num(cur))}{unit} · 지금 설정대로면 삭제될 개수 <b>{E(num(n))}개</b></p>'
         if lock: continue
         out += (f'<form method="post" action="/disk/settings" autocomplete="off" class="row"><input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="key" value="{key}">'
                 f'<label for="ds-{key}">새 값({lo}~{hi}{unit})</label><input id="ds-{key}" name="value" required inputmode="numeric" pattern="[0-9]{{1,4}}" maxlength="4" value="{E(num(cur)) if cur is not None else ""}">'
-                f'<label for="dsc-{key}">줄이는 경우 확인 문구 «{E(DISK_REDUCE)}»</label><input id="dsc-{key}" name="confirm" maxlength="20" autocomplete="off">'
+                f'<label for="dsc-{key}">줄이는 경우 확인 입력: «{E(DISK_REDUCE)}»</label><input id="dsc-{key}" name="confirm" maxlength="20" autocomplete="off">'
                 f'<label for="dsk-{key}">인증 코드</label><div class="line"><input id="dsk-{key}" name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{{6}}" autocomplete="one-time-code"><button type="submit">저장</button></div></form>')
     return out
 
@@ -956,7 +956,7 @@ def service_body(token, names, chk, jj, plan=None, kit=None, note=""):
                      f'<td>{badge("진행 중", "warn") if j.get("state") in ("queued", "running") else badge("완료", "ok") if j.get("state") == "done" else badge("실패", "bad")}</td>'
                      f'<td>{E(num(j.get("rc")))}</td><td>' + (f'<a href="/jobs/{E(j["job"])}">로그 보기</a>' if isinstance(j.get("job"), str) and JOB_ID.fullmatch(j["job"]) else "") + "</td></tr>" for j in jobs], "")
     else: out += '<p class="hint">최근 서비스 업데이트 작업이 없습니다(도우미를 다시 시작하면 기록이 지워집니다).</p>'
-    if active: out += msg("서비스 업데이트가 진행 중입니다. 브라우저를 닫아도 계속 돕니다. 끝나기 전에는 다른 적용을 할 수 없습니다.")
+    if active: out += msg("서비스 업데이트가 진행 중입니다. 브라우저를 닫아도 계속 진행됩니다. 끝나기 전에는 다른 적용을 할 수 없습니다.")
     out += "<h2>계획과 적용</h2>"
     if isinstance(plan, dict):
         nm = plan.get("service") if isinstance(plan.get("service"), str) and SVC_RE.fullmatch(plan.get("service")) else None
@@ -968,10 +968,10 @@ def service_body(token, names, chk, jj, plan=None, kit=None, note=""):
     plans = [v for v in (jj.get("plans") if isinstance(jj, dict) else None) or [] if isinstance(v, str) and SVC_RE.fullmatch(v)]
     if not lock:
         for v in plans:
-            fields = (f'<input type="hidden" name="service" value="{E(v)}"><label for="sc{E(v)}">서비스 이름 {E(v)} 을 다시 입력</label>'
+            fields = (f'<input type="hidden" name="service" value="{E(v)}"><label for="sc{E(v)}">확인 입력: «{E(v)}»</label>'
                       f'<input id="sc{E(v)}" name="confirm" required maxlength="40" autocomplete="off">')
             out += '<div class="actions mt">' + life_form(token, "", "apply", f"업데이트 {v}", "백업(compose 설정·env·데이터·DB 덤프) → 이미지 받기·빌드 → 올리기 → 헬스 확인. 실패하면 자동으로 이전 이미지·설정으로 되돌립니다(DB 데이터는 자동으로 되돌리지 않습니다). "
-                                                         "서비스가 잠시 멈춥니다. 최근 백업 기록과 디스크 여유를 확인한 뒤에만 시작하고, 브라우저를 닫아도 계속 돕니다.", fields, path="/service/apply", cls=" danger", uid=v) + "</div>"
+                                                         "서비스가 잠시 멈춥니다. 최근 백업 기록과 디스크 여유를 확인한 뒤에만 시작하고, 브라우저를 닫아도 계속 진행됩니다.", fields, path="/service/apply", cls=" danger", uid=v) + "</div>"
     out += "<h2>킷 업데이트 확인</h2>"
     out += ('<p class="hint">새 릴리스가 있는지와 변경 내역만 봅니다(읽기 전용, 아무것도 바꾸지 않습니다). 릴리스를 내려받아 검증하므로 수십 초 걸릴 수 있습니다. '
             '<b>적용은 웹에서 하지 않습니다.</b> 서버에서 <code>sudo @@PFX@@-update</code> 로 하세요.</p>'
@@ -993,8 +993,8 @@ def svc_result_notes(log, failed):
     lines = [x.strip() for x in str(log).splitlines() if any(k in x for k in SVC_NOTE_KEYS)]
     if not failed or not lines: return ""
     bad = any("롤백 후에도 올라오지 않음" in x for x in lines); rolled = any("롤백 완료" in x for x in lines); nochg = any("컨테이너는 바뀌지 않았습니다" in x for x in lines)
-    head = ("롤백 후에도 서비스가 올라오지 않았습니다. 지금 서버에서 확인하세요(docker logs, 아래 백업 위치)." if bad else
-            "업데이트에 실패해 자동으로 롤백했습니다. 서비스는 이전 이미지·설정으로 돌아갔습니다." if rolled else
+    head = ("되돌린 뒤에도 서비스가 올라오지 않았습니다. 지금 서버에서 확인하세요(docker logs, 아래 백업 위치)." if bad else
+            "업데이트에 실패해 자동으로 되돌렸습니다. 서비스는 이전 이미지·설정으로 돌아갔습니다." if rolled else
             "이미지를 받거나 빌드하지 못했습니다. 컨테이너는 바뀌지 않았습니다." if nochg else "업데이트가 끝나지 않았습니다. 아래 안내를 확인하세요.")
     return f'<div class="msg err" role="alert"><b>{E(head)}</b><ul>' + "".join(f"<li>{E(x)}</li>" for x in lines[:12]) + "</ul></div>"
 
@@ -1033,14 +1033,14 @@ def geo_srv_banner(token, sv):
     if not isinstance(sv, dict) or sv.get("pending") is not True: return ""
     rem = sv.get("remaining") if type(sv.get("remaining")) is int and 0 <= sv["remaining"] <= 10**5 else None; timer = sv.get("timer_pending") is True
     out = ('<div class="msg err" role="alert"><b>서버 전체 제한이 확정 대기 중입니다.</b> ' +
-           (f'자동 롤백까지 남은 시간 <b data-countdown="{E(rem)}" data-next="/geo">{E(rem)}초</b>. ' if rem is not None and timer else "남은 시간을 읽지 못했습니다(타이머는 서버에서 동작 중일 수 있습니다). " if timer else "롤백 타이머가 없습니다 — 아래 «되돌리기» 로 정리하세요. ") +
+           (f'자동 되돌리기까지 남은 시간 <b data-countdown="{E(rem)}" data-next="/geo">{E(rem)}초</b>. ' if rem is not None and timer else "남은 시간을 읽지 못했습니다(타이머는 서버에서 동작 중일 수 있습니다). " if timer else "자동 되돌리기 타이머가 없습니다. 아래 «되돌리기» 로 정리하세요. ") +
            '확정하지 않으면 시간이 지나 자동으로 이전 상태로 돌아갑니다.</div>'
            '<div class="msg err" role="alert"><b>지금 별도 터미널(새 창)에서 SSH 로 새로 접속이 되는지 확인하세요.</b> 이 화면을 보는 접속·이미 열려 있는 SSH 세션이 되는 것은 증거가 아닙니다 — 새 연결만 규칙의 영향을 받습니다. 새 접속이 안 되면 확정하지 말고 «되돌리기» 를 누르세요.</div>')
     if timer:
         out += ('<div class="actions mt">' + life_form(token, "", "srvconfirm", "서버 전체 제한 확정", "새 SSH 접속이 되는 것을 확인한 뒤에만 확정하세요. 확정하면 부팅 때도 이 규칙이 올라옵니다.",
                 '<label class="opt"><input type="checkbox" name="ssh_ok" value="1" required> 새 SSH 접속이 되는 것을 확인했습니다</label>', path="/geo/server-confirm", cls=" danger", btn="primary", uid="p") + "</div>")
     out += ('<form method="post" action="/geo/server-cancel" autocomplete="off" class="row mt"><input type="hidden" name="csrf" value="' + E(token) + '">'
-            '<div class="line"><p class="hint">되돌리기는 안전한 방향이라 추가 인증 없이 바로 이전 상태로 돌립니다.</p><button type="submit" class="destructive">되돌리기(롤백)</button></div></form>')
+            '<div class="line"><p class="hint">되돌리기는 안전한 방향이라 추가 인증 없이 바로 이전 상태로 돌립니다.</p><button type="submit" class="destructive">되돌리기</button></div></form>')
     return out
 
 def geo_server_body(token, sv, splan, lock):
@@ -1091,7 +1091,7 @@ def geo_server_body(token, sv, splan, lock):
                       f'<input type="hidden" name="timeout" value="{E(tmo)}">' + (f'<input type="hidden" name="ssh_ip" value="{E(geo_ip(ssh.get("ip")))}">' if ssh and geo_ip(ssh.get("ip")) else ""))
             if nar:
                 out += msg(f"좁히는 변경입니다. 두 IP 가 모두 새 허용 집합에 있습니다. 적용하면 {tmo}초의 «확정 대기» 가 시작되고, 그 안에 새 SSH 접속을 확인해 확정하지 않으면 자동으로 되돌아갑니다.")
-                fields += f'<label for="gs-conf">확인 문구 — «{E(GEO_SRV_CONFIRM)}» 을(를) 그대로 입력</label><input id="gs-conf" name="confirm" required maxlength="20" autocomplete="off">'
+                fields += f'<label for="gs-conf">확인 입력: «{E(GEO_SRV_CONFIRM)}»</label><input id="gs-conf" name="confirm" required maxlength="20" autocomplete="off">'
             else: out += msg("넓히거나 같은 변경이라 즉시 반영되며 확정이 필요 없습니다." if to != "world" else "제한을 해제합니다(즉시 반영, 확정 필요 없음).")
             out += '<div class="actions mt">' + life_form(token, "", "srvset", "서버 전체 변경 적용", "적용 직전에 두 IP 판정을 도구가 다시 합니다. 판정이 바뀌었으면 코드는 쓰이지 않고 거부됩니다.", fields, path="/geo/server-set", cls=" danger", uid="s") + "</div>"
     if mode != "world" or sv.get("table_exists") is True:
@@ -1127,7 +1127,7 @@ def geo_body(token, st, jj, plan=None, note="", sv=None, splan=None):
         out += table(("작업", "상태", "종료 코드", ""), ['<tr><td>대역 목록 갱신</td><td>' + (badge("진행 중", "warn") if j.get("state") in ("queued", "running") else badge("완료", "ok") if j.get("state") == "done" else badge("실패", "bad")) +
                      f'</td><td>{E(num(j.get("rc")))}</td><td>' + (f'<a href="/jobs/{E(j["job"])}">로그 보기</a>' if isinstance(j.get("job"), str) and JOB_ID.fullmatch(j["job"]) else "") + "</td></tr>" for j in jobs], "")
     else: out += '<p class="hint">최근 대역 목록 갱신 작업이 없습니다(도우미를 다시 시작하면 기록이 지워집니다).</p>'
-    if active: out += msg("대역 목록 갱신이 진행 중입니다. 브라우저를 닫아도 계속 돕니다. 끝나기 전에는 설정을 바꿀 수 없습니다.")
+    if active: out += msg("대역 목록 갱신이 진행 중입니다. 브라우저를 닫아도 계속 진행됩니다. 끝나기 전에는 설정을 바꿀 수 없습니다.")
     if lock: return out + srv
     out += ("<h2>모드 변경</h2>"
             f'<form method="post" action="/geo/plan" autocomplete="off" class="wide2"><input type="hidden" name="csrf" value="{E(token)}"><div class="cols"><div>'
@@ -1159,11 +1159,11 @@ def geo_body(token, st, jj, plan=None, note="", sv=None, splan=None):
     out += '<div class="actions mt">' + life_form(token, "", "exempt", "사이트 예외 추가", "이 사이트만 «전 세계» 로 엽니다.",
                                               '<input type="hidden" name="act" value="exempt"><label for="geo-ex">사이트 이름</label><input id="geo-ex" name="value" required maxlength="31" autocomplete="off">', path="/geo/list", btn="secondary") + "</div>"
     out += "<h2>대역 목록 갱신</h2>"
-    out += ('<p class="hint">5개 지역 레지스트리(RIR)에서 국가별 대역 목록을 내려받습니다(네트워크 사용, 수 분). 직전 목록보다 대역 수가 30% 넘게 줄면 거부하고 이전 목록을 유지합니다. 백그라운드로 돌고 브라우저를 닫아도 계속 돕니다.</p>'
+    out += ('<p class="hint">5개 지역 레지스트리(RIR)에서 국가별 대역 목록을 내려받습니다(네트워크 사용, 수 분). 직전 목록보다 대역 수가 30% 넘게 줄면 거부하고 이전 목록을 유지합니다. 백그라운드에서 진행되며 브라우저를 닫아도 멈추지 않습니다.</p>'
             '<div class="actions">' + life_form(token, "", "refresh", "대역 목록 갱신", "내려받기를 시작합니다. 끝나기 전에는 접속 지역 설정을 바꿀 수 없습니다.", path="/geo/refresh", btn="secondary") + "</div>")
     return out + srv
 
-JOBS = {"member.suspend": ("일시 정지", "member-suspend suspend <id>"), "member.resume": ("재개", "member-suspend resume <id>"),
+JOBS = {"member.suspend": ("정지", "member-suspend suspend <id>"), "member.resume": ("재개", "member-suspend resume <id>"),
         "member.delete.request": ("삭제 요청", "member-lifecycle request-delete <id>"), "member.delete.cancel": ("삭제 취소", "member-lifecycle cancel <id>"),
         "member.delete.final": ("최종 삭제", "member-lifecycle final-delete <id> --archive <arch>"), "archive.verify": ("아카이브 검증", "member-archive verify <arch>"),
         "golden.rc": ("Golden RC 빌드", "golden rc <버전>"), "golden.promote": ("Golden 승격", "golden promote <버전>"), "golden.update_members": ("회원 컨테이너 갱신", "member-update-all"),
@@ -1178,7 +1178,7 @@ JOB_FAIL = {"member.suspend": "일부 단계가 실패해 «부분 정지» 일 
             "golden.update_all": "원클릭 업데이트가 멈췄습니다. 로그 끝의 «중단:» 줄이 어느 조건에서 멈췄는지 알려 줍니다. 승격 전에 멈췄다면 stable 포인터는 그대로입니다. 고친 뒤 다시 누르면 처음부터 다시 확인합니다(검증된 RC 는 다시 씁니다).",
             "golden.rollback": "되돌리기가 끝나지 않았습니다. 로그에서 포인터를 되돌렸는지(«포인터를 되돌렸습니다») 확인하세요.",
             "golden.update_members": "회원 컨테이너 갱신이 중간에 멈췄습니다. 일부 회원만 갱신되었을 수 있습니다. 로그에서 단계를 확인하고, 서버에서 member-update-all --check 로 상태를 보세요.",
-            "service.apply": "서비스 업데이트가 실패했습니다. 아래 로그와 롤백 결과를 확인하세요.",
+            "service.apply": "서비스 업데이트가 실패했습니다. 아래 로그와 되돌리기 결과를 확인하세요.",
             "disk.clean": "디스크 정리가 끝나지 않았습니다. 로그의 «거부:»(상태가 바뀜 — 아무것도 지우지 않음) 또는 «실패:»(그 자리에서 멈춤) 줄을 확인하고 디스크 정리 화면에서 현황을 다시 보세요.",
             "geo.refresh": "대역 목록 갱신이 끝나지 않았습니다. 이전 목록은 그대로 유지됩니다. 아래 로그를 확인하세요."}
 def life_job_body(r, prog=None):
@@ -1195,14 +1195,14 @@ def life_job_body(r, prog=None):
     logbox = term(cmd.split()[0], f'<pre id="joblog" class="log{" cursor" if st in ("queued", "running") else ""}">{E(r.get("log", ""))}</pre>', "@@PFX@@-" + cmd)
     if st in ("queued", "running"):
         return (f'<h1>{E(title)} 진행 중</h1><div data-job="/jobs/{E(r.get("id", ""))}/status"></div><p class="msg">{"앞선 작업이 끝나기를 기다리는 중입니다." if st == "queued" else "진행 중입니다. 이 화면은 자동으로 갱신됩니다(JavaScript 를 쓸 수 없으면 새로고침하세요)."}</p>'
-                + (f'<p class="msg">브라우저를 닫아도 작업은 계속 돕니다. Golden 화면에서 다시 찾을 수 있습니다.</p>' + (f'<pre id="jobprog" class="mono">{E(prog)}</pre>' if prog else '<pre id="jobprog" class="mono"></pre>') if op.startswith("golden.") else
-                   '<p class="msg">브라우저를 닫아도 작업은 계속 돕니다. 서비스 화면에서 다시 찾을 수 있습니다. 실패하면 자동으로 롤백합니다.</p>' if op.startswith("service.") else "") + logbox + (back if op.startswith("service.") else ""))      # 서비스 화면으로 돌아가는 링크(메뉴가 그룹으로 바뀌어 탭이 안 보일 수 있다)
+                + (f'<p class="msg">브라우저를 닫아도 작업은 계속 진행됩니다. Golden 화면에서 다시 찾을 수 있습니다.</p>' + (f'<pre id="jobprog" class="mono">{E(prog)}</pre>' if prog else '<pre id="jobprog" class="mono"></pre>') if op.startswith("golden.") else
+                   '<p class="msg">브라우저를 닫아도 작업은 계속 진행됩니다. 서비스 화면에서 다시 찾을 수 있습니다. 실패하면 자동으로 되돌립니다.</p>' if op.startswith("service.") else "") + logbox + (back if op.startswith("service.") else ""))      # 서비스 화면으로 돌아가는 링크(메뉴가 그룹으로 바뀌어 탭이 안 보일 수 있다)
     if st == "failed":
         why = {"maint": "정비 작업이 실행 중이라 시작하지 못했습니다. 끝난 뒤 다시 하세요.", "timeout": "시간이 너무 오래 걸려 중단했습니다." + (" 서비스가 중간 상태일 수 있으니 서버에서 확인하세요." if op.startswith("service.") else "")}.get(r.get("why"), JOB_FAIL[op])
         return f'<h1>{E(title)} 실패</h1>{msg(why, True)}{svc_result_notes(r.get("log", ""), True) if op.startswith("service.") else ""}{logbox}{back}'
     done = msg("완료했습니다.")
     if op == "member.delete.final" and r.get("purge") is True:      # vault 도 함께 삭제하기로 한 job: 결과는 종료 코드·시간 초과로만 정한 고정 문구(도구 출력은 싣지 않는다)
-        if r.get("purge_rc") == 0 and r.get("purge_why") is None: done = f'<p class="msg ok" role="status">회원 {E(mem or "")} 를 삭제했고, 보관돼 있던 Obsidian vault 도 함께 영구 삭제했습니다. 같은 ID 로 vault 를 다시 만들 수 있습니다.</p>'
+        if r.get("purge_rc") == 0 and r.get("purge_why") is None: done = f'<p class="msg ok" role="status">회원 {E(mem or "")} 를 삭제했고, 보관 상태이던 Obsidian vault 도 함께 영구 삭제했습니다. 같은 ID 로 vault 를 다시 만들 수 있습니다.</p>'
         else: done = purge_fail_note(mem, r)
     return f'<h1>{E(title)} 완료</h1>{done}{logbox}{back}'
 
@@ -1212,10 +1212,10 @@ def purge_fail_note(mem, r):
     if r.get("purge_why") == "timeout": why = "vault 영구 삭제가 시간 제한(30분)을 넘겨 중단됐습니다. 일부만 삭제된 상태일 수 있습니다."
     elif rc == 2: why = "서버 도구가 purge 를 지원하지 않습니다."
     elif rc == 75: why = "정비 작업이나 다른 작업이 실행 중이라 vault 영구 삭제를 시작하지 못했습니다."
-    elif rc == 1: why = "vault 도구가 비우기를 거부했거나 중간에 실패했습니다(종료 코드 1)."
+    elif rc == 1: why = "vault 도구가 영구 삭제를 거부했거나 중간에 실패했습니다(종료 코드 1)."
     else: why = f"vault 영구 삭제가 끝나지 않았습니다(종료 코드 {rc if type(rc) is int else '?'}). 상태를 서버에서 확인하세요."
     cmd = ('<br><code>sudo @@PFX@@-vault-admin purge ' + E(mem) + ' --plan</code> 다음 <code>sudo @@PFX@@-vault-admin purge ' + E(mem) + ' --yes</code>') if mem else ""
-    return ('<p class="msg err" role="alert"><b>회원 삭제는 끝났습니다. vault 는 보관(retired) 상태로 남았습니다</b> — 서버에서 아래 명령으로 영구 삭제할 수 있습니다. ' + E(why) + cmd + '</p>')
+    return ('<p class="msg err" role="alert"><b>회원 삭제는 끝났습니다. vault 는 보관 상태(retired)로 남았습니다</b> — 서버에서 아래 명령으로 영구 삭제할 수 있습니다. ' + E(why) + cmd + '</p>')
 
 SITE_ENV = "/etc/@@PFX@@/site.env"
 def pw_days():
@@ -1300,15 +1300,15 @@ ERR_TEXT = {"bad_request": "입력 형식이 올바르지 않습니다.", "unkno
             "stepup_required": "재확인이 필요합니다.", "reserved_id": "예약된 ID 라서 회원 ID 로 쓸 수 없습니다. 다른 ID 를 고르세요.", "bad_email": "이메일 주소 형식이 올바르지 않습니다.",
             "not_found": "작업을 찾을 수 없습니다(끝난 지 오래되었거나 서버가 다시 시작되었습니다).", "no_secret": "표시할 비밀이 없습니다. 이미 확인했거나 10분이 지났습니다. 다시 볼 수 없습니다.",
             "no_member": "해당 회원을 찾을 수 없습니다.", "bad_id": "회원 ID 형식이 올바르지 않습니다.", "link_failed": "안내 링크를 만들지 못했습니다.",
-            "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "vault_tool": "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 보관으로 남기고 삭제할 수 있습니다.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
+            "wrong_state": "현재 상태에서는 할 수 없는 작업입니다. 화면을 새로고침해 상태를 확인하세요.", "vault_tool": "vault 도구를 확인할 수 없어 vault 함께 삭제를 진행할 수 없습니다. 체크를 해제하면 vault 는 보관 상태로 두고 회원만 삭제할 수 있습니다.", "confirm_mismatch": "삭제 대상 ID 를 정확히 입력하세요.", "arch_mismatch": "선택한 아카이브가 이 회원의 것이 아닙니다.",
             "no_archive": "그런 아카이브 또는 구성요소가 없습니다.", "no_grant": "내려받기 허가가 없거나 10분이 지났습니다. 회원 상세 화면에서 인증 코드로 다시 허가를 받으세요.",
             "file_bad": "아카이브 파일 상태가 MANIFEST 와 다릅니다. 검증을 먼저 실행하세요.",
             "below_usage": "새 메모리 한도가 현재 사용량보다 낮습니다.", "rejected": "도구가 요청을 거부했습니다. 아무것도 바꾸지 않았습니다.", "plan_rejected": "SSH 포트 변경 계획이 거부되었습니다.",
             "not_publishable": "이 ID 로는 웹 공개 주소를 만들 수 없습니다(밑줄이 있거나 31자를 넘는 ID).", "no_site": "웹 공개 블록이 없는 ID 입니다.", "no_app": "그런 앱이 없습니다(목록이 바뀌었을 수 있습니다).",
-            "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다.", "too_soon": "점검을 방금 실행했습니다. 5분 간격으로만 새로고침할 수 있습니다.",
+            "no_db": "하이픈(-)이 든 ID 는 DB 를 만들 수 없습니다.", "too_soon": "점검을 방금 실행했습니다. 5분 간격으로만 다시 실행할 수 있습니다.",
             "no_plan": "승격 계획이 아직 성공하지 않았거나 30분이 지났습니다. 계획 보기를 먼저 하세요.", "golden_blocked": "회원 갱신을 할 수 없는 상태입니다(작업 중인 회원이 있거나 점검이 필요합니다).",
             "low_disk": "디스크 여유가 부족해 시작하지 않았습니다.", "no_service": "이 서버의 compose 서비스 목록에 없는 이름입니다.", "changed": "화면을 연 뒤 정리 대상이 바뀌었습니다. 아무것도 지우지 않았습니다. 새로고침한 목록을 확인하고 다시 하세요.",
-            "geo_pending": GEO_SRV_BLOCKED["geo_pending"], "geo_cli_only": GEO_SRV_BLOCKED["geo_cli_only"], "geo_confirm": "확인 문구를 «" + GEO_SRV_CONFIRM + "» 으로 정확히 입력하세요.",
+            "geo_pending": GEO_SRV_BLOCKED["geo_pending"], "geo_cli_only": GEO_SRV_BLOCKED["geo_cli_only"], "geo_confirm": "확인 입력이 맞지 않습니다(입력할 값: «" + GEO_SRV_CONFIRM + "»).",
             "geo_self_blocked": GEO_BLOCKED["geo_self_blocked"], "geo_no_data": GEO_BLOCKED["geo_no_data"], "geo_stale": GEO_BLOCKED["geo_stale"],
             "no_backup": "최근 백업 기록이 없거나 마지막 백업이 성공이 아니어서 시작하지 않았습니다. 백업을 먼저 실행하세요.",
             "stepup_failed": "인증 코드가 틀렸습니다. 방금 쓴 코드는 다시 쓸 수 없습니다. 3번 틀리면 로그아웃됩니다."}
@@ -1787,7 +1787,7 @@ class H(BaseHTTPRequestHandler):
         c = form.get("confirm", "")
         if c != GOLDEN_CONFIRM:
             sid, bad = self.sys_guard(form)
-            return bad if sid is None else self.render_golden(ip, via, sid, msg(f"확인 문구 «{GOLDEN_CONFIRM}» 을 정확히 입력하세요.", True), None, 400)
+            return bad if sid is None else self.render_golden(ip, via, sid, msg(f"확인 입력이 맞지 않습니다(입력할 값: «{GOLDEN_CONFIRM}»).", True), None, 400)
         self.golden_do(ip, via, form, "update", {"confirm": c})
 
     # 디스크 정리 탭(1.9.9): 현황·정리·보관 설정. 새 로직 없이 도우미 op 만 부른다
@@ -1819,7 +1819,7 @@ class H(BaseHTTPRequestHandler):
         if e == "no_session": return self.to_login()
         text = err_text(r) + (" 재확인이 만료되었을 수 있습니다. 새 코드로 다시 하세요." if e == "stepup_required" else "")
         if e == "busy": text = {"maint": "정비 작업이 실행 중입니다. 끝난 뒤 다시 하세요.", "dup": "진행 중인 디스크 정리·Golden 작업이 있습니다. 끝난 뒤 다시 하세요."}.get(r.get("why"), "다른 작업이 실행 중입니다. 끝난 뒤 다시 하세요.")
-        if e == "confirm_mismatch": text = "확인 문구를 «" + (r["want"] if isinstance(r.get("want"), str) and len(r["want"]) <= 40 else "") + "» 으로 정확히 입력하세요."
+        if e == "confirm_mismatch": text = "확인 입력이 맞지 않습니다(입력할 값: «" + (r["want"] if isinstance(r.get("want"), str) and len(r["want"]) <= 40 else "") + "»)."
         if e == "rejected": text = "도구가 값을 거부했습니다(범위를 확인하세요). 아무것도 바꾸지 않았습니다."
         back(text, 409 if e in ("busy", "changed", "wrong_state") else 400 if e in ("bad_request", "confirm_mismatch", "stepup_required", "rejected") else 502)
 

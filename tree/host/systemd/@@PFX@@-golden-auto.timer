@@ -1,0 +1,10 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 매일 01:10(일요일만 새로 시작 · 다른 날은 메모리로 멈춘 실행 이어 하기만 · 놓친 회차는 따라잡지 않음). 기본 꺼짐 — 켜는 것은 관리자 결정
+
+[Timer]
+OnCalendar=*-*-* 01:10:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

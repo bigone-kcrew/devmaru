@@ -20,3 +20,4 @@ agent|host|||0|0||AI 에이전트 전용 계정(SSH 키 전용 · 읽기성 명�
 admin|host|||0|0||웹 관리 화면(admin.<도메인> · 리눅스 비밀번호 + TOTP · 비특권 웹 + root 도우미)
 crawlguard|host|||0|0||크롤링·스캔 방어(nft 한도·자동 차단·robots) — 기본 monitor(기록만)
 obsidian|host|||0|0||Obsidian 노트 동기화(CouchDB + Self-hosted LiveSync, 회원별 옵트인 — 기본 꺼짐)
+golden-auto|host|||0|0|golden|Golden 자동 업데이트(주간 무인 RC·승격·회원 갱신 — 기본 꺼짐, 켜도 자동 실행 타이머는 관리자가 켬)

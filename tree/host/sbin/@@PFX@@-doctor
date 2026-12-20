@@ -192,7 +192,7 @@ if has admin; then   # 웹 관리 화면: 웹은 127.0.0.1 에만 · 소켓·TOT
     dn=$("/usr/local/sbin/$PFX-member-lifecycle" status --json 2>/dev/null | python3 -c 'import json,sys
 try: print(sum(1 for m in json.load(sys.stdin)["members"].values() if m.get("due")))
 except Exception: print(-1)')
-    if [ "$dn" -gt 0 ] 2>/dev/null; then wrn "삭제 가능 ${dn}명 — 보관 기간이 지난 삭제 예정 회원입니다(웹 관리 화면에서 최종 삭제 또는 취소 · sudo $PFX-member-lifecycle status)"
+    if [ "$dn" -gt 0 ] 2>/dev/null; then wrn "삭제 가능 ${dn}명 — 유예 기간이 지난 삭제 예정 회원입니다(웹 관리 화면에서 최종 삭제 또는 취소 · sudo $PFX-member-lifecycle status)"
     elif [ "$dn" = -1 ]; then wrn "회원 삭제 수명주기 상태를 읽지 못했습니다(sudo $PFX-member-lifecycle status)"; fi
   fi
 fi

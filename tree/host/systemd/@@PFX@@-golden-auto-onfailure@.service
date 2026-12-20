@@ -1,0 +1,8 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 유닛 실패 알림(%i)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-golden-auto onfailure %i
+Environment=HOME=/root
+TimeoutStartSec=2min

@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ Golden 자동 업데이트 — 하트비트 점검(일요일 08:00 까지 실행 기록이 없으면 긴급 알림)
+OnFailure=@@PFX@@-golden-auto-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-golden-auto heartbeat
+Environment=HOME=/root
+TimeoutStartSec=5min

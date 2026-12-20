@@ -5,6 +5,7 @@ PFX_RE = re.compile(r"[a-z][a-z0-9]{1,11}")
 RESERVED = {"root", "admin", "sudo", "docker", "ubuntu", "dev", "user", "users", "system", "caddy", "ssh", "web", "app", "api", "db", "n8n", "mcp", "bin", "etc", "opt", "srv", "var", "tmp", "home", "snap", "lib", "usr"}
 HOST_LABELS = "FILES N8N API MCP SKILLS STATUS UPTIME COCKPIT SSH SMB ADMIN VAULT".split()
 TOK = re.compile(r"@@([A-Z0-9_]+)@@")
+KEEP = {"ROOT"}   # 1.16.0: 치환하지 않는 글자 그대로의 표식(Kordoc 래퍼·thin MCP 의 «@@ROOT@@/in|out/…» 경로 약속)
 
 def check_prefix(p):
     if not PFX_RE.fullmatch(p or ""): return "접두어는 소문자로 시작하는 소문자·숫자 2~12자여야 합니다"
@@ -23,7 +24,7 @@ def values(v):
     return o
 
 def render_tree(tree, out, vals, check=True):
-    sub = lambda t: TOK.sub(lambda m: vals.get(m.group(1), m.group(0)), t)
+    sub = lambda t: TOK.sub(lambda m: m.group(0) if m.group(1) in KEEP else vals.get(m.group(1), m.group(0)), t)
     if os.path.exists(out): shutil.rmtree(out)
     for root, _, files in os.walk(tree):
         for f in files:
@@ -46,7 +47,7 @@ def render_tree(tree, out, vals, check=True):
             if os.path.islink(p): continue
             try: txt = open(p, encoding="utf-8").read()
             except Exception: continue
-            m = TOK.findall(txt)
+            m = [k for k in TOK.findall(txt) if k not in KEEP]
             if m: left.append((os.path.relpath(p, out), sorted(set(m))))
             if not check: continue
             head = txt.split("\n", 1)[0]

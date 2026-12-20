@@ -113,7 +113,7 @@ dig +short ssh.example.org
 1. **80 포트**: 인터넷에서 서버 80 에 닿아야 합니다(443 만으로는 발급되지 않습니다).
 2. **DNS 전파**: `dig +short portal.example.org` 가 서버 공인 IP 인지. 방금 만들었다면 몇 분~수 시간 기다립니다.
 3. 로그: `sudo journalctl -u caddy -n 50`
-4. **Let's Encrypt 한도**: 같은 도메인에 대해 주당 발급 수에 한도가 있습니다(공식 안내 기준 주당 50개 — 이 킷에서 확인 못 함, 최신 값은 Let's Encrypt 문서). 회원·앱이 많거나 재설치를 반복하면 걸릴 수 있습니다.
+4. **Let's Encrypt 한도**: 같은 도메인의 주당 발급 수에 한도가 있습니다(공식 안내 기준 주당 50개 — 이 킷에서 확인 못 함, 최신 값은 Let's Encrypt 문서). 회원·앱이 많거나 재설치를 반복하면 걸릴 수 있습니다.
 5. **CAA 레코드**: 도메인에 CAA 레코드가 있으면 Let's Encrypt(`letsencrypt.org`)가 허용돼 있어야 합니다. `dig CAA example.org`
 6. 임시 우회: 설정 파일에 `TLS_MODE=internal` 을 넣으면 자체 인증서로 열립니다(브라우저 경고 — 12절).
 

@@ -10,7 +10,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@rhwp/core": "0.9.1",
     "fastify": "5.12.8",
-    "kordoc": "4.25.73",
+    "kordoc": "4.25.106",
     "libheif-js": "1.23.5",
     "puppeteer-core": "25.16.0"
   },

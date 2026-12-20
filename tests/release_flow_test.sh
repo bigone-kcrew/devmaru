@@ -17,7 +17,7 @@ touch "$(dirname "$0")/RAN_ALL"; echo "-- 통과 3 · 실패 0 · 건너뜀 0"; 
 X
 cat > "$R/kit/make-kit.sh" <<'X'
 #!/bin/bash
-H=$(cd "$(dirname "$0")" && pwd); V=$(cat "$H/VERSION"); mkdir -p "$1"; W=$(mktemp -d); mkdir "$W/devmaru-kit-$V"; cp "$H/VERSION" "$H/stub-content" "$H/CHANGELOG.md" "$W/devmaru-kit-$V/"
+H=$(cd "$(dirname "$0")" && pwd); V=$(cat "$H/VERSION"); mkdir -p "$1"; W=$(mktemp -d); mkdir "$W/devmaru-kit-$V"; cp -a "$H/VERSION" "$H/stub-content" "$H/CHANGELOG.md" "$H/check-release.sh" "$H/tests" "$W/devmaru-kit-$V/"; echo "x = 1" > "$W/devmaru-kit-$V/tests/fake.py"
 tar -C "$W" -czf "$1/devmaru-kit-$V.tar.gz" "devmaru-kit-$V"; ( cd "$1" && sha256sum "devmaru-kit-$V.tar.gz" > "devmaru-kit-$V.tar.gz.sha256" ); rm -rf "$W"
 X
 cat > "$R/kit/make-repo.sh" <<'X'
@@ -46,10 +46,12 @@ case "$1 $2" in
   "release view") [ -e "$SRV/RELEASE_EXISTS" ] || exit 1;;
   "release create") for a in "$@"; do [ -f "$a" ] && cp "$a" "$SRV/files/"; done;;
   "repo view") exit 1;;
+  "run list") echo 111;;
+  "run view") printf 'completed\tsuccess\n';;
 esac; exit 0
 X
 chmod +x "$T/bin/curl" "$T/bin/gh"
-mkrepo(){ rm -rf "$SRV/git/o/r.git"; git init -q "$SRV/git/o/r.git"; ( cd "$SRV/git/o/r.git" && echo x > f && git add f && GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL="$1" GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL="$1" git commit -q -m "$2" ); }
+mkrepo(){ rm -rf "$SRV/git/o/r.git"; git init -q "$SRV/git/o/r.git"; ( cd "$SRV/git/o/r.git" && echo x > f && mkdir dev && cp "$(dirname "$REL")/ci-lint.sh" dev/ && ln -s . kit && git add -A && GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL="$1" GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL="$1" git commit -q -m "$2" ); }
 GOODMAIL=12345+owner@users.noreply.github.com
 reset(){ rm -rf "$SRV/PUBLISHED" "$SRV/NO_UPLOAD" "$SRV/BAD_SHA" "$SRV/gh.log" "$SRV/files"/* "$R/out" "$R/kit/FAIL_CHECK" "$R/kit/tests/RAN_ALL" "$R/.devmaru-denylist"; echo ok > "$SRV/files/install.sh"; mkrepo "$GOODMAIL" "devmaru 9.9.9"; }
 run(){ env PATH="$T/bin:$PATH" SRV="$SRV" DEVMARU_GH_REPO=o/r DEVMARU_GIT_BASE="$SRV/git" DEVMARU_GH_BASE=https://x DEVMARU_RAW_BASE=https://y bash "$R/dev/release.sh" "$@" > "$T/out.txt" 2>&1; }
@@ -76,7 +78,7 @@ reset; mv "$R/publish-github.sh" "$R/pg.bak"; run --publish; rc=$?; chk "publish
 reset; run --publish; run --verify-only; rc=$?; chk "--verify-only 는 재검증만" bash -c "[ $rc = 0 ] && ! grep -q 'check-release' '$T/out.txt' && grep -q '익명 tarball ≡ 공개 .sha256' '$T/out.txt'"
 echo "== 공개 저장소 레이아웃: dev/publish-github.sh(범용)"
 R2="$T/pub"; rm -rf "$R2"; mkdir -p "$R2"; cp -a "$R/kit" "$R/dev" "$R2/"; rm -rf "$R2/kit/FAIL_CHECK" "$R2/kit/make-repo.sh"; cp "$(dirname "$REL")/publish-github.sh" "$R2/dev/"
-mkbare(){ rm -rf "$SRV/git/o/r.git" "$T/seed"; git init -q --bare -b main "$SRV/git/o/r.git"; git init -q -b main "$T/seed"; ( cd "$T/seed" && echo x > f && git add f && git -c user.name=a -c user.email="$GOODMAIL" commit -q -m "devmaru 9.9.9" && git push -q "$SRV/git/o/r.git" main ); }
+mkbare(){ rm -rf "$SRV/git/o/r.git" "$T/seed"; git init -q --bare -b main "$SRV/git/o/r.git"; git init -q -b main "$T/seed"; ( cd "$T/seed" && echo x > f && mkdir dev && cp "$(dirname "$REL")/ci-lint.sh" dev/ && ln -s . kit && git add -A && git -c user.name=a -c user.email="$GOODMAIL" commit -q -m "devmaru 9.9.9" && git push -q "$SRV/git/o/r.git" main ); }
 reset2(){ rm -rf "$SRV/PUBLISHED" "$SRV/RELEASE_EXISTS" "$SRV/gh.log" "$SRV/files"/* "$R2/out" "$R2/.devmaru-denylist"; echo ok > "$SRV/files/install.sh"; mkbare; }
 pub(){ env PATH="$T/bin:$PATH" SRV="$SRV" DEVMARU_GH_REPO=o/r DEVMARU_GIT_BASE="$SRV/git" bash "$R2/dev/publish-github.sh" "$@" > "$T/out.txt" 2>&1; }
 rel2(){ env PATH="$T/bin:$PATH" SRV="$SRV" DEVMARU_GH_REPO=o/r DEVMARU_GIT_BASE="$SRV/git" DEVMARU_GH_BASE=https://x DEVMARU_RAW_BASE=https://y bash "$R2/dev/release.sh" "$@" > "$T/out.txt" 2>&1; }

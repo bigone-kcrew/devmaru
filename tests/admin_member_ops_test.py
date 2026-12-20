@@ -164,11 +164,11 @@ r = post("/login", f"__Host-tstlc={pre}", user="admin1", password=PW, code=C.tot
 CK = f"__Host-tstadm={ckval(r, '__Host-tstadm')}"; chk("⑥ 웹 로그인", r["status"] == 303)
 lst = http("GET", "/members", {"Cookie": CK})
 chk("⑥ 목록: ID 링크·상태 배지·OLD 경고·정지 표시, 이메일 0건", lst["status"] == 200 and 'href="/member/alice"' in lst["body"] and "badge ok" in lst["body"] and "badge warn" in lst["body"]
-    and "일시정지" in lst["body"] and "@" not in lst["body"] and "이메일" not in lst["body"])
+    and ">정지<" in lst["body"] and "@" not in lst["body"] and "이메일" not in lst["body"])
 chk("⑥ 목록: 값 이스케이프(<script> 없음)", XSS not in lst["body"] and "&lt;script&gt;" in lst["body"])
 dt = http("GET", "/member/alice", {"Cookie": CK}); t_ = csrf_of(dt)
 chk("⑥ 상세: 이메일 표시·버튼 5개·POST 폼·CSRF", dt["status"] == 200 and "alice@example.org" in dt["body"] and dt["body"].count('method="post"') >= 5 and t_ and all(f"/member/alice/{a}" in dt["body"] for a in ("link-issue", "link-status", "link-revoke", "seal", "pair-refresh")))
-chk("⑥ 상세: 온보딩 상태(파일 2개 남음·초기 비밀번호 서버 보관 중)가 보임", "페어링 파일 2개 남음" in dt["body"] and "서버에 보관 중" in dt["body"])
+chk("⑥ 상세: 온보딩 상태(파일 2개 남음·초기 비밀번호 서버에 저장됨)가 보임", "페어링 파일 2개 남음" in dt["body"] and "서버에 저장됨" in dt["body"])
 chk("⑥ 상세: 인라인 스크립트·핸들러 없음", not re.search(r"<script(?![^>]*\bsrc=)", dt["body"]) and not re.search(r"\son[a-z]+=", dt["body"]))
 dtb = http("GET", "/member/bob", {"Cookie": CK}); chk("⑥ 상세: 값 이스케이프", XSS not in dtb["body"] and "&lt;script&gt;" in dtb["body"] and "badge warn" in dtb["body"])
 chk("⑥ 없는 회원 404·잘못된 ID 404·세션 없음은 로그인으로", http("GET", "/member/ghost", {"Cookie": CK})["status"] == 404 and http("GET", "/member/Bad;x", {"Cookie": CK})["status"] == 404 and http("GET", "/member/alice")["h"].get("location") == "/login")

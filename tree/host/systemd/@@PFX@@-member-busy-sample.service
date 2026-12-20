@@ -1,0 +1,9 @@
+[Unit]
+Description=@@BRAND@@ 회원 작업 중 판정 표본(@@PFX@@-member-busy sample — 프로세스 이름·CPU·나이만)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/@@PFX@@-member-busy sample
+Nice=15
+TimeoutStartSec=2min

@@ -247,7 +247,7 @@ def detail(i): return http("GET", "/member/" + i, {"Cookie": CK})
 def acts(body): return set(re.findall(r'action="/member/[a-z]+/([a-z-]+)"', body)) & {"suspend", "resume", "delete-request", "delete-cancel", "delete-final", "archive-verify"}
 da, db, dc, dd, de = (detail(i) for i in ("alice", "bob", "carol", "dave", "erin"))
 chk("⑩ 활성(alice): 정지·삭제 요청만, 코드 칸은 삭제 요청 + 안내 링크 발급·페어링 갱신(M1)에만", acts(da["body"]) == {"suspend", "delete-request"} and da["body"].count('name="code"') == 3 and 'name="reason"' in da["body"])
-chk("⑩ 삭제 요청 확인 문구", "정지 → 아카이브 → 7일 보관 후 관리자가 최종 삭제, 그 전에는 취소 가능" in da["body"])
+chk("⑩ 삭제 요청 확인 문구", "정지하고 아카이브를 만든 뒤 7일 유예 기간이 지나면 관리자가 최종 삭제합니다. 그 전에는 취소할 수 있습니다." in da["body"])
 chk("⑩ 정지 중(bob): 재개·삭제 요청(정지 버튼 없음)·배지·last_error 이스케이프", acts(db["body"]) == {"resume", "delete-request"} and XSS not in db["body"] and "&lt;script&gt;alert(1)&lt;/script&gt;" in db["body"])
 chk("⑩ 부분 정지(erin): 정지 다시 시도·재개 보임", acts(de["body"]) == {"suspend", "resume", "delete-request"} and "정지 다시 시도" in de["body"] and "부분 정지" in de["body"])
 chk("⑩ 삭제 예정·기한 전(carol): 삭제 취소만·최종 삭제는 비활성(폼 없음)·D-5", acts(dc["body"]) == {"delete-cancel"} and "최종 삭제(기한 전)" in dc["body"] and "disabled" in dc["body"] and "D-5" in dc["body"])

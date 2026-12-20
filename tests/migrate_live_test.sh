@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/devmaru-migrate-live 시험 — 가짜 ssh·rsync·docker·zstd·hostname·getent 등(PATH 앞에 둔다)과 임시 디렉터리로
 # 계획·적용·검증 분기를 확인한다. 실제 네트워크·rsync·root 는 쓰지 않는다.  사용: bash tests/migrate_live_test.sh
-set -uo pipefail
+set -u   # pipefail 을 쓰지 않는다: `cmd | grep -q`·`head -1 | grep -q` 에서 grep 이 먼저 끝나 SIGPIPE 로 간헐 실패(부하가 높을 때)
 K=$(cd "$(dirname "$0")/.." && pwd)/tools/devmaru-migrate-live; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0; chk(){ if eval "$2"; then pass=$((pass+1)); echo "  PASS $1"; else fail=$((fail+1)); echo "  FAIL $1"; fi; }
 B=$T/bin; mkdir -p "$B" "$T/root" "$T/rhome" "$T/etc-old" "$T/etc-new" "$T/log"
@@ -212,7 +212,7 @@ chk "send --apply: 신 서버 stage 에 archive·manifest·sha256, 해시 일치
 export FAKE_SIDE=new; : > $FAKE_DOCKER/img-new
 chk "load(확인만): 적재하지 않음" '$I load "$ARC" >/dev/null 2>&1 && ! grep -q "docker load" "$CALLS"'
 printf 'app:1\tsha256:%s\t1000\n' $CFG > $FAKE_DOCKER/img-loaded
-chk "load --apply: ID 같으면 일치" '$I load "$ARC" --apply 2>&1 | grep -q "일치       app:1"'
+chk "load --apply: ID 같으면 일치" 'out=$($I load "$ARC" --apply 2>&1); echo "$out" | grep -q "일치       app:1"'
 printf 'app:1\tsha256:%s\t1000\n' 2222222222222222222222222222222222222222222222222222222222222222 > $FAKE_DOCKER/img-loaded
 chk "신 엔진이 매니페스트 해시로 보여도 config 해시로 일치" 'out=$($I load "$ARC" --apply 2>&1); [ $? = 0 ] && echo "$out" | grep -q "일치(config) app:1"'
 sed -i "s/sha256:$CFG/sha256:3333333333333333333333333333333333333333333333333333333333333333/" "${ARC%.tar.zst}.manifest.tsv"

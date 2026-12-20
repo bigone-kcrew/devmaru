@@ -18,6 +18,11 @@ domain_check(){ local gi old; gi=$(sed -n 's/^GOLDEN_IMAGE=//p' "$O/config/dev-c
 echo "== Golden 이미지 빌드"
 # 1.13.0: 최소 버전·평가한 Paseo(releases/mins.conf) — 없을 때만 처음 값을 놓는다(운영자가 고친 값은 그대로)
 [ -e "$D/releases/mins.conf" ] || { [ -f "$D/releases/mins.conf.seed" ] && install -m 0644 "$D/releases/mins.conf.seed" "$D/releases/mins.conf" && echo "안내: $D/releases/mins.conf 를 처음 값으로 만들었습니다"; }
+# 1.16.0: 킷 이미지가 싣는 Paseo 는 킷이 평가한 값이다 — 기존 mins.conf 의 PASEO_EVALUATED 가 seed 보다 낮을 때만 seed 값으로 올린다(운영자가 더 높게 고친 값은 그대로)
+mins_raise(){ local m=$D/releases/mins.conf sv cv; sv=$(sed -n 's/^PASEO_EVALUATED=//p' "$D/releases/mins.conf.seed" 2>/dev/null | tail -1); cv=$(sed -n 's/^PASEO_EVALUATED=//p' "$m" 2>/dev/null | tail -1)
+  [ -n "$sv" ] && [ -n "$cv" ] && [ "$cv" != "$sv" ] && [ "$(printf '%s\n%s\n' "$cv" "$sv" | sort -V | tail -1)" = "$sv" ] || return 0
+  sed -i "s/^PASEO_EVALUATED=.*/PASEO_EVALUATED=$sv/" "$m" && echo "안내: $m 의 PASEO_EVALUATED $cv → $sv (킷 Golden 이 싣는 평가한 Paseo)"; }
+mins_raise
 if docker image inspect "$IMG" >/dev/null 2>&1 && [ "${GOLDEN_REBUILD:-0}" != 1 ]; then
   echo "안내: 이미 있음 — $IMG (다시 빌드하려면 GOLDEN_REBUILD=1)"; move_pointer; domain_check; echo "결과: 통과"; exit 0; fi
 echo "  > 1/2 업스트림 재료 내려받기(스킬·플러그인·agent-browser 등)"

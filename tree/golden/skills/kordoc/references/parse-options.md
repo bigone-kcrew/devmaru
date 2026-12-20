@@ -39,7 +39,7 @@ An unknown option name is rejected by the helper, but a misspelled field sent by
 --ocr-lines <true|false|all>        also return the lines the built-in OCR read as ocrLines[] in the JSON (Kordoc 4.24.4+, PDF and image input; default off). Full parse only; only with --ocr true|force
                                       true = the lines used to build blocks; all = also the low-confidence lines that were dropped (marked dropped: true)
                                       one item per page: {pageNumber,width,height,scale,deskewAngle,lines:[{text,box:{x,y,w,h},confidence}]}
-                                      box is in OCR raster pixels, origin top-left, not PDF points (divide by scale); without the option the output is unchanged; MCP: parse_document only, ocr_lines "true" | "all"
+                                      box is in OCR raster pixels, origin top-left, not PDF points (divide by scale); without the option the output is unchanged; helper (kordoc-api) only — the kordoc MCP tools follow the official kordoc-mcp and have no ocr_lines
 --memos <true|false>               HWPX/HWP5 (upstream 4.25.32: also DOCX/XLSX): also append the document's memos (Hancom "insert memo") as a "메모" section at the end of the Markdown (default false; the memos[] field is returned either way) (API 1.11.0+)
 --charts <true|false>              chart values as tables ("차트: title (kind)" caption), SmartArt as lists, Excel objects in HWP/HWPX as sheet tables; HWP/HWPX/DOCX/PPTX/XLSX (default false; ignored with --layout-tables keep) (API 1.13.0+)
 --qr-codes <true|false>             read QR codes inside images; values go to the image block's qr[] and the line after the image placeholder (default false; works with --images false) (API 1.11.0+)

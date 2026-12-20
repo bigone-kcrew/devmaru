@@ -59,19 +59,30 @@ fi
 MODE="update"
 SKIP_BUSY=0   # 1.9.8 --skip-busy: 작업 중인 회원은 대기(건드리지 않음), 나머지만 갱신
 WAITING=0
+# golden-auto 모듈(선택, 기본 꺼짐): 켜져 있으면 작업 중 판정을 tmux 세션 수 대신 @@PFX@@-member-busy(최근 15분 CPU·새 에이전트 프로세스)로 한다 — 원클릭 포함.
+# 꺼져 있으면 아래 동작은 예전과 같다(tmux). --deadline 은 @@PFX@@-golden-auto 전용.
+GA_CONF=/etc/@@PFX@@/golden-auto
+BUSY_TOOL=/usr/local/sbin/@@PFX@@-member-busy
+GA_ON=0
+case " $(sed -n 's/^MODULES=//p' /etc/@@PFX@@/site.env 2>/dev/null | tail -n1 | tr -d "\"'") " in *" golden-auto "*) GA_ON=1;; esac
+DEADLINE=0          # --skip-busy --deadline <epoch>: 이 시각이 지나면 다음 회원을 시작하지 않고 Deferred 로 남긴다(하드 스톱)
+TERM_REQ=0          # --deadline 실행 중 SIGTERM 을 받으면 지금 회원을 마친 뒤 다음 회원부터 Deferred(회원 1명 단위 원자)
+SKIPPED_STOPPED=0   # --deadline: 멈춘(running 아님) 컨테이너는 다시 만들지도 켜지도 않는다
 
-if [[ $# -gt 1 ]]; then
-  echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy]"
+if [[ $# -eq 3 && "$1" == "--skip-busy" && "$2" == "--deadline" && "$3" =~ ^[0-9]{9,11}$ ]]; then
+  SKIP_BUSY=1
+  DEADLINE="$3"
+  trap 'TERM_REQ=1' TERM
+elif [[ $# -gt 1 ]]; then
+  echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy [--deadline EPOCH]]"
   exit 1
-fi
-
-if [[ $# -eq 1 ]]; then
+elif [[ $# -eq 1 ]]; then
   if [[ "$1" == "--check" ]]; then
     MODE="check"
   elif [[ "$1" == "--skip-busy" ]]; then
     SKIP_BUSY=1
   else
-    echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy]"
+    echo "Usage: @@PFX@@-member-update-all [--check | --skip-busy [--deadline EPOCH]]"
     exit 1
   fi
 fi
@@ -131,6 +142,38 @@ is_excluded_user() {
   return 1
 }
 
+busy_count() {   # 작업 중이면 1 이상. golden-auto 켬: @@PFX@@-member-busy(종료 10 만 작업 중 아님 — 도구 없음·오류·상태 모름은 작업 중), 끔: tmux 세션 수(예전과 같음)
+  local u="$1" rc=0 st
+  st="$(docker inspect "dev-$u" --format '{{.State.Status}}' 2>/dev/null || true)"
+  if (( GA_ON )); then
+    case "$st" in
+      exited|created|dead) echo 0; return 0;;
+      running) ;;
+      *) echo 1; return 0;;
+    esac
+    [[ -x "$BUSY_TOOL" ]] || { echo 1; return 0; }
+    "$BUSY_TOOL" check "dev-$u" >/dev/null 2>&1 || rc=$?
+    if [[ $rc -eq 10 ]]; then echo 0; else echo 1; fi
+    return 0
+  fi
+  [[ "$st" == running ]] || { echo 0; return 0; }
+  { docker exec "dev-$u" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- env HOME="/home/$u" USER="$u" LOGNAME="$u" tmux list-sessions 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | wc -l
+}
+
+stop_flag() {   # --deadline 전용: 0 = 멈춤(HOLD · veto.d 의 파일 — 있으면 유효, «expires=<epoch>» 가 지났으면 무효, 못 읽으면 유효)
+  local f e
+  [[ -e "$GA_CONF/HOLD" ]] && return 0
+  for f in "$GA_CONF"/veto.d/*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    if [[ -r "$f" ]] && grep -q '^expires=' "$f" 2>/dev/null; then
+      e="$(sed -n 's/^expires=//p' "$f" | head -n1)"
+      [[ "$e" =~ ^[0-9]+$ ]] && (( e <= $(date +%s) )) && continue
+    fi
+    return 0
+  done
+  return 1
+}
+
 declare -a MEMBERS=()
 declare -a OUTDATED_USERS=()
 declare -a BUSY_USERS=()
@@ -153,7 +196,7 @@ echo "  $GOLDEN_ID"
 echo
 
 printf '%-18s %-18s %-7s %-9s %-10s %s\n' \
-  "USER" "CONTAINER" "TMUX" "STATE" "IMAGE" "RESULT"
+  "USER" "CONTAINER" "$( (( GA_ON )) && echo BUSY || echo TMUX )" "STATE" "IMAGE" "RESULT"
 
 printf '%-18s %-18s %-7s %-9s %-10s %s\n' \
   "------------------" \
@@ -217,32 +260,10 @@ for user_path in "$USER_ROOT_BASE"/*; do
     OUTDATED_USERS+=("$USERNAME")
   fi
 
-  TMUX_COUNT=0
+  TMUX_COUNT=0   # golden-auto 켬: 0·1(@@PFX@@-member-busy 판정), 끔: tmux 세션 수
 
   if [[ "$STATE" == "running" ]]; then
-    USER_UID="$(id -u "$USERNAME")"
-    USER_GID="$(id -g "$USERNAME")"
-
-    TMUX_OUTPUT="$(
-      docker exec "$CONTAINER_NAME" \
-        setpriv \
-        --reuid="$USER_UID" \
-        --regid="$USER_GID" \
-        --init-groups \
-        -- env \
-        HOME="/home/$USERNAME" \
-        USER="$USERNAME" \
-        LOGNAME="$USERNAME" \
-        tmux list-sessions 2>/dev/null || true
-    )"
-
-    if [[ -n "$TMUX_OUTPUT" ]]; then
-      TMUX_COUNT="$(
-        printf '%s\n' "$TMUX_OUTPUT" \
-          | sed '/^[[:space:]]*$/d' \
-          | wc -l
-      )"
-    fi
+    TMUX_COUNT="$(busy_count "$USERNAME")"
   fi
 
   if (( TMUX_COUNT > 0 )); then
@@ -276,7 +297,7 @@ echo
 
 if (( BUSY > 0 && ! SKIP_BUSY )); then
   echo "RESULT: BLOCKED"
-  echo "One or more members have active tmux sessions."
+  if (( GA_ON )); then echo "One or more members are busy (recent CPU or new agent process)."; else echo "One or more members have active tmux sessions."; fi
   echo "No containers will be changed."
 
   if [[ "$MODE" == "update" ]]; then
@@ -340,16 +361,22 @@ echo
 UPDATED=0
 FAILED_MEMBERS=()   # 준비 단계에서 건너뛴 회원
 
-tmux_now() {   # 1.9.8 --skip-busy: 컨테이너를 지우기 직전의 tmux 세션 수(점검 뒤 작업을 시작한 회원을 끊지 않는다)
-  local u="$1"
-  [[ "$(docker inspect "dev-$u" --format '{{.State.Status}}' 2>/dev/null)" == running ]] || { echo 0; return 0; }
-  { docker exec "dev-$u" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- env HOME="/home/$u" USER="$u" LOGNAME="$u" tmux list-sessions 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | wc -l
-}
-
 for USERNAME in "${OUTDATED_USERS[@]}"; do
   CONTAINER_NAME="dev-${USERNAME}"
 
-  if (( SKIP_BUSY )) && { [[ " ${BUSY_USERS[*]} " == *" $USERNAME "* ]] || (( $(tmux_now "$USERNAME") > 0 )); }; then
+  if (( DEADLINE > 0 )) && { (( TERM_REQ )) || (( $(date +%s) >= DEADLINE )) || stop_flag; }; then   # golden-auto: 하드 스톱·SIGTERM·HOLD·VETO — 회원 사이에서만 멈춘다
+    WAITING=$((WAITING + 1))
+    echo "Deferred (deadline, not touched): $USERNAME"
+    continue
+  fi
+
+  if (( DEADLINE > 0 )) && [[ "$(docker inspect "$CONTAINER_NAME" --format '{{.State.Status}}' 2>/dev/null || true)" != running ]]; then   # golden-auto: 멈춘 컨테이너는 그대로(다시 만들지도 켜지도 않음)
+    SKIPPED_STOPPED=$((SKIPPED_STOPPED + 1))
+    echo "Skipped (not running, not touched): $USERNAME"
+    continue
+  fi
+
+  if (( SKIP_BUSY )) && { [[ " ${BUSY_USERS[*]} " == *" $USERNAME "* ]] || (( $(busy_count "$USERNAME") > 0 )); }; then   # 지우기 직전에 다시 판정(점검 뒤 작업을 시작한 회원을 끊지 않는다)
     WAITING=$((WAITING + 1))
     echo "Waiting (busy, not touched): $USERNAME"
     continue
@@ -398,6 +425,12 @@ if ! /opt/@@PFX@@/scripts/@@PFX@@-agent-config-link "$USERNAME"; then
 fi
 
 echo "OK"
+
+if (( SKIP_BUSY && GA_ON )) && (( $(busy_count "$USERNAME") > 0 )); then   # golden-auto: rm -f 바로 앞에서 한 번 더(판정~삭제 틈을 줄임)
+  WAITING=$((WAITING + 1))
+  echo "Waiting (busy, not touched): $USERNAME"
+  continue
+fi
 
 echo "[1/5] Remove old container..."
 
@@ -539,6 +572,7 @@ echo
 echo "Target:  $GOLDEN_IMAGE"
 echo "Updated: $UPDATED"
 (( SKIP_BUSY )) && echo "Waiting: $WAITING (busy — not touched; run again later)"
+(( DEADLINE > 0 )) && echo "Skipped (not running): $SKIPPED_STOPPED"
 echo "Members: $TOTAL"
 echo
 echo "Linux accounts: preserved"

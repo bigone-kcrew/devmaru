@@ -155,7 +155,7 @@ reset; echo "# 옛 내용" > "$SSHDI"; BASE=$(snap); tool apply 2222; tool rollb
 
 echo "== 자동 롤백 경로"
 reset; BASE=$(snap); tool apply 2222; tool rollback --auto
-chk "rollback --auto: 원상·'자동 롤백'" bash -c "[ $RC = 0 ] && [ '$(snap)' = '$BASE' ] && grep -q '자동 롤백' '$FR/out'"
+chk "rollback --auto: 원상·'자동 되돌리기'" bash -c "[ $RC = 0 ] && [ '$(snap)' = '$BASE' ] && grep -q '자동 되돌리기' '$FR/out'"
 tool confirm; chk "자동 롤백 뒤 confirm 은 rc 1(확정할 변경 없음)·SSH_PORT 불변" bash -c "[ $RC = 1 ] && [ \"\$(sed -n 's/^SSH_PORT=//p' '$SITE')\" = 22 ] && [ '$(snap)' = '$BASE' ]"
 
 echo "== 소켓 활성화가 아닌 경우"

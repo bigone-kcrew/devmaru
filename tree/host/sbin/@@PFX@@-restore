@@ -72,7 +72,7 @@ show_plan(){
   if want db; then
     echo "[db] PostgreSQL 덤프 복원(pg_restore --clean --if-exists). 기본 postgres DB 와 역할(globals)은 건드리지 않습니다."
     for d in "${DBS[@]}"; do
-      if docker exec postgres psql -U postgres -tAc "select 1 from pg_database where datname='$d'" 2>/dev/null | grep -q 1; then echo "  덤프 $d → 현재 DB 의 같은 이름 테이블을 덮어씀(현재 것은 복원 전 덤프로 보관)"; else echo "  덤프 $d → 현재 DB 없음: 건너뜀(회원/서비스를 먼저 만든 뒤 다시)"; fi; done
+      if docker exec postgres psql -U postgres -tAc "select 1 from pg_database where datname='$d'" 2>/dev/null | grep -q 1; then echo "  덤프 $d → 현재 DB 의 같은 이름 테이블을 덮어씀(현재 것은 복원 전 덤프로 남김)"; else echo "  덤프 $d → 현재 DB 없음: 건너뜀(회원/서비스를 먼저 만든 뒤 다시)"; fi; done
     [ -f "$STAGE/sftpgo/sftpgo.db" ] && echo "  [sftpgo] sftpgo.db  $(cmpf "$STAGE/sftpgo/sftpgo.db" "$S/services/sftpgo/data/sftpgo.db")"
     [ -d "$STAGE/n8n/data" ] && echo "  [n8n] 데이터 폴더 파일 덮어쓰기(스냅샷에 없는 현재 파일은 그대로 둠, 바뀌는 파일은 .bak.$DATE)"
   fi
@@ -106,7 +106,7 @@ show_plan
 PHRASE="복원 $PFX $SCOPE"
 if [ "$YES" != 1 ]; then
   [ -t 0 ] || die "대화형 터미널이 아니면 --yes 가 필요합니다"
-  echo; echo "경고: 위 파일·DB 를 되돌립니다(현재 상태는 .bak.$DATE · $S/backups/pre-restore.$DATE 에 보관). 계속하려면 아래 문구를 그대로 입력하세요."
+  echo; echo "경고: 위 파일·DB 를 되돌립니다(현재 상태는 .bak.$DATE · $S/backups/pre-restore.$DATE 에 백업). 계속하려면 아래 문구를 그대로 입력하세요."
   read -r -p "  $PHRASE : " ans; [ "$ans" = "$PHRASE" ] || die "승인 문구가 달라 취소했습니다(아무것도 바꾸지 않음)"
 fi
 
@@ -123,7 +123,7 @@ if want db && [ "${#DBS[@]}" -gt 0 ] || { want db && [ -f "$STAGE/sftpgo/sftpgo.
   for d in "${DBS[@]}"; do
     if docker exec postgres psql -U postgres -tAc "select 1 from pg_database where datname='$d'" | grep -q 1; then
       dump=$STAGE/postgres/$([ "$d" = n8n ] && echo n8n.dump || echo extra/$d.dump)
-      docker exec postgres pg_dump -U postgres -Fc "$d" > "$BAK/postgres/$d.dump" && [ -s "$BAK/postgres/$d.dump" ] || { echo "실패: $d 현재 상태 보관 실패 — 이 DB 는 건너뜀"; rc=1; continue; }
+      docker exec postgres pg_dump -U postgres -Fc "$d" > "$BAK/postgres/$d.dump" && [ -s "$BAK/postgres/$d.dump" ] || { echo "실패: $d 현재 상태 백업 실패 — 이 DB 는 건너뜀"; rc=1; continue; }
       docker exec -i postgres pg_restore -U postgres --clean --if-exists -d "$d" < "$dump" >/dev/null 2>"$BAK/postgres/$d.restore.err" && echo "성공: DB $d 복원(이전 상태 $BAK/postgres/$d.dump)" || { echo "실패: DB $d pg_restore 오류 — $BAK/postgres/$d.restore.err (이전 상태는 $BAK/postgres/$d.dump 로 되돌릴 수 있음)"; rc=1; }
     else echo "안내: DB $d 는 현재 없어 건너뜀"; fi
   done
@@ -160,5 +160,5 @@ echo "== 서비스 기동: ${RUN[*]:-(없음)}"
 for n in "${RUN[@]}"; do ( cd "$O/compose/$n" && docker compose up -d >/dev/null 2>&1 ) && echo "성공: $n 기동" || { echo "실패: $n 기동"; rc=1; }; done
 sleep 5
 echo "== $PFX-doctor"; "/usr/local/sbin/$PFX-doctor" || rc=1
-[ "$rc" = 0 ] && echo "결과: 통과(이전 상태 보관: .bak.$DATE · $BAK)" || echo "결과: 일부 실패 — 위 메시지와 $BAK 를 확인하세요"
+[ "$rc" = 0 ] && echo "결과: 통과(이전 상태 백업: .bak.$DATE · $BAK)" || echo "결과: 일부 실패 — 위 메시지와 $BAK 를 확인하세요"
 exit "$rc"

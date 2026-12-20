@@ -46,7 +46,7 @@ for m in $mem; do
   if [ "$cl" = "-1" ]; then echo "위반: role $m 연결 수 무제한"; fix=$((fix+1)); [ $CHECK = 0 ] && x "ALTER ROLE \"$m\" CONNECTION LIMIT $LIMIT" && echo "  → CONNECTION LIMIT $LIMIT"; fi
   nopen=$(q "select count(*) from pg_database where not datistemplate and datdba=(select oid from pg_roles where rolname='$m') and (datacl is null or datacl::text like '%=Tc/%')")
   if [ "${nopen:-0}" != 0 ]; then
-    echo "위반: 멤버 $m 소유 DB $nopen 개가 PUBLIC CONNECT 열림"; fix=$((fix+1))
+    echo "위반: 회원 $m 소유 DB $nopen 개가 PUBLIC CONNECT 열림"; fix=$((fix+1))
     if [ $CHECK = 0 ]; then
       if docker exec -i "$PG" psql -U postgres -q -v ON_ERROR_STOP=1 -v m="$m" >/dev/null <<'SQL'
 select format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', datname) from pg_database where not datistemplate and datdba=(select oid from pg_roles where rolname=:'m') and (datacl is null or datacl::text like '%=Tc/%')
@@ -56,7 +56,7 @@ SQL
     fi
   fi
 done
-[ $fix = 0 ] && echo "위반 없음(멤버: ${mem# })"
+[ $fix = 0 ] && echo "위반 없음(회원: ${mem# })"
 # ---- 보관(retired) 정리: 삭제된 멤버의 DB 를 RETAIN 일 보관한 뒤 덤프를 뜨고 정리한다. 덤프는 DUMPKEEP 일 뒤 지운다. ----
 still_retired(){ [ ! -d "$USERS/$1" ] && [ "$(q "select count(*) from pg_roles where rolname='$1' and shobj_description(oid,'pg_authid') like 'retired:%'")" = 1 ]; }   # 같은 ID 로 다시 만들어졌거나 보관 표시가 풀렸으면 지우지 않는다
 purge_role(){ local r=$1 db f tmp ts ok=1
@@ -65,29 +65,29 @@ purge_role(){ local r=$1 db f tmp ts ok=1
   while IFS= read -r db; do
     [ -n "$db" ] || continue
     if ! safe_name "$db" || in_list "$db" "$PROTECTED_DBS"; then echo "이름 규칙 밖이거나 보호된 DB — 자동 정리하지 않음(관리자 확인 필요): role $r" >&2; ok=0; continue; fi
-    still_retired "$r" || { echo "보관 상태가 바뀌었다(멤버 홈 생김 또는 표시 해제) — 중단: $r" >&2; ok=0; break; }
-    [ "$(q "select count(*) from pg_database where datname='$db' and datdba=(select oid from pg_roles where rolname='$r')")" = 1 ] || { echo "소유자가 달라졌다 — 건너뜀: $db" >&2; ok=0; continue; }
+    still_retired "$r" || { echo "잠금 상태가 바뀌었습니다(회원 홈 생김 또는 표시 해제) — 중단: $r" >&2; ok=0; break; }
+    [ "$(q "select count(*) from pg_database where datname='$db' and datdba=(select oid from pg_roles where rolname='$r')")" = 1 ] || { echo "소유자가 달라졌습니다 — 건너뜀: $db" >&2; ok=0; continue; }
     f="$DUMPDIR/$r/$db-$ts.dump"; tmp="$f.part"; mkdir -p "$DUMPDIR/$r"; chmod 700 "$DUMPDIR" "$DUMPDIR/$r" 2>/dev/null || true
     if docker exec -u postgres "$PG" pg_dump -U postgres -Fc -d "$db" > "$tmp" && [ -s "$tmp" ] && docker exec -i -u postgres "$PG" pg_restore -l < "$tmp" >/dev/null 2>&1; then
       mv -f "$tmp" "$f"; chmod 600 "$f"; echo "덤프: $f ($(du -h "$f" | cut -f1)) — $DUMPKEEP 일 뒤 삭제"
-      still_retired "$r" || { echo "덤프 뒤 보관 상태가 바뀌었다 — DB 를 지우지 않음: $r" >&2; ok=0; break; }
+      still_retired "$r" || { echo "덤프 뒤 잠금 상태가 바뀌었습니다 — DB 를 지우지 않음: $r" >&2; ok=0; break; }
       x "DROP DATABASE \"$db\"" && echo "DB 삭제: $db" || { echo "DB 삭제 실패: $db" >&2; ok=0; }
     else rm -f "$tmp"; echo "덤프 실패 — 삭제하지 않음: $db" >&2; ok=0; fi
   done < <(q "select datname from pg_database where not datistemplate and datdba=(select oid from pg_roles where rolname='$r')")
   if [ $ok = 1 ] && still_retired "$r"; then x "DROP ROLE \"$r\"" && echo "role 삭제: $r" || { echo "role 삭제 실패(다른 DB 에 권한·소유물이 남음): $r" >&2; ok=0; }; else ok=0; fi
   [ $ok = 1 ]; }
 while IFS= read -r r; do
-  [ -n "$r" ] || continue; safe_name "$r" || { echo "이름 규칙 밖의 보관 role — 건너뜀" >&2; continue; }
+  [ -n "$r" ] || continue; safe_name "$r" || { echo "이름 규칙 밖의 잠긴 role — 건너뜀" >&2; continue; }
   since=$(q "select substr(shobj_description(oid,'pg_authid'),9) from pg_roles where rolname='$r'")
-  s_s=$(date -d "$since" +%s 2>/dev/null) || { echo "보관 날짜 형식 이상 — 건너뜀: $r ($since)"; continue; }
+  s_s=$(date -d "$since" +%s 2>/dev/null) || { echo "잠금 날짜 형식 이상 — 건너뜀: $r ($since)"; continue; }
   age=$(( (TODAY_S - s_s) / 86400 ))
-  if [ -d "$USERS/$r" ]; then echo "보관 표시가 있지만 멤버 홈이 있음 — 건너뜀: $r"; continue; fi
+  if [ -d "$USERS/$r" ]; then echo "잠금 표시가 있지만 회원 홈이 있음 — 건너뜀: $r"; continue; fi
   if [ $age -ge $RETAIN ]; then
-    if [ $CHECK = 1 ]; then echo "정리 대상: $r (보관 ${age}일)"; else
-      if purge_role "$r"; then notify_add "[멤버 DB 삭제] $r (보관 ${age}일 경과 · 덤프는 ${DUMPKEEP}일 뒤 삭제)"; mark "$r:purged"; else fk="$r:purgefail:$(date -d "${AI_DB_TODAY:-today}" +%F)"; seen "$fk" || { notify_add "[멤버 DB 정리 실패] $r — 덤프 또는 삭제가 실패하거나 자동 정리 대상이 아니라 그대로 두었습니다. 관리자 확인 필요"; mark "$fk"; }; fi; fi
+    if [ $CHECK = 1 ]; then echo "정리 대상: $r (잠금 ${age}일째)"; else
+      if purge_role "$r"; then notify_add "[회원 DB 삭제] $r (잠금 ${age}일 경과 · 덤프는 ${DUMPKEEP}일 뒤 삭제)"; mark "$r:purged"; else fk="$r:purgefail:$(date -d "${AI_DB_TODAY:-today}" +%F)"; seen "$fk" || { notify_add "[회원 DB 정리 실패] $r — 덤프 또는 삭제가 실패하거나 자동 정리 대상이 아니라 그대로 두었습니다. 관리자 확인 필요"; mark "$fk"; }; fi; fi
   else
-    left=$((RETAIN - age)); seen "$r:retired" || { notify_add "[멤버 DB 보관 시작] $r — ${RETAIN}일 보관 후 덤프 떠서 삭제(${left}일 남음). 같은 ID 로 다시 만들면 복구됩니다"; mark "$r:retired"; }
-    [ $left -le $WARN_DAYS ] && ! seen "$r:warn" && { notify_add "[멤버 DB 삭제 임박] $r — ${left}일 뒤 삭제됩니다"; mark "$r:warn"; }
+    left=$((RETAIN - age)); seen "$r:retired" || { notify_add "[회원 DB 잠금] $r — ${RETAIN}일 보관한 뒤 덤프를 남기고 삭제합니다(${left}일 남음). 그 전에 같은 ID 로 다시 만들면 되살아납니다"; mark "$r:retired"; }
+    [ $left -le $WARN_DAYS ] && ! seen "$r:warn" && { notify_add "[회원 DB 삭제 임박] $r — ${left}일 뒤 삭제됩니다"; mark "$r:warn"; }
   fi
 done < <(q "select rolname from pg_roles where shobj_description(oid,'pg_authid') like 'retired:%'")
 # 덤프 정리: 파일 이름의 날짜 기준 DUMPKEEP 일이 지난 것만 지운다(이름 형식이 아닌 파일은 건드리지 않는다)
@@ -96,7 +96,7 @@ if [ -d "$DUMPDIR" ]; then
     d=$(basename "$f" | sed -n 's/.*-\([0-9]\{8\}\)-[0-9]\{6\}\.dump$/\1/p'); [ -n "$d" ] || continue
     fs=$(date -d "$d" +%s 2>/dev/null) || continue
     if [ $(( (TODAY_S - fs) / 86400 )) -ge $DUMPKEEP ]; then
-      if [ $CHECK = 1 ]; then echo "덤프 삭제 대상: $(basename "$f")"; else rm -f "$f" && echo "덤프 삭제: $(basename "$f")" && notify_add "[멤버 DB 덤프 삭제] $(basename "$f") (${DUMPKEEP}일 경과)"; fi
+      if [ $CHECK = 1 ]; then echo "덤프 삭제 대상: $(basename "$f")"; else rm -f "$f" && echo "덤프 삭제: $(basename "$f")" && notify_add "[회원 DB 덤프 삭제] $(basename "$f") (${DUMPKEEP}일 경과)"; fi
     fi
   done
   [ $CHECK = 0 ] && find "$DUMPDIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
