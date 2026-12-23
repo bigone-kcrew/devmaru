@@ -8,6 +8,24 @@
 
 ---
 
+## 1.17.1 — 2026-12-23 — 회원 SSH 관문 새 설치 기본 켬 · 디스크 기준 정리(VM 실측 반영)
+
+> **업데이트 순서**: `sudo <접두어>-update` 만으로 끝납니다(Golden 1.4.2 그대로 — `member-update-all` 불필요). 기존 서버의 회원 SSH 관문은 **바뀌지 않습니다**(아래).
+
+### 🔒 보안
+- **회원 SSH 관문 새 설치 기본 켬**(`MEMBER_SSH_GATE=1`): 1.17.0 VM 실측에서 관문을 켜도 `scp`(sftp·`-O`)·`sftp`·원격 명령·대화형 로그인이 그대로 개발환경 안에서 동작했고, 끄면 원격 명령 때 회원 `~/.bashrc` 가 **호스트에서** 회원 권한으로 실행되고 에이전트 전달이 열렸습니다.
+  - **기존 서버**(`site.env` 에 키 없음): 지금 동작(꺼짐)을 유지하고, `update` 끝에 «보안 권장: MEMBER_SSH_GATE=1» 안내를 냅니다. doctor·setup-check 는 꺼져 있으면(키 없음·`0`) 경고 1줄. 켜는 법: `site.env` 에 `MEMBER_SSH_GATE=1` 을 적고 `sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/<접두어>/site.env --yes --only 20`(또는 다음 `update`). 바뀌는 것은 [운영](docs/OPERATIONS.md).
+  - 명시한 `MEMBER_SSH_GATE=0` 은 그대로 둡니다(`update` 안내도 나오지 않음, doctor 경고는 남음).
+- **정정**: 1.17.0 변경 내역의 «호스트의 `~/.bashrc`·`~/.ssh/rc` 가 ForceCommand 보다 먼저 도는 우회» 중 `~/.ssh/rc` 부분은 실측과 다릅니다 — OpenSSH 10.2 는 `ForceCommand` 가 있으면 `~/.ssh/rc` 를 원래 실행하지 않고, 유닉스 소켓 전달도 관문과 상관없이(`AllowTcpForwarding no`) 거부됩니다. 관문이 실제로 닫는 것은 호스트 `~/.bashrc` 실행과 에이전트 전달입니다.
+
+### ✨ 바뀐 것
+- **디스크 권장 80GB 이상**(README·INSTALL): 60GB 는 설치는 되지만 Golden 이 바뀌는 `update` 여유가 부족합니다(VM 실측).
+- **사전 점검 `/srv` 여유 30GB 미만**: 새 설치와 Golden 버전이 바뀌는 `update` 는 지금처럼 실패, **Golden 버전이 그대로인 `update` 는 경고만**(재빌드 없음 — `devmaru-fleet` 의 가드와 같은 규칙).
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 전체 시험 `run-all` 통과 **103** / 실패 0 / 건너뜀 2(새 시험 `ssh_gate_default_1171_test.sh` — 관문 기본값 새 설치·update·명시 0, update 안내, doctor 경고, 사전 점검 분기 19항목; `setup_check_test.py` 에 관문 항목 추가), `check-release.sh` 통과.
+- ⬜ 1.17.1 자체의 VM 설치·update 는 하지 않았습니다(근거는 1.17.0 VM 실측).
+
 ## 1.17.0 — 2026-12-23 — 보안 점검(관리 API·웹 관리 화면 소켓, 컨테이너 pids 한도, 공급망 72시간 숙성) · 회원 SSH 관문(선택) · 회원별 한도 덮어쓰기 · Golden 1.4.2(문서 스킬 4종, Core 22→26)
 
 > **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.1 → 1.4.2, 회원 컨테이너 재생성 필요). `update` 중 **caddy 가 한 번 재시작**(1~3초 끊김)하고 Kordoc 이미지를 다시 빌드합니다.

@@ -4,7 +4,7 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.17.0 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.17.1 베타
 
 - **회원별 개발환경** — Claude Code · Codex · 스킬 26종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
@@ -19,8 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.17.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.17.0) |
-| **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
+| **릴리스** | [v1.17.1](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.17.1) |
+| **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 80GB 이상 권장(60GB 는 설치는 되지만 update 여유 부족) |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
 | **라이선스** | MIT ([`LICENSE`](LICENSE)) |
@@ -240,7 +240,7 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | `--config site.env --yes` | 질문 없이 자동 설치 (원격·자동화) |
 | `--skip-golden` | Golden 이미지 빌드를 나중으로 미룸 |
 | `TLS_MODE=internal` (설정 파일) | 공인 도메인 없는 내부망 설치 (내부 인증서) |
-| `MEMBER_SSH_GATE=1` (설정 파일, 1.17.0) | 회원 SSH 관문 켬(기본 꺼짐): 회원 로그인 셸을 SSH 진입점으로, 에이전트·유닉스 소켓 전달·`~/.ssh/rc` 금지. 켜면 `ssh -A`·소켓 전달·호스트 `~/.bashrc` 가 안 되고, scp·sftp·원격 명령은 VM 미확인 → [운영](docs/OPERATIONS.md) |
+| `MEMBER_SSH_GATE=0` · `1` (설정 파일, 1.17.0) | 회원 SSH 관문(1.17.1부터 **새 설치 기본 켬**, 키가 없는 기존 서버는 꺼진 채 유지 — `update` 끝 안내·doctor 경고, `0` 을 적으면 끔): 회원 로그인 셸을 SSH 진입점으로, 에이전트·유닉스 소켓 전달·`~/.ssh/rc` 금지. 켜면 `ssh -A`·소켓 전달·호스트 `~/.bashrc` 가 안 되고, scp·sftp·원격 명령은 그대로 개발환경 안에서 동작(VM 실측) → [운영](docs/OPERATIONS.md) |
 | `DEPS_MIN_AGE_HOURS=0` (설정 파일 · 환경 변수) | Golden 빌드의 «게시 72시간 지난 판만» 규칙(기본 켬)을 끔 — 방금 나온 판으로 직접 빌드할 때. RC 는 `sudo DEPS_MIN_AGE_HOURS=0 <접두어>-golden rc` |
 
 ---

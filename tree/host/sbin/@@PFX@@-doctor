@@ -39,6 +39,7 @@ except Exception: print("error")' 2>/dev/null)
     *) while IFS= read -r gl; do case $gl in mode=*) pass "접속 지역 제한(웹) ${gl#mode=}";; smode=*) pass "접속 지역 제한(서버 전체) ${gl#smode=}"; case ${gl#smode=} in world) ;; *) systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부팅 때 규칙 전체를 지워 geo 표가 사라질 수 있습니다(확정본 유닛 순서 확인 또는 nftables.service 끄기)";; esac;; problem=*) wrn "접속 지역: ${gl#problem=}";; esac; done <<< "$gm";;
   esac
 fi
+[ "${MEMBER_SSH_GATE:-0}" = 1 ] && pass "회원 SSH 관문 켜짐" || wrn "회원 SSH 관문이 꺼져 있습니다(MEMBER_SSH_GATE=${MEMBER_SSH_GATE:-없음}) — 원격 명령 때 회원 ~/.bashrc 가 호스트에서 실행되고 에이전트 전달이 열립니다. 보안 권장: $SITE 에 MEMBER_SSH_GATE=1 · sudo python3 /opt/devmaru-kit/bin/devmaru-install --config $SITE --yes --only 20"
 # 회원 컨테이너 사이 차단(F2): 표가 없으면 «조용히 열린 상태(fail-open)» 라 실패로 본다(꺼 둔 NETISO=off 는 경고)
 if [ -x "/usr/local/sbin/$PFX-netiso" ]; then
   nm=$("/usr/local/sbin/$PFX-netiso" status --json 2>/dev/null | python3 -c 'import json,sys

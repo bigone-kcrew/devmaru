@@ -14,7 +14,11 @@ mem=$(awk '/MemTotal/{print int($2/1024/1024)}' /proc/meminfo); cpus=$(nproc)
 [ "$mem" -ge 16 ] || warn "메모리 ${mem}GB — 회원 여러 명이면 16GB 이상 권장"
 [ "$cpus" -ge 4 ] && pass "CPU ${cpus}코어" || warn "CPU ${cpus}코어 — 4코어 이상 권장"
 mkdir -p /srv; free=$(df --output=avail -BG /srv | tail -1 | tr -dc 0-9)
-[ "$free" -ge 60 ] && pass "/srv 여유 ${free}GB" || { [ "$free" -ge 30 ] && warn "/srv 여유 ${free}GB — Golden 이미지 빌드에 60GB 이상 권장" || fail "/srv 여유 ${free}GB — 최소 30GB 필요"; }
+# 30GB 미만: 새 설치·Golden 버전이 바뀌는 update 는 실패, Golden 그대로인 update 는 경고(재빌드 없음 — FLEET.md 가드와 같은 규칙)
+gcur=$(cat "/opt/$PFX/images/dev/GOLDEN_VERSION" 2>/dev/null); gnew=$(cat "$KIT/tree/golden/GOLDEN_VERSION" 2>/dev/null)
+if [ "$free" -ge 60 ]; then pass "/srv 여유 ${free}GB"; elif [ "$free" -ge 30 ]; then warn "/srv 여유 ${free}GB — Golden 이미지 빌드에 60GB 이상 권장"
+elif [ -n "$gcur" ] && [ "$gcur" = "$gnew" ]; then warn "/srv 여유 ${free}GB — 30GB 미만(Golden $gcur 그대로라 이번 update 는 계속합니다. 다음 Golden 변경 전에 정리하세요: sudo $PFX-disk-clean status)"
+else fail "/srv 여유 ${free}GB — 최소 30GB 필요${gcur:+(Golden $gcur → $gnew 재빌드)}"; fi
 rootfree=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)
 [ "$rootfree" -ge 40 ] && pass "/var/lib(도커) 여유 ${rootfree}GB" || warn "/var/lib 여유 ${rootfree}GB — 도커 이미지에 40GB 이상 권장"
 getent passwd "$ADMIN_USER" >/dev/null && pass "관리자 계정 $ADMIN_USER" || fail "관리자 계정 $ADMIN_USER 없음"

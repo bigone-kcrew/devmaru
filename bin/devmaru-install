@@ -206,6 +206,7 @@ def finalize(v, skip_golden=False, interactive=False):
         if not v.get("WORKSPACE_OTHERS"): v["WORKSPACE_OTHERS"] = "read" if ask("다른 회원이 내 workspace 를 읽게 할까요? (y/n, 쓰기는 항상 불가)", "n").lower().startswith("y") else "none"
         if not v.get("SHARED_DEFAULT"): v["SHARED_DEFAULT"] = "ro" if ask("공유 프로젝트를 읽기 전용으로 할까요? (y=읽기만, n=회원 전원 읽기·쓰기)", "n").lower().startswith("y") else "rw"
     for k, d in OPTIONAL_VARS.items(): v.setdefault(k, d)
+    if not v.get("MEMBER_SSH_GATE") and not os.path.exists(f"{ETC}/{v['PFX']}/site.env"): v["MEMBER_SSH_GATE"] = "1"   # 1.17.1: 새 설치는 회원 SSH 관문 켬. 설치된 서버(update)는 키가 없으면 지금 동작(꺼짐) 유지·명시한 0 은 그대로 — update 끝에 권장 안내
     if not v.get("ADMIN_WEB_CIDRS"): v["ADMIN_WEB_CIDRS"] = v["ADMIN_CIDRS"]   # 기본은 관리 화면 허용 대역과 같다(사설망 대역은 여기 따로 넣는다)
     if v["N8N_WORKFLOWS"] not in ("none", "generic"): raise PlanError("N8N_WORKFLOWS 는 none 또는 generic 이어야 합니다")
     err = validate(v)

@@ -130,6 +130,8 @@ def main(argv):
     if us == "active": it(g, "firewall", "ok", "방화벽(ufw) 켜짐")
     elif us == "inactive": it(g, "firewall", "todo", "방화벽(ufw)이 꺼져 있음", "필요하면 계획부터 확인", f"sudo {PFX}-firewall plan")
     else: it(g, "firewall", "manual", "방화벽(ufw) 상태", "ufw 상태를 읽지 못했습니다(설치되지 않았을 수 있음)")
+    if site.get("MEMBER_SSH_GATE") == "1": it(g, "ssh_gate", "ok", "회원 SSH 관문 켜짐")
+    else: it(g, "ssh_gate", "warn", "회원 SSH 관문이 꺼져 있음", "원격 명령 때 회원 ~/.bashrc 가 호스트에서 실행되고 에이전트 전달이 열립니다(보안 권장: MEMBER_SSH_GATE=1)", f"/etc/{PFX}/site.env 에 MEMBER_SSH_GATE=1 · sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/{PFX}/site.env --yes --only 20")
     sp = json_tool("ssh-port", "status", "--json")
     if not isinstance(sp, dict) or type(sp.get("consistent")) is not bool: it(g, "ssh_port", "manual", "SSH 포트 일관성", "읽지 못했습니다", f"sudo {PFX}-ssh-port status")
     elif sp["consistent"]: it(g, "ssh_port", "ok", "SSH 포트 설정 일관", "안내 포트와 실제 포트가 같음")

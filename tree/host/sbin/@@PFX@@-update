@@ -77,3 +77,4 @@ fi
 [ -r /opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh ] && { . /opt/@@PFX@@/scripts/@@PFX@@-maint-lib.sh; maint_lock update; }   # 정비 락(--check 는 위에서 이미 종료)
 DEVMARU_URL="$URL" DEVMARU_LOCAL="$T/kit.tar.gz" bash <(tar -xzOf "$T/kit.tar.gz" --wildcards '*/install.sh') --config "$SITE" --yes --skip-dns
 echo "안내: 완료 ($OLD → $NEW). 회원 컨테이너에 새 Golden 을 적용하려면: sudo @@PFX@@-member-update-all"
+grep -q '^MEMBER_SSH_GATE=' "$SITE" || echo "안내: 보안 권장: MEMBER_SSH_GATE=1 — 지금은 회원 SSH 관문이 꺼져 있어 원격 명령 때 회원 ~/.bashrc 가 호스트에서 실행되고 에이전트 전달이 열립니다. $SITE 에 MEMBER_SSH_GATE=1 을 적고 sudo python3 /opt/devmaru-kit/bin/devmaru-install --config $SITE --yes --only 20 (끄고 두려면 MEMBER_SSH_GATE=0 — 이 안내가 더 나오지 않습니다)"   # 1.17.1: 새 설치 기본은 켬, 키 없는 옛 서버는 꺼진 채 유지

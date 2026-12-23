@@ -43,7 +43,7 @@ cp_tree host/systemd /etc/systemd/system; cp_tree host/libexec /usr/local/libexe
 # 회원 SSH 진입: 로그인 훅(자동으로 개발환경 입장) · sudoers(member-shell 한 명령만) · sshd 드롭인(회원 그룹만 비밀번호 로그인)
 [ -d "$R/host/profile.d" ] && install -m 0644 "$R"/host/profile.d/* /etc/profile.d/
 for f in "$R"/host/sudoers/*; do [ -f "$f" ] || continue; d=/etc/sudoers.d/$(basename "$f"); install -m 0440 "$f" "$d"; visudo -cf "$d" >/dev/null || { rm -f "$d"; echo "실패: sudoers 검증 실패 — $d"; exit 1; }; done
-# 회원 SSH 관문(1.17.0, 선택 — site.env MEMBER_SSH_GATE=1): 꺼져 있으면 sshd 조각의 «# >>> MEMBER_SSH_GATE» 구간을 지워 1.16.0 과 같은 파일을 둔다
+# 회원 SSH 관문(1.17.0, site.env MEMBER_SSH_GATE=1 — 1.17.1부터 새 설치 기본 켬, 키 없는 기존 서버는 꺼짐): 꺼져 있으면 sshd 조각의 «# >>> MEMBER_SSH_GATE» 구간을 지워 1.16.0 과 같은 파일을 둔다
 SSHG='/# >>> MEMBER_SSH_GATE/,/# <<< MEMBER_SSH_GATE/d'; [ "${MEMBER_SSH_GATE:-0}" = 1 ] && SSHG=''
 for f in "$R"/host/sshd/*; do [ -f "$f" ] || continue; d=/etc/ssh/sshd_config.d/$(basename "$f"); _t=$(mktemp); sed "$SSHG" "$f" > "$_t"; install -m 0644 "$_t" "$d"; rm -f "$_t"; install -d -m 0755 /run/sshd; sshd -t || { rm -f "$d"; echo "실패: sshd 설정 검증 실패 — $d 를 되돌렸습니다"; exit 1; }; done
 systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || echo "경고: ssh 서비스를 켜지 못했습니다 — 회원이 SSH 로 접속할 수 없을 수 있습니다(systemctl status ssh)"

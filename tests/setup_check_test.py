@@ -33,7 +33,7 @@ def st(name, text=""): w("state/" + name, text)
 ALLOWED_DOCKER = ("inspect", "exec")
 def build(modules, **site):
     shutil.rmtree(FR, ignore_errors=True); os.makedirs(ST)
-    env = {"BRAND": "TestBrand", "DOMAIN": "example.org", "PORTAL_LABEL": "portal", "MODULES": modules, "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "MAIL_MODE": "smtp"}; env.update(site)
+    env = {"BRAND": "TestBrand", "DOMAIN": "example.org", "PORTAL_LABEL": "portal", "MODULES": modules, "SMB_TRANSPORTS": "quic:1443", "ADMIN_WEB_PORT": "8433", "MAIL_MODE": "smtp", "MEMBER_SSH_GATE": "1"}; env.update(site); env = {k: v for k, v in env.items() if v is not None}
     w("etc/tst/site.env", "".join(f"{k}={v}\n" for k, v in env.items()))
     w("usr/bin/docker", f'''#!/bin/sh
 echo "docker $*" >> {CALLS}
@@ -161,6 +161,12 @@ chk("⑤ ufw 없음·회원 목록 실패·ssh-port 실패·ollama 목록 실패
 build(ALL); w("state/doctor.json", "not json"); rc, d, raw = js(); chk("⑤ doctor 결과를 읽지 못하면 manual", sts(d)["doctor"] == "manual")
 build(ALL, MAIL_MODE="n8n"); rc, d, raw = js(); chk("⑤ MAIL_MODE=n8n 이면 SMTP 파일 판정을 하지 않고 manual", sts(d)["mail_conf"] == "manual" and "mail_test" not in sts(d))
 build(ALL); st("ufw", "Status: active\n\nTo Action From\n22/tcp ALLOW Anywhere\n"); rc, d, raw = js(); chk("⑤ 방화벽이 켜졌는데 SMB 포트 허용 규칙을 못 찾으면 todo", sts(d)["smb_fw_1443"] == "todo")
+
+# ── ⑧ 회원 SSH 관문(1.17.1): 켜짐 ok, 키 없음·0 → warn 1줄 + 켜는 명령 ──
+build(ALL); rc, d, raw = js(); chk("⑧ MEMBER_SSH_GATE=1 → ssh_gate ok", sts(d).get("ssh_gate") == "ok")
+for val in (None, "0"):
+    build(ALL, MEMBER_SSH_GATE=val); rc, d, raw = js(); it_ = next((i for i in d["items"] if i["id"] == "ssh_gate"), None)
+    chk(f"⑧ MEMBER_SSH_GATE={val} → warn 1줄·켜는 명령", it_ is not None and it_["status"] == "warn" and "MEMBER_SSH_GATE=1" in it_["action"] and "--only 20" in it_["action"] and sum(1 for i in d["items"] if i["status"] == "warn") == 1)
 
 # ── ⑦ 초기 비밀번호 만료(집계만 — 회원 이름 비출력): member-password 도구가 있을 때만 항목 ──
 def pwtool(body): w("usr/local/sbin/tst-member-password", f'echo "pw $*" >> {CALLS}\n' + body, 0o755)
