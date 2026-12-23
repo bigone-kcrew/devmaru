@@ -77,7 +77,9 @@ chk "도우미: 시험 전용 인자(--allow-test-hooks·--pam-module)가 없음
 chk "도우미: python -I" grep -q 'ExecStart=/usr/bin/python3 -I ' "$H_"
 for o in User=tst-admin-web Group=tst-admin-web NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes MemoryDenyWriteExecute=yes CapabilityBoundingSet= IPAddressDeny=any IPAddressAllow=localhost 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' 'SystemCallFilter=@system-service'; do
   chk "웹: $o" grep -qxF "$o" "$W_"; done
-chk "웹: --port 8433 --allow-host admin.example.org --allow-host localhost:8444" grep -q -- '--port 8433 --allow-host admin.example.org --allow-host localhost:8444$' "$W_"
+chk "웹: 유닉스 소켓(--unix …/run/tst-admin-web/web.sock)·TCP --port 없음(M4) --allow-host admin.example.org --allow-host localhost:8444" bash -c "grep -q -- '--unix [^ ]*/run/tst-admin-web/web.sock --allow-host admin.example.org --allow-host localhost:8444\$' '$W_' && ! grep -q -- '--port' '$W_'"
+chk "웹: ReadWritePaths=소켓 폴더(ProtectSystem=strict 아래에서 소켓을 만들 수 있게)" grep -qE '^ReadWritePaths=[^ ]*/run/tst-admin-web$' "$W_"
+chk "웹 소켓 폴더 2750·tmpfiles 항목(그룹 caddy, 없으면 웹 계정)" bash -c "[ \"\$(stat -c %a '$FR/run/tst-admin-web')\" = 2750 ] && grep -qE '^d .*/run/tst-admin-web 2750 tst-admin-web (caddy|tst-admin-web) -$' '$FR/etc/tmpfiles.d/tst-admin.conf'"
 chk "웹: 도우미보다 뒤에 시작(After=)" grep -q '^After=network.target tst-admin-helper.service' "$W_"
 chk "웹 유닛은 root 아님·docker/sudo/adm 그룹 지정 없음" bash -c "! grep -qE 'User=root|SupplementaryGroups|Group=(docker|sudo|adm)' '$W_'"
 chk "유닛에 @@·__·미치환 \$ 없음" bash -c "! grep -qE '@@|__|\\\$' '$H_' '$W_'"
@@ -111,11 +113,11 @@ chk "공용 모듈(libexec)이 바뀌어도 재시작한다" bash -c "grep -q 's
 echo "== 사설 IP 켬·포트 변경"
 rm -f "$FR"/svc/*; : > "$FR_LOG"
 out=$(run54 ADMIN_LAN_ADDR=192.168.0.10:8443 ADMIN_WEB_PORT=9100 ADMIN_LOCAL_PORT=9101 FAKE_PORT=9100)
-chk "웹 유닛에 사설 IP·바뀐 포트 반영" grep -q -- '--port 9100 --allow-host admin.example.org --allow-host localhost:9101 --allow-host 192.168.0.10:8443$' "$W_"
+chk "웹 유닛에 사설 IP·바뀐 로컬 포트 반영(웹은 소켓 그대로)" grep -q -- '--unix [^ ]*/web.sock --allow-host admin.example.org --allow-host localhost:9101 --allow-host 192.168.0.10:8443$' "$W_"
 chk "사설 IP 안내가 나온다" bash -c "echo '$out' | grep -q '사설 IP 접속'"
 chk "유닛이 바뀌어 재시작됨" grep -q 'systemctl restart tst-admin-web.service' "$FR_LOG"
 run54 >/dev/null; chk "설정을 되돌리면 유닛도 되돌아간다(사설 IP 제거)" bash -c "! grep -q 192.168 '$W_'"
-o=$(run54 ADMIN_WEB_PORT=80); chk "잘못된 포트는 경고만 하고 유닛을 안 건드림" bash -c "echo '$o' | grep -q '경고' && grep -q -- '--port 8433' '$W_'"
+o=$(run54 ADMIN_WEB_PORT=80); chk "잘못된 포트는 경고만 하고 유닛을 안 건드림" bash -c "echo '$o' | grep -q '경고' && grep -q -- '--unix ' '$W_'"
 
 echo "== 오류 경로"
 o=$(run54 FAKE_EXTRA_GROUP=docker); chk "웹 계정이 docker 그룹이면 실패" bash -c "echo '$o' | grep -q '^실패: .*docker'"
@@ -126,7 +128,7 @@ mv "$FR/usr/local/sbin/tst-admin-web" "$T/web.bak"; o=$(run54); chk "도구 파�
 echo "== 50 단계: Caddy 연결"
 rm -f "$FR/etc/caddy"/Caddyfile*; MODS="caddy admin" run50 >/dev/null 2>&1; CF="$FR/etc/caddy/Caddyfile"
 chk "admin 블록과 localhost 블록이 들어감(127.0.0.1 bind·tls internal)" bash -c "grep -q '^# >>> admin-web' '$CF' && grep -q '^https://localhost:8444 {' '$CF' && grep -A2 '^https://localhost:8444' '$CF' | grep -q 'bind 127.0.0.1'"
-chk "reverse_proxy 127.0.0.1:8433·허용 대역은 ADMIN_CIDRS 기본" bash -c "grep -q 'reverse_proxy 127.0.0.1:8433' '$CF' && grep -q 'not remote_ip 127.0.0.1/32 10.0.0.0/8' '$CF'"
+chk "reverse_proxy unix//run/tst-admin-web/web.sock(M4 — TCP 127.0.0.1:8433 아님)·허용 대역은 ADMIN_CIDRS 기본" bash -c "grep -q 'reverse_proxy unix//run/tst-admin-web/web.sock {' '$CF' && ! grep -q 'reverse_proxy 127.0.0.1:8433' '$CF' && grep -q 'not remote_ip 127.0.0.1/32 10.0.0.0/8' '$CF'"
 chk "ADMIN_LAN_ADDR 없으면 사설 블록 없음" bash -c "! grep -q 'admin-lan\|tls internal.*lan\|import admin_proxy lan' '$CF'"
 chk "미치환 __ADMIN 값·평문 http:// 사이트 없음" bash -c "! grep -q '__ADMIN' '$CF' && ! grep -qE '^http://' '$CF'"
 MODS="caddy admin" run50 ADMIN_LAN_ADDR=192.168.0.10:8443 ADMIN_WEB_CIDRS=192.168.0.0/24 >/dev/null 2>&1
@@ -259,7 +261,7 @@ chk "DNS 점검: admin 켜면 admin 호스트도 본다" bash -c "[[ \"$(dns 'ca
 chk "DNS 점검: admin 끄면 보지 않는다" bash -c "[[ \"$(dns caddy)\" != *admin.example.org* ]]"
 
 echo "== doctor 의 admin 점검(문법·항목)"
-for k in 127.0.0.1 'TOTP 등록 필요' 'docker|sudo|adm' 'admin-helper' 'helper.sock' 'member-lifecycle.timer' 'member-suspend member-archive member-lifecycle' '삭제 가능 \$\{dn\}명'; do chk "doctor 에 '$k' 점검" grep -qE "$k" "$R/host/sbin/tst-doctor"; done
+for k in 127.0.0.1 'TOTP 등록 필요' 'docker|sudo|adm' 'admin-helper' 'helper.sock' 'web.sock' 'X-Admin-\* 헤더를 위조' 'member-lifecycle.timer' 'member-suspend member-archive member-lifecycle' '삭제 가능 \$\{dn\}명'; do chk "doctor 에 '$k' 점검" grep -qE "$k" "$R/host/sbin/tst-doctor"; done
 chk "doctor 의 admin 점검은 has admin 일 때만" grep -q '^if has admin; then' "$R/host/sbin/tst-doctor"
 echo "== SSH 포트 질문·검증·sshd 점검"
 python3 -I - "$H/kit/bin/devmaru-install" <<'PY'

@@ -62,6 +62,14 @@ CMD=$1; shift
 pass_keep_purge_all   # 만료된 URI 암호문 보관분 정리(아무 호출에서나)
 
 CHOWN=${VAULT_CHOWN:-chown}
+# C1: 회원 폴더(~/vault — 회원이 컨테이너에서 rw) 안의 쓰기는 회원 uid 로만 한다. root 로 쓰면 회원이 심어 둔 링크를 따라
+#     root 권한으로 chown·chmod·install 된다(예: .ai-vault → /usr/local/sbin). 시험(비-root)에서는 그대로 실행.
+asm() { if [ "$(id -u)" = 0 ]; then setpriv --reuid="$MUID" --regid="$MGID" --clear-groups -- "$@"; else "$@"; fi; }
+# .ai-vault 가 링크가 아니고 회원 소유 디렉터리이거나(없으면 회원 uid 로 만든다) → 0. 그 밖 → 1(설치 건너뜀)
+aiv_dir_ok() { local d="$FOLDER/.ai-vault"
+  [ -L "$d" ] && { echo "WARN  $d 이 심볼릭 링크입니다 — ai-vault·스킬 설치를 건너뜁니다(회원 폴더 확인 필요)" >&2; return 1; }
+  [ -e "$d" ] || asm install -d -m 700 "$d" || return 1
+  [ -d "$d" ] && [ ! -L "$d" ] && [ "$(stat -c %u "$d")" = "$MUID" ] || { echo "WARN  $d 이 회원 소유 디렉터리가 아닙니다 — 설치를 건너뜁니다" >&2; return 1; }; }
 NET=${VAULT_NET:-@@PFX@@-vault-net}; CPREFIX=${VAULT_CPREFIX:-@@PFX@@-vault-}
 PUBLIC=${VAULT_PUBLIC_URL:-https://@@VAULT_HOST@@}; INTERNAL=${VAULT_INTERNAL_URL:-http://vault-couchdb:5984}
 SETUP_URI=${VAULT_SETUP_URI_BIN:-$HERE/@@PFX@@-vault-setup-uri}; [ -x "$SETUP_URI" ] || SETUP_URI=/usr/local/libexec/@@PFX@@-vault/@@PFX@@-vault-setup-uri
@@ -107,9 +115,22 @@ status)
     [ "$ret" = retired ] && continue
     cs=$(docker inspect -f '{{.State.Status}}' "$CPREFIX$id" 2>/dev/null || echo none)
     p=$(reg get "$id" path 2>/dev/null)
-    sj=$(python3 -I - "$p/.ai-vault/status.json" "$(reg get "$id" quota_warn_gb 2>/dev/null)" <<'PY'
+    sj=$(python3 -I - "$p" "$(reg get "$id" quota_warn_gb 2>/dev/null)" <<'PY'
 import sys, json, datetime
-try: d = json.load(open(sys.argv[1]))
+import os, stat
+def load_status(folder):  # M8: 링크·FIFO·큰 파일 거절(디렉터리 fd 체인 + O_NOFOLLOW·O_NONBLOCK + 일반 파일 + 64KB)
+    N = os.O_RDONLY | os.O_NOFOLLOW; fds = [os.open(folder, N | os.O_DIRECTORY)]
+    try:
+        fds.append(os.open(".ai-vault", N | os.O_DIRECTORY, dir_fd=fds[0]))
+        fd = os.open("status.json", N | os.O_NONBLOCK, dir_fd=fds[1])
+    finally:
+        for x in fds: os.close(x)
+    with os.fdopen(fd, "rb") as h:
+        if not stat.S_ISREG(os.fstat(h.fileno()).st_mode): raise ValueError("not a regular file")
+        b = h.read(65537)
+    if len(b) > 65536: raise ValueError("too big")
+    return json.loads(b)
+try: d = load_status(sys.argv[1])
 except Exception: print("status.json 없음"); sys.exit()
 def age(t):
     if not t: return "-"
@@ -153,16 +174,14 @@ enable)
   # C10: 회원용 ai-vault status 를 숨김 폴더(동기화 제외)에 설치. 없으면 경고만(동기화에는 영향 없음).
   AIV=""; for f in "$HERE/../skill/ai-vault" /usr/local/libexec/@@PFX@@-vault/ai-vault; do [ -r "$f" ] && { AIV=$f; break; }; done
   if [ -n "$AIV" ]; then
-    install -d -m 700 "$FOLDER/.ai-vault" && "$CHOWN" "$MUID:$MGID" "$FOLDER/.ai-vault" \
-      && install -m 755 "$AIV" "$FOLDER/.ai-vault/ai-vault" && "$CHOWN" "$MUID:$MGID" "$FOLDER/.ai-vault/ai-vault" \
+    aiv_dir_ok && asm install -m 755 "$AIV" "$FOLDER/.ai-vault/ai-vault" \
       && echo "OK    ai-vault 설치: $FOLDER/.ai-vault/ai-vault" || echo "WARN  ai-vault 설치 실패(동기화는 정상)" >&2
   else echo "WARN  skill/ai-vault 를 찾지 못해 설치하지 않음" >&2; fi
   # D5: 스킬(SKILL.md + references/)도 같은 숨김 폴더에 둔다 — Golden 이미지에는 넣지 않는다. 서버 AGENTS.md 가 «~/vault/.ai-vault/SKILL.md 가 있으면 읽어라» 라고 안내한다.
   SK=""; for f in "$HERE/../skill" /usr/local/libexec/@@PFX@@-vault/skill; do [ -r "$f/SKILL.md" ] && { SK=$f; break; }; done
-  if [ -n "$SK" ] && [ -d "$FOLDER/.ai-vault" ]; then
-    { install -m 644 "$SK/SKILL.md" "$FOLDER/.ai-vault/SKILL.md" && install -d -m 700 "$FOLDER/.ai-vault/references" \
-      && install -m 644 "$SK"/references/*.md "$FOLDER/.ai-vault/references/" \
-      && "$CHOWN" -R "$MUID:$MGID" "$FOLDER/.ai-vault/SKILL.md" "$FOLDER/.ai-vault/references"; } \
+  if [ -n "$SK" ] && aiv_dir_ok; then
+    { asm install -m 644 "$SK/SKILL.md" "$FOLDER/.ai-vault/SKILL.md" && asm install -d -m 700 "$FOLDER/.ai-vault/references" \
+      && asm install -m 644 "$SK"/references/*.md "$FOLDER/.ai-vault/references/"; } \
       && echo "OK    스킬 설치: $FOLDER/.ai-vault/SKILL.md" || echo "WARN  스킬 설치 실패(동기화는 정상)" >&2
   else echo "WARN  스킬 파일을 찾지 못해 설치하지 않음" >&2; fi
   reg setenabled "$ID" true || die "레지스트리 갱신 실패"
@@ -220,9 +239,22 @@ rotate-credentials)
   vcode() { printf 'user = "%s:%s"\n' "$CUSER" "$(cat "$1")" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 15 "$VAULT_COUCH_URL/$DB" 2>/dev/null; true; }
   secsum() { couch GET "/$DB/_security"; [ "$CODE" = 200 ] || return 1; printf '%s' "$BODY" | python3 -I -c 'import sys,json,hashlib;print(hashlib.sha256(json.dumps(json.load(sys.stdin),sort_keys=True).encode()).hexdigest())'; }
   docs_now() { couch GET "/$DB"; [ "$CODE" = 200 ] && printf '%s' "$BODY" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["doc_count"])'; }
-  sjget() { python3 -I - "$FOLDER/.ai-vault/status.json" "$1" <<'PY'
+  sjget() { python3 -I - "$FOLDER" "$1" <<'PY'
 import sys, json, datetime
-try: v = json.load(open(sys.argv[1])).get(sys.argv[2])
+import os, stat
+def load_status(folder):  # M8: 링크·FIFO·큰 파일 거절(디렉터리 fd 체인 + O_NOFOLLOW·O_NONBLOCK + 일반 파일 + 64KB)
+    N = os.O_RDONLY | os.O_NOFOLLOW; fds = [os.open(folder, N | os.O_DIRECTORY)]
+    try:
+        fds.append(os.open(".ai-vault", N | os.O_DIRECTORY, dir_fd=fds[0]))
+        fd = os.open("status.json", N | os.O_NONBLOCK, dir_fd=fds[1])
+    finally:
+        for x in fds: os.close(x)
+    with os.fdopen(fd, "rb") as h:
+        if not stat.S_ISREG(os.fstat(h.fileno()).st_mode): raise ValueError("not a regular file")
+        b = h.read(65537)
+    if len(b) > 65536: raise ValueError("too big")
+    return json.loads(b)
+try: v = load_status(sys.argv[1]).get(sys.argv[2])
 except Exception: v = None
 if sys.argv[2] == "last_sync_ok":
     v = int(datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()) if v else 0
@@ -416,7 +448,8 @@ conflicts)
   T=$(mktemp -d "$SDIR/conflicts.XXXXXX") || die "임시 디렉터리 생성 실패"
   trap 'rm -rf "$T"' EXIT
   mkdir "$T/cfg" "$T/db" "$T/v"; ( umask 077; cp "$RUN/cfg/s.json" "$T/cfg/s.json" )
-  cli() { docker run --rm --user "$(id -u):$(id -g)" --memory 512m --network "$NET" -v "$T/cfg:/cfg" -v "$T/db:/data" -v "$T/v:/vault" "$VAULT_CLI_IMAGE" --settings /cfg/s.json --vault /vault "$@"; }
+  "$CHOWN" -R "$MUID:$MGID" "$T/cfg" "$T/db" "$T/v" || die "임시 디렉터리 소유자 설정 실패"   # M9: 상위 $SDIR 는 root 전용
+  cli() { docker run --rm --user "$MUID:$MGID" --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 512m --network "$NET" -v "$T/cfg:/cfg" -v "$T/db:/data" -v "$T/v:/vault" "$VAULT_CLI_IMAGE" --settings /cfg/s.json --vault /vault "$@"; }
   cli sync >"$T/sync.out" 2>&1 || { echo "sync 오류(원문 비표시): $(safe_err "$T/sync.out")" >&2; die "별도 DB 폴더 sync 실패"; }
   cli ls >"$T/ls.out" 2>/dev/null
   n=0

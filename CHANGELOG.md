@@ -8,6 +8,42 @@
 
 ---
 
+## 1.17.0 — 2026-12-23 — 보안 점검(관리 API·웹 관리 화면 소켓, 컨테이너 pids 한도, 공급망 72시간 숙성) · 회원 SSH 관문(선택) · 회원별 한도 덮어쓰기 · Golden 1.4.2(문서 스킬 4종, Core 22→26)
+
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.1 → 1.4.2, 회원 컨테이너 재생성 필요). `update` 중 **caddy 가 한 번 재시작**(1~3초 끊김)하고 Kordoc 이미지를 다시 빌드합니다.
+
+### ➕ 추가
+- **회원별 한도 덮어쓰기**: `/opt/<접두어>/config/members/<ID>.quota`(한 줄에 `KEY=값`)로 회원마다 전역 한도를 달리 줍니다 — `APP_MAX_APPS`·`APP_DEFAULT_DAYS`·`APP_MAX_DAYS`(`app-sync`), `SITE_MAX_PROJECTS`(`site-sync`), `DB_CONNLIMIT`(`db-policy`·`member-db-setup`, 회원 DB role 의 CONNECTION LIMIT). 파일이 없거나 이름·값이 이상하면 전역 값을 씁니다.
+- **회원 SSH 관문(선택, 기본 꺼짐)**: `/etc/<접두어>/site.env` 에 `MEMBER_SSH_GATE=1` 을 적고 `update` 하면 sshd 회원 블록에 `AllowAgentForwarding no`·`AllowStreamLocalForwarding no`·`PermitUserRC no` 가 들어가고, 로그인 셸이 `/bin/bash` 인 회원(관리자 제외)과 새 회원의 로그인 셸이 `<접두어>-ssh-entry` 가 됩니다. 호스트의 `~/.bashrc`·`~/.ssh/rc` 가 ForceCommand 보다 먼저 도는 우회를 닫습니다. **꺼 두면(키 없음·0) sshd 설정 파일과 회원 셸은 1.16.0 과 바이트 단위로 같습니다.**
+  - **켜면 안 되는 것**: `ssh -A`(에이전트 전달), 유닉스 소켓 전달(`-L/-R <소켓 경로>`), `~/.ssh/rc`, 호스트 쪽 `~/.bashrc`·`~/.profile`. TCP 포트 전달(`-L/-R <포트>`)은 관문과 상관없이 원래 막혀 있습니다.
+  - **켜면 확인할 것**: `scp`·`sftp`·`ssh 회원@서버 '명령'` 은 지금처럼 개발환경 안에서 실행되도록 했고 진입점은 시험으로 확인했지만, 실제 sshd 에서는 확인하지 못했습니다 — 켠 뒤 회원 한 명으로 먼저 확인하세요. 되돌리기는 [운영](docs/OPERATIONS.md) 참고.
+- **Golden Core Skill 22 → 26**: anthropics/skills 의 `docx`·`pdf`·`pptx`·`xlsx`(Apache-2.0, 폴더마다 LICENSE.txt, 상류 원문 그대로 — 커밋 `c82f95b` 고정·내용 sha256 검사)와 쓰는 도구(poppler-utils·qpdf·pandoc, 파이썬 pypdf·pdfplumber·pdf2image·openpyxl·defusedxml, npm docx·pptxgenjs). 상류 tarball 은 저장소에 없고 빌드 전에 `fetch-upstream.sh` 가 받습니다. 이미지가 약 270MiB 커집니다(추정, 대부분 pandoc). 고지는 THIRD_PARTY.md.
+
+### 🔒 보안
+- **Caddy 관리 API**를 `127.0.0.1:2019`(같은 호스트 누구나) 대신 유닉스 소켓 `/run/caddy/admin.sock` 으로 옮겼습니다(caddy 드롭인 `<접두어>-admin-socket.conf`). 드롭인이 처음 생기거나 바뀔 때만 caddy 를 한 번 restart 합니다. **`localhost:2019` 를 쓰던 스크립트는 깨집니다** — `caddy reload --config /etc/caddy/Caddyfile --address unix//run/caddy/admin.sock`.
+- **Caddy 전역 `grace_period 3s`**: 무한 grace 로 restart 하면 caddy.service 의 `TimeoutStopSec`(5s)에 걸려 SIGKILL 되고 `OnFailure` 거짓 실패 알림이 났습니다(운영 서버 실측). 드롭인을 바꾸기 전에 한 번 reload 해 돌고 있는 caddy 도 새 grace 로 멈추게 했습니다.
+- **웹 관리 화면(선택 모듈 `admin`)**이 127.0.0.1 TCP 포트 대신 유닉스 소켓 `/run/<접두어>-admin-web/web.sock`(2750 웹계정:caddy)에서만 듣습니다 — 같은 호스트의 다른 계정이 `X-Admin-*` 헤더를 위조해 직접 붙을 길을 닫습니다. 새 설치·업데이트 모두 적용. **포트(`ADMIN_WEB_PORT`)로 직접 붙던 도구는 깨집니다.** doctor·setup-check 가 소켓을 봅니다.
+- **회원 컨테이너 `--pids-limit 4096`(기본 켬)**: 포크 폭탄이 호스트 PID 를 고갈시키지 않게(스레드 포함). `dev-container.env` 의 `DEV_PIDS_LIMIT` 로 조정, `0` 이면 한도 없음. 기존 회원은 컨테이너 재생성 때 적용. `SECCOMP_PROFILE=default`(도커 기본 seccomp)는 선택이고 기본은 `unconfined` 그대로입니다(bwrap·Codex·Claude 샌드박스).
+- **Golden 공급망**: uv 이미지 digest 고정(`UV_DIGEST`, `golden rc` 가 uv 판을 올릴 때 함께 바꿈), 전이 의존성까지 **게시 72시간이 지난 판만** 받습니다(npm `--before`·uv `--exclude-newer`, `DEPS_MIN_AGE_HOURS=72` 기본). 방금 나온 판으로 직접 빌드하려면 `site.env` 에 `DEPS_MIN_AGE_HOURS=0`(설치·`update`), RC 는 `sudo DEPS_MIN_AGE_HOURS=0 <접두어>-golden rc`.
+- **Kordoc `/v1/mcp/call` 상한**: 파일 파트 16개, 요청 합계 크기(기본 = 파일 하나 상한, `KORDOC_MCP_CALL_MAX_TOTAL_MB`), 동시 접수 4(`KORDOC_MCP_CALL_MAX_INFLIGHT`) — 넘으면 413/503. 경로 인자는 `@@ROOT@@/…` 만 받습니다. 이미지 태그 `kordoc:4.25.106-api1.15.0-20261223r1`.
+- Obsidian vault(선택 모듈 `obsidian`) 회원 링크 처리 수정(`vault-admin`), doctor·setup-check 점검 항목 추가.
+
+### ✨ 바뀐 것 — Golden 이미지 1.4.1 → 1.4.2
+- 위 문서 스킬 4종·공급망 규칙. 도구 핀(Claude Code·Codex·Paseo 등)은 1.4.1 과 같습니다. 회차 검사 `releases/1.4.2.checks`(1.4.1 항목 + 문서 스킬 4종·도구 확인).
+
+### ⚠ 호환 영향
+- Golden 1.4.2 새 이미지 빌드(수십 분)와 회원 컨테이너 재생성(`member-update-all`)이 필요합니다. 회원에게 «Agent 세션 다시 시작» 을 안내하세요.
+- caddy 1회 restart(1~3초 끊김), `localhost:2019`·웹 관리 화면 TCP 포트에 직접 붙던 도구는 깨짐(위 보안 절).
+- 72시간 숙성 때문에, 게시된 지 72시간이 안 된 판으로 핀을 올리면 Golden 빌드가 실패할 수 있습니다(`DEPS_MIN_AGE_HOURS=0` 으로 우회).
+- 회원 컨테이너의 프로세스·스레드가 4096개를 넘는 작업(큰 병렬 빌드 등)은 `fork` 실패가 날 수 있습니다(`DEV_PIDS_LIMIT` 로 올림).
+- 회원 SSH 관문은 기본 꺼짐이라 켜지 않으면 영향 없음.
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 전체 시험 `run-all` 통과 **102** / 실패 0 / 건너뜀 2(1.16.0: 97 — 새 시험 5개: `sec_1223_boundary_test.sh`(관문 켬·끔, pids 0, grace_period 포함 20)·`member_quota_test.py`·`golden_coredocs_test.sh`·`kordoc_mcp_call_guard_test.sh`·`vault_c1_link_test.sh`), `check-release.sh`(비밀 패턴·내부 식별자·두 접두어 렌더링) 통과. 문서 스킬 상류(커밋 `c82f95b`)의 폴더별 LICENSE.txt 가 Apache-2.0 이고 내용 sha256 이 Dockerfile 값과 같음을 확인.
+- ❌ **확인 못 한 것**: 새 설치·업데이트 VM 회귀(관문 켬/끔, 소켓 전환, caddy restart·grace) · 실제 sshd 에서 관문(`sshd -t`, `~/.bashrc` 우회가 닫히는지, scp·sftp·원격 명령) · **실제 Golden 1.4.2 이미지 빌드**(72시간 숙성·문서 스킬 포함)·selftest·canary · seccomp=default 에서 bwrap · 소켓 전환 뒤 실제 브라우저·Caddy 경유 동작 · Kordoc 이미지 실제 빌드(이 환경에 docker 없음).
+
+---
+
 ## 1.16.0 — 2026-12-20 — Kordoc 4.25.106 / API 1.15.0 · 관리형 MCP 0.6.0(공식 kordoc-mcp 와 같은 응답) · Golden 1.4.1 · Golden 자동 업데이트(선택 모듈) · 용어 통일
 
 > 1.15.1 은 따로 내지 않고 이 버전에 합쳤습니다(용어 통일·윤문·릴리스 절차 강화).

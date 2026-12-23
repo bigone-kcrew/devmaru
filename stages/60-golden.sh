@@ -32,7 +32,7 @@ LOG=/var/log/$PFX-golden-build.log; : > "$LOG"
 ( while sleep 60; do echo "  > 빌드 진행 중… 경과 ${SECONDS}초 — $(tail -n1 "$LOG" | cut -c1-90)"; done ) & TICK=$!
 trap 'kill $TICK 2>/dev/null' EXIT
 S=$SECONDS
-if DOCKER_BUILDKIT=1 docker build --progress=plain --build-arg "INSTALL_VOICE_MODELS=${GOLDEN_VOICE:-0}" --build-arg "INSTALL_OFFICE=${GOLDEN_OFFICE:-1}" -t "$IMG" "$D" >> "$LOG" 2>&1; then
+if DOCKER_BUILDKIT=1 docker build --progress=plain --build-arg "INSTALL_VOICE_MODELS=${GOLDEN_VOICE:-0}" --build-arg "INSTALL_OFFICE=${GOLDEN_OFFICE:-1}" ${DEPS_MIN_AGE_HOURS:+--build-arg "DEPS_MIN_AGE_HOURS=$DEPS_MIN_AGE_HOURS"} -t "$IMG" "$D" >> "$LOG" 2>&1; then
   echo "성공: Golden 이미지 $IMG ($((SECONDS-S))초, 로그 $LOG)"; move_pointer; domain_check
   echo "결과: 통과"
 else

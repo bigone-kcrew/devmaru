@@ -175,8 +175,11 @@ if has admin; then   # 웹 관리 화면: 웹은 127.0.0.1 에만 · 소켓·TOT
   AP=$(sed -n 's/^ADMIN_WEB_PORT=//p' "$SITE" | tr -d "'\"" | head -1); AP=${AP:-8433}; WU=$PFX-admin-web
   systemctl is-active --quiet $PFX-admin-helper && pass "웹 관리 도우미 동작" || fail "웹 관리 도우미 중지됨(journalctl -u $PFX-admin-helper)"
   systemctl is-active --quiet $WU && pass "웹 관리 화면 동작" || fail "웹 관리 화면 중지됨(journalctl -u $WU)"
-  l=$(ss -ltn 2>/dev/null | awk -v p=":$AP" '$4 ~ p"$" {print $4}')
-  if [ -z "$l" ]; then wrn "웹 관리 화면 포트 $AP 가 열려 있지 않습니다"; elif [ "$(printf '%s\n' "$l" | grep -vc '^127\.0\.0\.1:')" = 0 ]; then pass "웹 관리 화면은 127.0.0.1:$AP 에만 바인딩"; else fail "웹 관리 화면이 127.0.0.1 밖에서도 열려 있음($l)"; fi
+  l=$(ss -ltn 2>/dev/null | awk -v p=":$AP" '$4 ~ p"$" {print $4}')      # 1.17.0 부터 웹은 유닉스 소켓(M4) — TCP 포트가 열려 있으면 옛 유닛
+  wsd=/run/$PFX-admin-web
+  if [ -n "$l" ]; then wrn "웹 관리 화면이 아직 TCP $AP 에서 듣습니다(옛 유닛) — 같은 호스트의 다른 계정이 X-Admin-* 헤더를 위조할 수 있습니다. sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/$PFX/site.env --yes --only 50,54"
+  elif [ -S "$wsd/web.sock" ] && [ "$(stat -c '%a %U' "$wsd" 2>/dev/null)" = "2750 $WU" ]; then pass "웹 관리 화면은 유닉스 소켓에만($wsd 2750 $WU)"
+  else wrn "웹 관리 화면 소켓 $wsd/web.sock 이 없거나 폴더 권한이 2750 $WU 가 아닙니다"; fi
   sd=/run/$PFX-admin
   [ "$(stat -c '%a %U:%G' "$sd" 2>/dev/null)" = "750 root:$WU" ] && pass "소켓 폴더 $sd 권한(750 root:$WU)" || fail "소켓 폴더 $sd 권한이 750 root:$WU 가 아님"
   [ -S "$sd/helper.sock" ] && { [ "$(stat -c '%a %U:%G' "$sd/helper.sock")" = "660 root:$WU" ] && pass "소켓 권한(660 root:$WU)" || fail "소켓 권한이 660 root:$WU 가 아님"; } || wrn "소켓 $sd/helper.sock 이 없습니다"

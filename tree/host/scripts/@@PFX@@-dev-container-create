@@ -253,6 +253,11 @@ CAP_ARGS=()
 [[ "${DEV_CAP_DROP_NET_RAW:-0}" != 1 ]] || CAP_ARGS+=(--cap-drop NET_RAW)
 [[ -z "${DEV_PING_GROUP_RANGE:-}" ]] || CAP_ARGS+=(--sysctl "net.ipv4.ping_group_range=${DEV_PING_GROUP_RANGE}")
 
+# 보안 점검 2026-12-23(H2): 프로세스 수 한도(포크 폭탄이 호스트 PID 를 고갈시키지 않게, 스레드 포함) · SECCOMP_PROFILE=default 면 도커 기본 seccomp
+#   (기본 프로필은 비특권 user namespace — bwrap·Codex·Claude 샌드박스 — 를 막을 수 있어 기본값은 그대로 unconfined)
+SEC_ARGS=(); [[ "${DEV_PIDS_LIMIT:-4096}" == 0 ]] || SEC_ARGS+=(--pids-limit "${DEV_PIDS_LIMIT:-4096}")   # DEV_PIDS_LIMIT=0 이면 한도 없음(1.16.0 동작)
+[[ "$SECCOMP_PROFILE" == default ]] || SEC_ARGS+=(--security-opt "seccomp=${SECCOMP_PROFILE}")
+
 # Obsidian vault (선택 모듈 obsidian): 이 회원의 폴더 /srv/@@PFX@@/vaults/<회원> 이 있을 때만(@@PFX@@-member-vault-setup 이 만든다) ~/vault 로 마운트한다 — 그 폴더 하나만.
 # 모듈을 켜지 않았거나 이 회원이 쓰지 않으면 아무 일도 하지 않는다. 마운트 지점이 없으면 docker 가 root 소유로 만들어 버리므로 회원 소유 빈 0700 폴더로 먼저 만든다. 심링크는 거부한다.
 VAULT_BASE="${VAULT_BASE:-/srv/@@PFX@@/vaults}"
@@ -281,9 +286,9 @@ docker create -it \
   --memory-swap "${DEV_MEMORY_SWAP:-4g}" \
   --cpus "${DEV_CPU_LIMIT:-6}" \
   --network "$DEV_NETWORK" \
-  --security-opt "seccomp=${SECCOMP_PROFILE}" \
   --security-opt "apparmor=${APPARMOR_PROFILE}" \
   "${CAP_ARGS[@]}" \
+  "${SEC_ARGS[@]}" \
   --env-file "$CATALOG_ENV_FILE" \
   -e AI_USER="$USERNAME" \
   -e AI_UID="$USER_UID" \

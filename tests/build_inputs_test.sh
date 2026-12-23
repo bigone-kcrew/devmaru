@@ -42,7 +42,6 @@ import os, re, sys
 # 허용 목록: (규칙, tree 상대 파일, 항목) -> 사유. 항목은 R1=FROM 참조 · R6=RUN 한 줄 앞부분 · 나머지는 해당 문자열
 ALLOW = {
  ("R1", "golden/Dockerfile", "ubuntu:26.04"): "Golden 베이스는 태그 추종(보안 갱신을 받는다). 고정 방안은 1.13+ 후보(설계서 §8)",
- ("R1", "golden/Dockerfile", "ghcr.io/astral-sh/uv:${UV_VERSION}"): "uv 는 ARG UV_VERSION 정확한 버전으로 고정(digest 아님)",
  ("R1", "compose/kordoc/Dockerfile", "node:24.21.0-bookworm"): "정확한 버전 태그(digest 아님) — digest 고정은 1.13+ 후보",
  ("R1", "compose/markitdown/Dockerfile", "python:3.12-slim"): "마이너 태그 추종 — digest 고정은 1.13+ 후보",
  ("R1", "compose/crawl4ai/api/Dockerfile", "python:3.12-slim"): "마이너 태그 추종 — digest 고정은 1.13+ 후보",
@@ -76,7 +75,7 @@ def check(root):
                     m = re.match(r"FROM (?:--\S+ )?(\S+)(?: AS (\S+))?$", x, re.I)
                     if m:
                         first = False; ref = m.group(1)
-                        eff = args.get(ref[2:-1], ref) if re.fullmatch(r"\$\{\w+\}", ref) else ref
+                        eff = re.sub(r"\$\{(\w+)\}", lambda m: args.get(m.group(1), m.group(0)), ref)   # ${UV_VERSION}@${UV_DIGEST} 같은 조합도 펼친다(H3)
                         if not (re.search(r"@sha256:[0-9a-f]{64}$", eff) or ref in stages): bad("R1", rel, ref, "FROM 이 digest 로 고정되지 않았다")
                         if m.group(2): stages.add(m.group(2))
                         continue

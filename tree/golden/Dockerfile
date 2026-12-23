@@ -1,6 +1,8 @@
 ARG UV_VERSION=0.13.17
+# H3(2026-12-23): 태그는 바뀔 수 있어 digest 로 고정한다. UV_VERSION 을 올리면 golden-rc 가 같은 판의 digest 로 UV_DIGEST 도 바꾼다.
+ARG UV_DIGEST=sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9
 
-FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uvbin
+FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin
 
 # Paseo 로컬 음성 모델 — 멤버 홈(SSD) 3벌 대신 이미지 1벌 (2026-10-02).
 # 메인 단계와 캐시가 독립이라 CLI 버전이 바뀌어도 다시 받지 않는다.
@@ -181,17 +183,22 @@ RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="
 
 # uv
 COPY --from=uvbin /uv /uvx /usr/local/bin/
+ARG UV_VERSION
+RUN uv --version | grep -F "uv ${UV_VERSION}"   # digest 와 UV_VERSION 이 어긋나면 여기서 멈춘다
 
 # Shared Python runtime for Optional Catalog Skills.
 # The Optional Skills themselves are not bundled in the Golden Image.
 
+# H3: 최상위 판만이 아니라 전이 의존성도 «DEPS_MIN_AGE_HOURS 시간 전까지 게시된 판» 만 받는다(npm --before · uv --exclude-newer).
+#     72시간이 안 된 최상위 판을 급히 넣어야 하면 이 값을 0 으로 바꿔 빌드한다(그때는 숙성 보호 없음). 층 캐시는 그대로 쓰인다.
+ARG DEPS_MIN_AGE_HOURS=72
 ARG PYTHON_PPTX_VERSION=1.0.2
 ARG LXML_VERSION=6.2.1
 ARG PILLOW_VERSION=13.0.0
 ARG XLSXWRITER_VERSION=3.3.6
 ARG TYPING_EXTENSIONS_VERSION=4.16.0
 
-RUN uv pip install --system --break-system-packages --no-cache \
+RUN UV_EXCLUDE_NEWER="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" uv pip install --system --break-system-packages --no-cache \
     "python-pptx==${PYTHON_PPTX_VERSION}" \
     "lxml==${LXML_VERSION}" \
     "Pillow==${PILLOW_VERSION}" \
@@ -208,7 +215,7 @@ ARG PLAYWRIGHT_VERSION=1.66.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_GC=1
 
-RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
+RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npx -y playwright@${PLAYWRIGHT_VERSION} \
       install --with-deps chromium \
     && chmod -R a+rX /opt/ms-playwright \
     && rm -rf /root/.npm
@@ -220,17 +227,17 @@ RUN npx -y playwright@${PLAYWRIGHT_VERSION} \
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
 ARG CLAUDE_CODE_VERSION=2.1.351
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
 ARG CODEX_VERSION=0.178.0
-RUN npm install -g @openai/codex@${CODEX_VERSION} \
+RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
 ARG PASEO_VERSION=0.21.5
-RUN npm install -g @getpaseo/cli@${PASEO_VERSION} \
+RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
 
@@ -459,10 +466,29 @@ RUN test ! -e /usr/local/bin/agent-browser \
          /tmp/agent-browser-skill-data.tar.gz \
          /tmp/agent-browser-core.txt
 
+# coredocs(1.17.0): anthropics/skills 문서 4종(docx · pdf · pptx · xlsx) — Core Skill(사용자 결정 2026-12-23). 상류 원문 그대로(수정하지 않음 · Apache-2.0 · 폴더마다 LICENSE.txt).
+# 상류에 태그가 없어 커밋으로 고정하고, 풀린 파일 전체를 «경로 바이트 순 파일별 sha256 목록의 sha256» 한 값으로 확인한다(tar·gzip 판이 달라도 같은 값).
+# 쓰는 도구(poppler-utils · qpdf · pandoc · 파이썬 5종 · npm 2종)는 아래 «문서 스킬 의존성» 레이어에 있다. HWP/HWPX·한국 공문서·한국어 PDF 변환은 kordoc 이 우선(전역 지침).
+COPY upstream/anthropic-skills/anthropic-skills.tar.gz /tmp/anthropic-skills.tar.gz
+COPY upstream/anthropic-skills/@@PFX_UP@@-UPSTREAM.txt /opt/@@PFX@@/upstream/anthropic-skills/@@PFX_UP@@-UPSTREAM.txt
+
+ARG ANTHROPIC_SKILLS_COMMIT=c82f95bc9d46711013adb11f692bcd915f559ce0
+ARG ANTHROPIC_SKILLS_CONTENT_SHA256=d1eccfebd8ea917014dd9a76e48ca8b63aed8199259ae4c359bdf0c157dfe9fc
+RUN for skill in docx pdf pptx xlsx; do test ! -e "/opt/@@PFX@@/skills/${skill}" || exit 1; done \
+    && tar --no-same-owner -xzf /tmp/anthropic-skills.tar.gz --strip-components=1 -C /opt/@@PFX@@/skills \
+    && test "$(python3 -c 'import hashlib,os,sys; r=sys.argv[1]; m=sorted((os.path.relpath(os.path.join(d,f),r).encode(),hashlib.sha256(open(os.path.join(d,f),"rb").read()).hexdigest()) for s in sys.argv[2:] for d,_,fs in os.walk(os.path.join(r,s)) for f in fs); print(hashlib.sha256(b"".join(h.encode()+b"  "+p+b"\n" for p,h in m)).hexdigest())' /opt/@@PFX@@/skills docx pdf pptx xlsx)" = "${ANTHROPIC_SKILLS_CONTENT_SHA256}" \
+    && for skill in docx pdf pptx xlsx; do \
+        grep -Fx "name: ${skill}" "/opt/@@PFX@@/skills/${skill}/SKILL.md" >/dev/null || exit 1; \
+        grep -F "Apache License" "/opt/@@PFX@@/skills/${skill}/LICENSE.txt" >/dev/null || exit 1; \
+    done \
+    && grep -Fx "commit=${ANTHROPIC_SKILLS_COMMIT}" /opt/@@PFX@@/upstream/anthropic-skills/@@PFX_UP@@-UPSTREAM.txt >/dev/null \
+    && grep -Fx "content_sha256=${ANTHROPIC_SKILLS_CONTENT_SHA256}" /opt/@@PFX@@/upstream/anthropic-skills/@@PFX_UP@@-UPSTREAM.txt >/dev/null \
+    && rm -f /tmp/anthropic-skills.tar.gz
+
 # Core Skill 총량 검증 — 모든 번들 추출이 끝난 뒤에만 유효하다.
 # 번들 하나가 조용히 빠지는 것을 여기서 잡는다.
-RUN test "$(ls -1 /opt/@@PFX@@/skills | wc -l)" = "22" \
-    || { echo "ERROR: Core Skill 수가 22가 아니다: $(ls -1 /opt/@@PFX@@/skills | tr '\n' ' ')" >&2; exit 1; }
+RUN test "$(ls -1 /opt/@@PFX@@/skills | wc -l)" = "26" \
+    || { echo "ERROR: Core Skill 수가 26이 아니다: $(ls -1 /opt/@@PFX@@/skills | tr '\n' ' ')" >&2; exit 1; }
 
 
 # @@BRAND@@ pinned native plugins
@@ -623,6 +649,43 @@ RUN if [ "${INSTALL_OFFICE}" = 1 ]; then \
     && h="$(mktemp -d)" && HOME="$h" soffice --headless --version | grep -E '^LibreOffice [0-9]+\.[0-9]+' && rm -rf "$h" \
     && fc-list :lang=ko family | grep -E 'Noto Sans CJK KR|Nanum' >/dev/null; \
     fi
+# coredocs(1.17.0): 문서 스킬(docx · pdf · pptx · xlsx) 의존성 — 사무 문서 도구 뒤(이 레이어가 바뀌어도 LibreOffice 레이어는 그대로).
+# apt 는 LibreOffice 와 같은 규칙(Ubuntu 26.04 저장소 최신 · ARG 핀 없음 · 실제 판은 빌드 로그·회차 검사 출력). libpoppler 는 이미 있다.
+# 크기(2026-12-23 Packages 계산 · --no-install-recommends): poppler-utils · qpdf · libqpdf30 · pandoc · pandoc-data · liblua5.4-0 ≈ 202 MiB(대부분 pandoc).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils qpdf pandoc \
+    && rm -rf /var/lib/apt/lists/* \
+    && for c in pdftoppm pdftotext pdfimages pdfinfo qpdf pandoc; do command -v "$c" >/dev/null || exit 1; done \
+    && qpdf --version >/dev/null && pandoc --version >/dev/null
+
+# 파이썬 5종 — «Shared Python runtime» 과 같은 규칙(ARG = 판 · 같은 RUN 에서 설치 판 = ARG). 이미 고정한 Pillow · lxml 이 따라 바뀌지 않았는지도 본다(pdfplumber 는 Pillow>=13 요구).
+# 전이 의존성(pdfminer.six · pypdfium2 · cryptography · cffi · charset-normalizer · et-xmlfile)은 고정하지 않는다(다른 PyPI 핀과 같다).
+ARG PYPDF_VERSION=7.4.2
+ARG PDFPLUMBER_VERSION=0.11.11
+ARG PDF2IMAGE_VERSION=1.17.1
+ARG OPENPYXL_VERSION=3.1.5
+ARG DEFUSEDXML_VERSION=0.7.1
+RUN UV_EXCLUDE_NEWER="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" uv pip install --system --break-system-packages --no-cache \
+    "pypdf==${PYPDF_VERSION}" \
+    "pdfplumber==${PDFPLUMBER_VERSION}" \
+    "pdf2image==${PDF2IMAGE_VERSION}" \
+    "openpyxl==${OPENPYXL_VERSION}" \
+    "defusedxml==${DEFUSEDXML_VERSION}" \
+    && python3 -c 'import os,importlib.metadata as md,pypdf,pdfplumber,pdf2image,openpyxl,defusedxml,PIL,lxml; v=md.version; e=os.environ; assert v("pypdf")==e["PYPDF_VERSION"]; assert v("pdfplumber")==e["PDFPLUMBER_VERSION"]; assert v("pdf2image")==e["PDF2IMAGE_VERSION"]; assert v("openpyxl")==e["OPENPYXL_VERSION"]; assert v("defusedxml")==e["DEFUSEDXML_VERSION"]; assert PIL.__version__==e["PILLOW_VERSION"]; assert lxml.__version__==e["LXML_VERSION"]; print("DOC_SKILLS_PYTHON=PASS")'
+
+# npm 전역 2종 — Claude Code 등과 같은 규칙(ARG = 판 · npm 캐시는 같은 RUN 에서 지움). 설치 스크립트는 막는다(두 꾸러미 모두 없음 — 2026-12-23 확인).
+# 스킬 예제는 require('docx') · require('pptxgenjs') 를 쓴다. Node 는 전역 node_modules 를 찾지 않으므로(NODE_PATH 없음) Node 가 늘 찾는
+# /usr/lib/node 에 두 꾸러미 링크만 둔다 — 환경 변수에 기대지 않는다(Paseo 데몬 등이 환경을 비워도 동작). ESM import 는 이 경로를 보지 않는다.
+ARG DOCX_VERSION=9.18.0
+ARG PPTXGENJS_VERSION=4.0.1
+RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g --ignore-scripts docx@${DOCX_VERSION} pptxgenjs@${PPTXGENJS_VERSION} \
+    && rm -rf /root/.npm \
+    && install -d -m 0755 /usr/lib/node \
+    && ln -s ../node_modules/docx /usr/lib/node/docx \
+    && ln -s ../node_modules/pptxgenjs /usr/lib/node/pptxgenjs \
+    && test "$(jq -r .version /usr/lib/node_modules/docx/package.json)" = "${DOCX_VERSION}" \
+    && test "$(jq -r .version /usr/lib/node_modules/pptxgenjs/package.json)" = "${PPTXGENJS_VERSION}" \
+    && cd /tmp && node -e 'require("docx"); require("pptxgenjs"); console.log("DOC_SKILLS_NODE=PASS")'
 # 어떤 RUN 에서도 쓰지 않는 출처 commit 핀 — @@PFX@@-golden-check 가 읽으므로 지우지 않는다(AUDIT B6).
 # 값이 바뀌어도 아래 레이어만 다시 만들어지게 맨 끝에 둔다.
 ARG EFFECTIVE_HTML_COMMIT=5ce160a3e76dc1c0f9301f8a1903704ec607636a

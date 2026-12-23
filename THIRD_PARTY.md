@@ -26,6 +26,7 @@
 | [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (스킬 7종) | 커밋 `eceaaca` | MIT | 대조 필요 |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | v0.45.0 · sha256 | Apache-2.0 | 대조 필요 |
 | [superpowers](https://github.com/obra/superpowers) (플러그인) | v7.1.0 · 커밋 `522986d` | MIT | 대조 필요 |
+| [anthropics/skills](https://github.com/anthropics/skills) (스킬 4종 docx·pdf·pptx·xlsx, 원문 그대로) | 커밋 `c82f95b` · 내용 sha256 | Apache-2.0(폴더마다 LICENSE.txt) | 대조함(2026-12-23) |
 
 ---
 

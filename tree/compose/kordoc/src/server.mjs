@@ -3409,9 +3409,23 @@ const OFFICIAL_MCP_TOOLS = new Set([
   "extract_tables", "extract_profile", "generate_document", "build_agency_pack", "writing_guide", "agency_pack_info",
   "lint_document", "convert_to_hwpx"
 ]);
-const MCP_CALL_MAX_FILES = 64;
+// 보안 1223(M11): 파일 파트 16개·요청 합계 상한(기본 = 파일 하나 상한)·동시 접수 상한(버퍼링 중 + 슬롯 대기 + 실행 중). 넘으면 413 / 503.
+const MCP_CALL_MAX_FILES = 16;
+const MCP_CALL_MAX_TOTAL_MB = Number(process.env.KORDOC_MCP_CALL_MAX_TOTAL_MB || MAX_FILE_MB);
+const MCP_CALL_MAX_INFLIGHT = Math.max(1, Number(process.env.KORDOC_MCP_CALL_MAX_INFLIGHT || 4));
+let mcpCallInflight = 0;
 const ROOT_TOKEN = "@@ROOT@@/";
 const REL_OK = /^(in|out)\/\d{1,3}(\/[^/\\\0]+)?$/;
+// 보안 1223(M12): 경로 인자(…_path·…_paths·…_dir·…_file, 뒤에 _a·_b 허용)는 "@@ROOT@@/…" 또는 "" 만 받는다.
+//   절대 경로·상대 경로·".."·NUL 을 공식 kordoc 의 KORDOC_ROOT 검사에만 맡기지 않는다(심층 방어). file_name 같은 이름 틀은 해당 없음.
+const PATH_KEY = /(_path|_paths|_dir|_file)(_[ab])?$/;
+function checkPathArgs(value, key = "") {
+  if (Array.isArray(value)) { for (const v of value) checkPathArgs(v, key); return; }
+  if (value && typeof value === "object") { for (const [k, v] of Object.entries(value)) checkPathArgs(v, k); return; }
+  if (PATH_KEY.test(key) && typeof value === "string" && value !== "" && !value.startsWith(ROOT_TOKEN)) {
+    throw badRequest(`${key}: server paths are not accepted (use ${ROOT_TOKEN}in|out/<n>/…)`);
+  }
+}
 
 function rootArgs(value, root) {
   if (typeof value === "string" && value.startsWith(ROOT_TOKEN)) {
@@ -3445,18 +3459,44 @@ app.post(
         + "file parts named in/<n>/<name>. Returns {isError,content,files,root} exactly as the official tool answered."
     )
   },
-  async (request) => {
+  async (request, reply) => {
+    if (mcpCallInflight >= MCP_CALL_MAX_INFLIGHT) {
+      reply.header("retry-after", "10");
+      const e = new Error(`busy: ${MCP_CALL_MAX_INFLIGHT} /v1/mcp/call requests in progress`);
+      e.statusCode = 503;
+      throw e;
+    }
+    mcpCallInflight += 1;
+    try {
     const files = [];
     const fields = {};
+    const maxTotal = MCP_CALL_MAX_TOTAL_MB * 1024 * 1024;
+    let total = 0;
     for await (const part of request.parts({ limits: { files: MCP_CALL_MAX_FILES } })) {
-      if (part.type === "file") files.push({ name: part.fieldname, buffer: await part.toBuffer() });
-      else fields[part.fieldname] = part.value;
+      if (part.type !== "file") { fields[part.fieldname] = part.value; continue; }
+      const chunks = [];
+      for await (const c of part.file) {
+        total += c.length;
+        if (total > maxTotal) {
+          const e = new Error(`upload exceeds ${MCP_CALL_MAX_TOTAL_MB}MB in total`);
+          e.statusCode = 413;
+          throw e;
+        }
+        chunks.push(c);
+      }
+      if (part.file.truncated) {
+        const e = new Error(`file exceeds ${MAX_FILE_MB}MB: ${part.fieldname}`);
+        e.statusCode = 413;
+        throw e;
+      }
+      files.push({ name: part.fieldname, buffer: Buffer.concat(chunks) });
     }
     const tool = String(fields.tool || "");
     if (!OFFICIAL_MCP_TOOLS.has(tool)) throw badRequest(`unknown tool: ${tool}`);
     const args = jsonValue(fields.args, null);
     if (!args || typeof args !== "object" || Array.isArray(args)) throw badRequest("args must be a JSON object");
-    return withSlot(() =>
+    checkPathArgs(args);
+    return await withSlot(() =>
       withTempWorkspace(async (root) => {
         await mkdir(join(root, "in"));
         await mkdir(join(root, "out"));
@@ -3488,6 +3528,9 @@ app.post(
         return { isError: !!result?.isError, content: result?.content ?? [], files: out, root };
       })
     );
+    } finally {
+      mcpCallInflight -= 1;
+    }
   }
 );
 

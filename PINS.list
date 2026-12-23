@@ -21,6 +21,14 @@ golden/PONYTAIL|tree/golden/Dockerfile|^ARG PONYTAIL_VERSION=(\S+)
 golden/ARCHIFY|tree/golden/Dockerfile|^ARG ARCHIFY_VERSION=(\S+)
 golden/AGENT_BROWSER|tree/golden/Dockerfile|^ARG AGENT_BROWSER_VERSION=(\S+)
 golden/SUPERPOWERS|tree/golden/Dockerfile|^ARG SUPERPOWERS_VERSION=(\S+)
+golden/ANTHROPIC_SKILLS|tree/golden/Dockerfile|^ARG ANTHROPIC_SKILLS_COMMIT=(\S+)
+golden/PYPDF|tree/golden/Dockerfile|^ARG PYPDF_VERSION=(\S+)
+golden/PDFPLUMBER|tree/golden/Dockerfile|^ARG PDFPLUMBER_VERSION=(\S+)
+golden/PDF2IMAGE|tree/golden/Dockerfile|^ARG PDF2IMAGE_VERSION=(\S+)
+golden/OPENPYXL|tree/golden/Dockerfile|^ARG OPENPYXL_VERSION=(\S+)
+golden/DEFUSEDXML|tree/golden/Dockerfile|^ARG DEFUSEDXML_VERSION=(\S+)
+golden/DOCX|tree/golden/Dockerfile|^ARG DOCX_VERSION=(\S+)
+golden/PPTXGENJS|tree/golden/Dockerfile|^ARG PPTXGENJS_VERSION=(\S+)
 golden/ubuntu-base|tree/golden/Dockerfile|^FROM (ubuntu:\S+)$
 golden/release|tree/golden/GOLDEN_VERSION|^(\S+)$
 # --- 서비스 이미지·태그(tree/compose, tree/images) ---

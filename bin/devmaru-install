@@ -328,7 +328,7 @@ def site_extra_lines(site, known):
 
 def write_site(v, site):
     os.makedirs(os.path.dirname(site), exist_ok=True)
-    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS + VAULT_KEYS + CHANNEL_KEYS
+    keys = [q[0] for q in QUESTIONS] + ["GID", "MODULES", "N8N_WORKFLOWS", "WORKSPACE_OTHERS", "SHARED_DEFAULT", "TLS_MODE", "GOLDEN_VOICE", "GOLDEN_OFFICE", "SMB_TRANSPORTS", "AGENT_EXPIRES", "NETISO", "MEMBER_SSH_GATE"] + MAIL_KEYS + ONBOARD_KEYS + ADMIN_KEYS + VAULT_KEYS + CHANNEL_KEYS
     extra = site_extra_lines(site, set(keys))   # 쓰기 전에 읽는다(open(..., "w") 가 비우기 전에)
     with open(site, "w") as f:
         f.write(f"# {v['BRAND']} 설치 설정 — devmaru-install 이 만들었다. 비밀은 여기 없다.\n")

@@ -47,7 +47,7 @@ AUTO = {
     "pnpm":         ["PNPM_VERSION"],
     "Playwright":   ["PLAYWRIGHT_VERSION"],
     "Bun":          ["BUN_VERSION"],
-    "uv":           ["UV_VERSION"],
+    "uv":           ["UV_VERSION", "UV_DIGEST"],
     "Antigravity":  ["ANTIGRAVITY_VERSION", "ANTIGRAVITY_URL", "ANTIGRAVITY_SHA256"],
     # 1.13.0: PyPI 4종 — Dockerfile 의 uv pip install "X==${ARG}" 한 줄 + 같은 RUN 의 assert(설치 버전 = ARG). 해시·commit·바이너리 검증이 없다
     "python-pptx":  ["PYTHON_PPTX_VERSION"],
@@ -158,6 +158,22 @@ def run_check():
     if not out:
         die("@@PFX@@-golden-check --json 이 아무것도 출력하지 않았습니다")
     return json.loads(out)["upstream"]
+
+
+def ghcr_digest(repo, tag):
+    """H3: ghcr.io 익명 토큰으로 매니페스트 목록 digest(HEAD)를 받는다. sha256:<64 hex> 가 아니면 중단."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):
+        die("uv 판 형식이 아니다: %r" % tag)
+    with urllib.request.urlopen("https://ghcr.io/token?scope=repository:%s:pull" % repo, timeout=30) as r:
+        tok = json.load(r)["token"]
+    req = urllib.request.Request("https://ghcr.io/v2/%s/manifests/%s" % (repo, tag), method="HEAD", headers={
+        "Authorization": "Bearer " + tok,
+        "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        d = r.headers.get("Docker-Content-Digest", "")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", d):
+        die("uv %s 이미지 digest 를 받지 못했다: %r" % (tag, d))
+    return d
 
 
 def sha256_of(url):
@@ -288,6 +304,11 @@ def main():
             text = set_arg(text, "ANTIGRAVITY_VERSION", new)
             text = set_arg(text, "ANTIGRAVITY_URL", url)
             text = set_arg(text, "ANTIGRAVITY_SHA256", digest)
+        elif nm == "uv":   # H3: uv 이미지 digest 고정 — 같은 판의 digest 를 함께 바꾼다
+            digest = ghcr_digest("astral-sh/uv", new)
+            print("\n  uv %s 이미지 digest %s" % (new, digest))
+            text = set_arg(text, "UV_VERSION", new)
+            text = set_arg(text, "UV_DIGEST", digest)
         else:
             for a in AUTO[nm]:
                 text = set_arg(text, a, new)
@@ -306,7 +327,9 @@ def main():
             die("업스트림 재료 내려받기 실패", 2)
     with open(log, "w") as fh:
         # --progress=plain: 단계 로그가 파일에 남아야 진행률을 읽을 수 있다
-        bp = subprocess.Popen(["docker", "build", "--progress=plain", "--build-arg", "INSTALL_VOICE_MODELS=" + os.environ.get("GOLDEN_VOICE", "0"), "-t", rc, "."],
+        bp = subprocess.Popen(["docker", "build", "--progress=plain", "--build-arg", "INSTALL_VOICE_MODELS=" + os.environ.get("GOLDEN_VOICE", "0")]
+                              + (["--build-arg", "DEPS_MIN_AGE_HOURS=" + os.environ["DEPS_MIN_AGE_HOURS"]] if os.environ.get("DEPS_MIN_AGE_HOURS") else [])   # 1.17.0: 공급망 숙성 시간(기본 72 = Dockerfile ARG, 0 이면 끔)
+                              + ["-t", rc, "."],
                               cwd=DEV, stdout=fh, stderr=subprocess.STDOUT, text=True)
         last = None
         while bp.poll() is None:

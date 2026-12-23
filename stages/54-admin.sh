@@ -38,9 +38,6 @@ for f in /usr/local/sbin/$PFX-admin-helper /usr/local/sbin/$PFX-admin-web /usr/l
 done
 for p in "$PORT" "$LPORT"; do case "$p" in ''|*[!0-9]*) echo "경고: ADMIN_WEB_PORT·ADMIN_LOCAL_PORT 는 숫자여야 합니다($p) — admin 을 켜지 못했습니다"; echo "결과: 통과"; exit 0;; esac
   { [ "$p" -ge 1024 ] && [ "$p" -le 65535 ]; } || { echo "경고: 포트는 1024~65535 입니다($p) — admin 을 켜지 못했습니다"; echo "결과: 통과"; exit 0; }; done
-if { ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT " ; } && ! systemctl is-active --quiet "$WS.service"; then
-  echo "경고: 127.0.0.1:$PORT 를 다른 프로그램이 쓰고 있습니다 — site.env 의 ADMIN_WEB_PORT 를 바꾸고 'sudo python3 /opt/devmaru-kit/bin/devmaru-install --config /etc/$PFX/site.env --yes --only 50,54' 로 다시 실행하세요"; echo "결과: 통과"; exit 0
-fi
 # 도우미는 libpam 을 ctypes 로 부른다 — 없으면 로그인이 전부 실패하므로 여기서 멈춘다
 { python3 -I -c 'import ctypes.util,sys; sys.exit(0 if ctypes.util.find_library("pam") else 1)' 2>/dev/null || ldconfig -p 2>/dev/null | grep -q 'libpam\.so\.0'; } \
   || { echo "실패: libpam 을 찾을 수 없습니다(패키지 libpam0t64 · 10 단계 확인)"; exit 1; }
@@ -54,7 +51,10 @@ WUID=$(id -u "$WU")
 # 소켓 폴더: root 소유·웹 계정 그룹만 접근. 재부팅 뒤에도 서비스보다 먼저 생기도록 tmpfiles 에도 둔다
 install -d -o root -g "$WU" -m 0750 "$RUNDIR"
 install -d -m 0755 /etc/tmpfiles.d
-printf 'd %s 0750 root %s -\n' "$RUNDIR" "$WU" > "$TMPF"; chmod 0644 "$TMPF"
+# 웹 소켓 폴더(보안 M4, 1.17.0): 웹은 TCP 대신 유닉스 소켓에서 듣는다. 2750 웹계정:caddy — setgid 라 소켓 그룹이 caddy, 회원·다른 계정은 폴더에 못 들어간다
+WSG=caddy; getent group caddy >/dev/null 2>&1 || WSG=$WU; WSD=/run/$PFX-admin-web; WSOCK=$WSD/web.sock
+printf 'd %s 0750 root %s -\nd %s 2750 %s %s -\n' "$RUNDIR" "$WU" "$WSD" "$WU" "$WSG" > "$TMPF"; chmod 0644 "$TMPF"
+install -d -o "$WU" -g "$WSG" -m 2750 "$WSD"
 # 감사 로그: root 0640, 그룹 adm(도우미가 시작 때 같은 값으로 맞춘다). 폴더가 이미 있으면 권한을 건드리지 않는다
 [ -d "$LOGD" ] || install -d -o root -g adm -m 0750 "$LOGD"
 [ -e "$LOGD/admin-audit.log" ] || { : > "$LOGD/admin-audit.log"; chown root:adm "$LOGD/admin-audit.log"; chmod 0640 "$LOGD/admin-audit.log"; }
@@ -103,7 +103,7 @@ WantedBy=multi-user.target
 UNIT
 write_unit "$WS" <<UNIT
 [Unit]
-Description=$BRAND 웹 관리 화면(127.0.0.1 전용 · 비특권 계정, 공개는 Caddy)
+Description=$BRAND 웹 관리 화면(유닉스 소켓 전용 · 비특권 계정, 공개는 Caddy)
 After=network.target $HU.service
 Wants=$HU.service
 
@@ -111,7 +111,8 @@ Wants=$HU.service
 Type=simple
 User=$WU
 Group=$WU
-ExecStart=/usr/bin/python3 -I /usr/local/sbin/$PFX-admin-web --port $PORT $HOSTS
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/$PFX-admin-web --unix $WSOCK $HOSTS
+ReadWritePaths=$WSD
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -195,8 +196,8 @@ for u in "$HU" "$WS"; do
   if [ "$changed" = 1 ] || [ "$code_changed" = 1 ] || ! systemctl is-active --quiet "$u.service"; then systemctl restart "$u.service"; fi
 done
 if systemctl is-active --quiet "$HU.service" && systemctl is-active --quiet "$WS.service"; then mkdir -p "$(dirname "$CODE_STAMP")" && printf '%s\n' "$code_now" > "$CODE_STAMP"; fi
-for i in 1 2 3 4 5 6 7 8; do ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT " && break; sleep 1; done
-if systemctl is-active --quiet "$HU.service" && systemctl is-active --quiet "$WS.service" && ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT "; then echo "성공: 도우미·웹 서비스 동작(웹 127.0.0.1:$PORT)"
+for i in 1 2 3 4 5 6 7 8; do [ -S "$WSOCK" ] && break; sleep 1; done
+if systemctl is-active --quiet "$HU.service" && systemctl is-active --quiet "$WS.service" && [ -S "$WSOCK" ]; then echo "성공: 도우미·웹 서비스 동작(웹 소켓 $WSOCK)"
 else echo "경고: 도우미 또는 웹 서비스가 올라오지 않았습니다 — journalctl -u $HU -u $WS"; fi
 if [ -s "$SECD/admin-totp" ]; then echo "성공: TOTP 등록됨"; else echo "안내: TOTP 가 아직 등록되지 않았습니다 — sudo $PFX-admin-setup totp-enroll (그때까지 웹 로그인 화면은 «등록 필요» 만 표시합니다)"; fi
 grep -q '^# >>> admin-web$' "$C/Caddyfile" 2>/dev/null && echo "성공: Caddy 에 admin 블록 연결(https://${ADMIN_HOST:-admin.$DOMAIN}/ · SSH 터널 https://localhost:$LPORT/${LAN:+ · 사설 https://$LAN/})" \

@@ -170,9 +170,8 @@ def main(argv):
         else: it("admin", "admin_units", "warn", "웹 관리 도우미 또는 화면 서비스가 중지됨", "", f"sudo {PFX}-admin-setup status")
         if exists(f"{SECRETS}/admin-totp"): it("admin", "admin_totp", "ok", "TOTP 등록됨", "파일 존재(내용은 열지 않음)")
         else: it("admin", "admin_totp", "todo", "TOTP 를 아직 등록하지 않음", "등록하기 전에는 웹 로그인이 안 됩니다", f"sudo {PFX}-admin-setup totp-enroll")
-        pt = site.get("ADMIN_WEB_PORT", "8433")
-        if pt.isdigit():   # 관리 화면은 허용된 Host 만 받는다(아니면 421) — 실제 주소의 Host 헤더로 확인하고 2xx·3xx(로그인 화면 이동)만 정상으로 본다
-            ah = f"{site.get('ADMIN_LABEL', 'admin')}.{dom}"; c = http(f"http://127.0.0.1:{pt}/", "-H", f"Host: {ah}")
+        if True:   # 관리 화면은 허용된 Host 만 받는다(아니면 421) — 실제 주소의 Host 헤더로 확인하고 2xx·3xx(로그인 화면 이동)만 정상으로 본다. 1.17.0 부터 웹은 유닉스 소켓(M4)
+            ah = f"{site.get('ADMIN_LABEL', 'admin')}.{dom}"; c = http("http://localhost/", "--unix-socket", f"/run/{PFX}-admin-web/web.sock", "-H", f"Host: {ah}")
             if 200 <= c < 400: it("admin", "admin_up", "ok", "웹 관리 화면 응답", f"HTTP {c}")
             else: it("admin", "admin_up", "warn", "웹 관리 화면이 정상 응답하지 않음", "응답 없음" if c == 0 else f"HTTP {c}", f"sudo {PFX}-admin-setup status")
     if os.path.exists(f"{SBIN}/{PFX}-onboard-deliver"):

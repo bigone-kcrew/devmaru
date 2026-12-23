@@ -19,7 +19,7 @@ MAX_RESULT = 1 << 20                  # 외부 도구 출력 상한
 IDLE_SECS, ABS_SECS, MAX_SESSIONS = 30 * 60, 8 * 3600, 3      # 설계서 §B.3
 STEPUP_TTL, STEPUP_MAX_FAILS = 120, 3
 IP_LIMIT, IP_WINDOW, IP_LOCK = 5, 900, 900                    # §B.4 (IP 축: 15분 5회 → 15분 차단) — 설계서는 5회, 창·잠금 시간은 설계서 값
-ACCT_LIMIT, ACCT_WINDOW, ACCT_LOCK = 20, 3600, 1800           # §B.4 (계정 축: 1시간 20회 → 30분 잠금)
+ACCT_FREE, ACCT_WINDOW, ACCT_MAX = 10, 3600, 300              # 계정 축(M5): 1시간 창 10회까지 지연 없음 → 실패마다 2배 지연(1·2·4…초, 상한 5분). 30분 고정 잠금은 DoS 가 됐다
 JOB_LOG_MAX, JOB_SECRET_MAX = 64 * 1024, 4096     # job 진행 로그(메모리) 상한 / fd 3 비밀 상한
 JOB_SECRET_TTL, JOB_KEEP, JOB_KEEP_SECS, JOB_TIMEOUT = 600, 20, 3600, 1200   # 비밀 10분 · 끝난 job 20개·1시간 · 실행 20분 제한
 MLIST_TTL = 60                        # member.list 캐시(초) — 도구 파일이 바뀌거나 회원 등록이 끝나면 즉시 버린다
@@ -230,6 +230,25 @@ class Limiter:
         if len(e["f"]) >= self.limit: e["until"], e["f"] = now + self.lock, []; return True
         return False
 
+class Backoff:
+    """계정 축(M5): 고정 잠금 대신 지수 지연. 창 안 실패 ACCT_FREE 회까지는 지연 없음, 그 뒤 마지막 실패로부터 2^(초과 수)초(상한 ACCT_MAX).
+    지연 구간에서는 진행 중 시도를 하나만 허용한다(동시에 쏴서 지연을 건너뛰지 못하게)."""
+    def __init__(self): self.f, self.n = [], 0
+    def admit(self, now):
+        """0 이면 통과(진행 중 +1). 아니면 기다릴 초."""
+        self.f = [t for t in self.f if now - t < ACCT_WINDOW]
+        if len(self.f) + self.n >= ACCT_FREE:
+            if self.n: return 1
+            wait = self.f[-1] + min(2 ** (len(self.f) - ACCT_FREE), ACCT_MAX) - now
+            if wait > 0: return int(wait) + 1
+        self.n += 1; return 0
+    def release(self): self.n -= 1
+    def done(self, now, ok):
+        """결과 반영. 지연 구간에 막 들어갔으면 True(감사 lockout 한 번)."""
+        self.n = max(0, self.n - 1)
+        if ok: self.f = []; return False
+        self.f.append(now); return len(self.f) == ACCT_FREE
+
 # ── 도구 출력 파서(순수 함수 — 시험이 고정 사본으로 직접 부른다). 알 수 없는 줄은 버리지 않고 unparsed 에 담는다 ──
 def parse_site_status(text, clean):
     """site-caddy status 출력 → {members:[{id,port,state(match|mismatch|nostate),state_port}], shared:on|off|None, ai_import:bool|None, unparsed:[줄]}."""
@@ -293,7 +312,7 @@ class Core:
         self.heavy = threading.Lock()
         self.sessions = {}                     # sha256(sid) → 세션
         self.ip_lim = Limiter(IP_LIMIT, IP_WINDOW, IP_LOCK, True)
-        self.acct_lim = Limiter(ACCT_LIMIT, ACCT_WINDOW, ACCT_LOCK, False)
+        self.acct_lim = Backoff()
         self.budget = [0, 0]                   # [분 번호, 이번 분 기록 수]
         self.ops = dict(OPS)
         self.mlock, self.mcache, self.lccache, self.lclock = threading.Lock(), None, None, threading.Lock()       # member.list 캐시: (도구 파일 지문, 만료 mono 시각, 정리된 데이터)
@@ -441,8 +460,8 @@ class Core:
         except FileNotFoundError: raise OpError("totp_not_enrolled")
         with self.lock:
             wait = self.ip_lim.admit(ip, now)
-            if not wait:
-                wait = self.acct_lim.admit("account", now)
+            if not wait and ctx["via"] != "local":      # via=local(소켓 직접·SSH 터널)은 계정 축을 건너뛴다 — 웹이 잠겨도 관리자가 들어올 길(M5)
+                wait = self.acct_lim.admit(now)
                 if wait: self.ip_lim.release(ip)
         if wait:
             raise OpError("blocked", retry_after=wait)      # PAM 을 부르지 않는다
@@ -463,7 +482,7 @@ class Core:
             raise OpError("internal_error")
         finally:
             with self.lock:
-                l1 = self.ip_lim.done(ip, now, ok); l2 = self.acct_lim.done("account", now, ok)
+                l1 = self.ip_lim.done(ip, now, ok); l2 = ctx["via"] != "local" and self.acct_lim.done(now, ok)
             if l1: self.audit(dict(base, event="lockout", reason="ip"))
             if l2: self.audit(dict(base, event="lockout", reason="account"))
         if not ok:

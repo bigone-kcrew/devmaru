@@ -199,6 +199,10 @@ Golden 은 회원 컨테이너가 쓰는 개발환경 이미지입니다. **새 
 - `DEV_CAP_DROP_NET_RAW`(`/opt/<접두어>/config/dev-container.env`): 1 이면 회원 컨테이너·canary 를 `--cap-drop NET_RAW` 로 만듭니다(재생성 때 적용) — 컨테이너 root 를 얻어도 AF_PACKET 으로 ARP 를 속이지 못하게 하는 한 겹입니다. **1.9.1 부터 신규 설치는 1(제거)**, 키가 없는 기존 서버는 0(제거 안 함)으로 보고, `update` 는 이 파일을 다시 쓰지 않으므로 기존 서버의 동작은 바뀌지 않습니다(1.9.0 신규 설치는 `0` 이 적혀 있음).
   - 기존 서버에서 켜려면: 먼저 `update` 와 `member-update-all` 로 회원 컨테이너를 **Golden 1.3.1 이상**으로 만든 뒤 `DEV_CAP_DROP_NET_RAW=1` 을 적고 `member-update-all` 로 다시 만듭니다. Golden 1.3.0 이하는 `/usr/bin/ping` 에 파일 capability(`cap_net_raw=ep`)가 있어 NET_RAW 를 빼면 회원 ping 이 실행되지 않습니다(1.3.1 은 이를 빼고 비특권 ICMP 소켓 — 컨테이너 `net.ipv4.ping_group_range`, Docker 기본 `0 2147483647` — 으로 ping 합니다). `golden canary` 는 NET_RAW 설정과 같은 조건으로 돌고, ping 이 안 되면 FAIL 입니다.
   - 되돌리기: 값을 0 으로 바꾸거나 줄을 지우고 `member-update-all`.
+- `DEV_PIDS_LIMIT`(같은 파일, 1.17.0): 회원 컨테이너의 프로세스·스레드 수 한도(`--pids-limit`). **키가 없으면 4096**(기존 서버도 다음 재생성부터 적용), `0` 이면 한도 없음(1.16.0 동작). 큰 병렬 빌드가 `fork: Resource temporarily unavailable` 로 실패하면 값을 올리고 `member-update-all`. `SECCOMP_PROFILE=default` 로 도커 기본 seccomp 를 쓸 수 있지만, 비특권 user namespace(bwrap·Codex·Claude 샌드박스)를 막을 수 있어 기본은 `unconfined` 그대로입니다.
+- **회원 SSH 관문**(`/etc/<접두어>/site.env` 의 `MEMBER_SSH_GATE=1`, 1.17.0, 기본 꺼짐): 켜고 `update` 하면 (1) sshd 회원 블록에 `AllowAgentForwarding no`·`AllowStreamLocalForwarding no`·`PermitUserRC no` 가 들어가고 (2) 로그인 셸이 `/bin/bash` 인 회원(관리자 제외)과 이후 새 회원의 로그인 셸이 `<접두어>-ssh-entry` 로 바뀝니다 — 호스트의 `~/.bashrc`·`~/.ssh/rc` 가 ForceCommand 보다 먼저 도는 우회를 닫습니다. 꺼 두면(키 없음·0) sshd 설정·회원 셸은 1.16.0 과 같습니다.
+  - 켜면 달라지는 것: `ssh -A`(에이전트 전달)·유닉스 소켓 전달(`-L/-R <소켓 경로>`)·`~/.ssh/rc`·호스트 쪽 `~/.bashrc`·`~/.profile` 이 더는 동작하지 않습니다. TCP 포트 전달(`-L/-R <포트>`, 원격 편집기 터널)은 관문과 상관없이 원래 막혀 있습니다(`AllowTcpForwarding no`). `scp`·`sftp`·`ssh 회원@서버 '명령'` 은 지금처럼 개발환경 안에서 실행되도록 했지만 **VM 에서 확인하지 못했습니다** — 켠 뒤 회원 한 명으로 먼저 `ssh`·`scp`·`sftp` 를 확인하세요. 관리자의 `su - <회원>` 은 bash 로 넘어갑니다.
+  - 되돌리기: `MEMBER_SSH_GATE=0` 으로 바꾸고 `update`(sshd 는 원래대로). 바뀐 회원 셸은 그대로 두며(관문 없이도 같은 경로로 동작), 원래대로 하려면 회원마다 `sudo usermod -s /bin/bash <회원>`.
 
 ### 루트 서비스(PostgreSQL · n8n · SFTPGo · Kordoc …) 업데이트
 

@@ -167,10 +167,15 @@ r = login(ip="10.2.0.1"); chk("④ IP 차단(맞는 인증 정보도 거부, ret
 chk("④ 차단 중 PAM 호출 0회", pam_calls() == n0 + 5)
 chk("④ 다른 IP 는 영향 없음", login(ip="10.2.0.2").get("ok"))
 SA = os.path.join(TMP, "ha.sock"); ha = start(sock=SA); n1 = pam_calls()
-for i in range(20): req("login", None, {"user": "admin1", "password": BADPW, "code": "000000"}, ip="10.3.0.%d" % (i + 1), sock=SA)
-r = req("login", None, {"user": "admin1", "password": PW, "code": code()}, ip="10.9.9.9", sock=SA)
-chk("④ 계정 축 잠금(20회 실패 뒤 새 IP 도 거부)", err(r) == "blocked")
-chk("④ 계정 잠금 중 PAM 호출 없음", pam_calls() == n1 + 20); stop(ha)
+ra = None      # 계정 축(M5 지수 지연): 공개 경로로 실패를 쌓다가 «남은 지연 2초 이상» 차단이 나오면 멈춘다(실제 시계라 1초 지연은 경계가 흔들림)
+for i in range(40):
+    ra = req("login", None, {"user": "admin1", "password": BADPW, "code": "000000"}, ip="10.3.0.%d" % (i + 1), via="public", sock=SA)
+    if err(ra) == "blocked" and ra.get("retry_after", 0) >= 2: break
+n2 = pam_calls(); r = req("login", None, {"user": "admin1", "password": PW, "code": code()}, ip="10.9.9.9", via="public", sock=SA)
+chk("④ 계정 축 지연(실패 10회 넘으면 새 IP 의 맞는 인증 정보도 지연 동안 거부)", err(ra) == "blocked" and err(r) == "blocked" and n2 - n1 >= 10)
+chk("④ 계정 지연 중 PAM 호출 없음", pam_calls() == n2)
+reset_step(); r = req("login", None, {"user": "admin1", "password": PW, "code": code()}, ip="10.9.9.8", via="local", sock=SA)
+chk("④ via=local(SSH 터널·소켓 직접)은 계정 축 지연을 건너뜀(M5 — 웹이 잠겨도 관리자가 들어올 길)", r.get("ok") is True); stop(ha)
 
 # ⑩⑪ 비밀 0건·감사 형식 (뒤쪽에서 종합) — 아래 ⑦~⑨ 먼저
 h2 = start(["--max-conn", "3", "--deadline", "1.5"], sock=os.path.join(TMP, "h2.sock")); S2 = os.path.join(TMP, "h2.sock")
@@ -317,7 +322,7 @@ def rq(core, op, sid=None, args=None, ip="10.0.0.5", via="local"):
     if args is not None: o["args"] = args
     return core.handle(o)
 core = mk(); write_totp()
-def lg(core, ip="10.0.0.5", pw=PW, c=None, step=0): return rq(core, "login", args={"user": "admin1", "password": pw, "code": c or C.totp_code(SECRET, T[0] + 30 * step)}, ip=ip)
+def lg(core, ip="10.0.0.5", pw=PW, c=None, step=0, via="local"): return rq(core, "login", args={"user": "admin1", "password": pw, "code": c or C.totp_code(SECRET, T[0] + 30 * step)}, ip=ip, via=via)
 # ③ 세션 만료
 r = lg(core); s_ = r["result"]["sid"]
 T[0] += 29 * 60; chk("③ 유휴 29분이면 유효(그리고 시계 갱신)", rq(core, "session.check", s_)["ok"])
@@ -343,10 +348,22 @@ chk("④ 5회 실패 뒤 차단·PAM 5회", err(lg(core, ip="10.5.0.1")) == "blo
 T[0] += 899; chk("④ 899초 뒤에도 차단", err(lg(core, ip="10.5.0.1", step=1)) == "blocked")
 T[0] += 3; chk("④ 15분 지나면 해제", lg(core, ip="10.5.0.1", step=1).get("ok"))
 core = mk(); calls.clear(); T[0] += 4000
-for i in range(20): lg(core, ip="10.6.%d.1" % i, pw=BADPW)
-chk("④ 계정 20회 실패 → 잠금", err(lg(core, ip="10.6.99.1")) == "blocked" and len(calls) == 20)
-T[0] += 1799; chk("④ 계정 잠금 29분 59초 뒤에도 잠김", err(lg(core, ip="10.6.99.1")) == "blocked")
-T[0] += 3; chk("④ 30분 지나면 해제", lg(core, ip="10.6.99.1").get("ok"))
+for i in range(10): lg(core, ip="10.6.%d.1" % i, pw=BADPW, via="public")
+chk("④ 계정(M5): 실패 10회까지는 지연 없이 PAM 10회", len(calls) == 10)
+r = lg(core, ip="10.6.99.1", via="public"); chk("④ 계정(M5): 10회 넘으면 지연(맞는 인증 정보도 거부·retry_after 2 = 남은 1초+1·PAM 안 부름)", err(r) == "blocked" and r.get("retry_after") == 2 and len(calls) == 10)
+T[0] += 2; chk("④ 계정(M5): 지연(1초)이 지나면 통과·성공하면 계정 축 초기화", lg(core, ip="10.6.99.1", via="public", step=1).get("ok") and core.acct_lim.f == [])
+core = mk(); calls.clear(); T[0] += 4000; waits = []
+for i in range(24):
+    r = lg(core, ip="10.7.%d.1" % i, pw=BADPW, via="public")
+    if err(r) == "blocked": waits.append(r["retry_after"]); T[0] += r["retry_after"]; r = lg(core, ip="10.7.%d.1" % i, pw=BADPW, via="public")
+    chk_ok = err(r) == "auth_failed"
+chk("④ 계정(M5): 지연은 2배씩 늘고 상한 300초(30분 고정 잠금 없음)", waits[:9] == [2, 3, 5, 9, 17, 33, 65, 129, 257] and max(waits) == 301 and chk_ok)
+r = lg(core, ip="10.7.99.1", via="public"); chk("④ 계정(M5): 상한 지연 중 맞는 인증 정보도 거부", err(r) == "blocked" and r["retry_after"] == 301)
+T[0] += 299; chk("④ 계정(M5): 299초 뒤에도 지연", err(lg(core, ip="10.7.99.1", via="public")) == "blocked")
+T[0] += 2; chk("④ 계정(M5): 5분 지나면 맞는 인증 정보로 들어옴(DoS 상한)", lg(core, ip="10.7.99.1", via="public", step=1).get("ok"))
+core = mk(); calls.clear(); T[0] += 4000
+for i in range(12): lg(core, ip="10.8.%d.1" % i, pw=BADPW, via="public")
+chk("④ 계정(M5): 지연 중에도 via=local 은 계정 축을 건너뜀(IP 축은 그대로)", lg(core, ip="10.8.99.1", via="local").get("ok"))
 # 동시 시도가 한도를 넘지 못함
 core = mk(); calls.clear(); T[0] += 4000; res = []
 core.pam = lambda u, p, s: (calls.append(u), time.sleep(0.3), False)[2]

@@ -2,7 +2,7 @@
 # @@PFX@@-admin-web — 웹 관리 화면(T4 뼈대). 파이썬 표준 라이브러리만, 127.0.0.1 에서만 듣고 비특권 계정으로 돈다. 공개는 Caddy 가 한다.
 # 구조(설계서 §A.1 B안): 인증·세션·step-up 은 root 도우미(@@PFX@@-admin-helper)가 판단한다. 이 프로그램은 화면과 중계만 하고,
 # 세션이 유효한지 스스로 판단하지 않는다(쿠키 값을 도우미에 보내 그 답을 따른다). 비밀번호·코드·세션 ID 는 로그·오류 화면에 남기지 않는다.
-import argparse, hashlib, hmac, html, ipaddress, json, os, re, secrets, socket, sys, threading, time
+import argparse, hashlib, hmac, html, ipaddress, json, os, re, secrets, socket, stat, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -1334,9 +1334,9 @@ class H(BaseHTTPRequestHandler):
 
     # 직접 연결 상대가 127.0.0.1(Caddy)일 때만 전용 헤더를 믿는다. 아니면 헤더는 무시하고 연결 상대 주소를 쓴다. X-Forwarded-* 는 읽지 않는다.
     def who(self):
-        peer = self.client_address[0]
-        if peer != "127.0.0.1": return peer, "local"
-        ip, via = peer, "local"
+        peer = self.client_address[0]      # 유닉스 소켓 연결은 Server.get_request 가 ("unix", 0) 으로 표시한다(M4)
+        if peer not in ("127.0.0.1", "unix"): return peer, "local"
+        ip, via = "127.0.0.1", "local"
         try:
             v = ipaddress.ip_address(self.headers.get("X-Admin-Client-IP", "").strip())
             if "%" not in str(v): ip = str(v)
@@ -2262,16 +2262,31 @@ class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         log(f"연결 처리 오류 {type(sys.exc_info()[1]).__name__}")   # 기본 구현은 트레이스백을 찍는다
 
+class UnixServer(Server):
+    """M4: 유닉스 소켓에서 듣는다. 폴더(2750 웹계정:caddy)가 접근 문이고 소켓은 0660(폴더 setgid 로 그룹 caddy)."""
+    address_family = socket.AF_UNIX
+    def server_bind(self):
+        p = self.server_address
+        try:
+            if not stat.S_ISSOCK(os.lstat(p).st_mode): sys.exit(f"{p} 가 소켓이 아닙니다 — 지우지 않고 멈춥니다")
+            os.unlink(p)      # 지난 실행이 남긴 소켓
+        except FileNotFoundError: pass
+        self.socket.bind(p); os.chmod(p, 0o660)
+        self.server_name, self.server_port = "localhost", 0
+    def get_request(self):
+        c, _ = self.socket.accept(); return c, ("unix", 0)
+
 def main():
     ap = argparse.ArgumentParser(prog="@@PFX@@-admin-web")
     ap.add_argument("--port", type=int, default=8433)
+    ap.add_argument("--unix", help="TCP 대신 이 유닉스 소켓에서 듣는다(운영 기본, M4)")
     ap.add_argument("--socket", default=CFG["socket"])
     ap.add_argument("--allow-host", action="append", required=True, help="허용할 Host 값(포트 포함 그대로). 여러 번 지정")
     ap.add_argument("--deadline", type=float, default=CFG["deadline"], help="요청 하나를 받는 데 허용하는 총 시간(초)")
     a = ap.parse_args()
     CFG.update(socket=a.socket, hosts=tuple(h.strip().lower() for h in a.allow_host if h.strip()), deadline=a.deadline)
-    srv = Server(("127.0.0.1", a.port), H)
-    log(f"@@PFX@@-admin-web 시작 127.0.0.1:{srv.server_address[1]}")
+    srv = UnixServer(a.unix, H) if a.unix else Server(("127.0.0.1", a.port), H)
+    log(f"@@PFX@@-admin-web 시작 {a.unix}" if a.unix else f"@@PFX@@-admin-web 시작 127.0.0.1:{srv.server_address[1]}")
     srv.serve_forever()
 
 if __name__ == "__main__":

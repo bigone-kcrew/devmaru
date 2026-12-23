@@ -68,4 +68,13 @@ git clone -q --depth 1 --branch v7.1.0 https://github.com/obra/superpowers plugi
 git -C plugins/superpowers/current remote remove origin
 rec plugins/superpowers superpowers https://github.com/obra/superpowers v7.1.0 $SP MIT
 ok "superpowers"
+say "anthropics/skills 문서 4종 docx·pdf·pptx·xlsx (Apache-2.0, 원문 그대로 — 커밋 고정, 내용 해시는 Dockerfile 과 같다)"
+AS=c82f95bc9d46711013adb11f692bcd915f559ce0; ASC=d1eccfebd8ea917014dd9a76e48ca8b63aed8199259ae4c359bdf0c157dfe9fc
+gh_tar anthropics/skills $AS "$T/as.tgz"
+mkdir -p "$T/as" upstream/anthropic-skills
+tar -xzf "$T/as.tgz" -C "$T/as" --strip-components=1
+[ "$(python3 -I -c 'import hashlib,os,sys; r=sys.argv[1]; m=sorted((os.path.relpath(os.path.join(d,f),r).encode(),hashlib.sha256(open(os.path.join(d,f),"rb").read()).hexdigest()) for s in sys.argv[2:] for d,_,fs in os.walk(os.path.join(r,s)) for f in fs); print(hashlib.sha256(b"".join(h.encode()+b"  "+p+b"\n" for p,h in m)).hexdigest())' "$T/as/skills" docx pdf pptx xlsx)" = "$ASC" ] || die "anthropics/skills 내용 해시 불일치"
+tar -czf upstream/anthropic-skills/anthropic-skills.tar.gz -C "$T/as" skills/docx skills/pdf skills/pptx skills/xlsx
+rec upstream/anthropic-skills anthropic-skills https://github.com/anthropics/skills main $AS Apache-2.0 "commit_date=2026-12-04" "included=docx pdf pptx xlsx" "content_sha256=$ASC" "modified=no"
+ok "anthropic-skills"
 echo "결과: 통과"

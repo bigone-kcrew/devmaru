@@ -48,6 +48,8 @@ chown caddy:caddy /var/log/caddy 2>/dev/null || true
 T=$(mktemp)
 LC=""; [ "${TLS_MODE:-acme}" = internal ] && LC=$'\tlocal_certs\n'
 # 전역: 헤더 읽기 10초 제한(slowloris — read_body 는 큰 업로드를 끊으므로 두지 않는다) · 기본(오류) 로그에서도 /start/ 뒤 경로(1회 열람 링크 토큰)를 지운다
+# 1.17.0: grace_period 3s — 무한 grace 면 restart 때 caddy.service TimeoutStopSec(5s)에 걸려 SIGKILL → OnFailure 거짓 알림(실측). 3s 로 그 안에 끝낸다
+LC+=$'\tgrace_period 3s\n'
 LC+=$'\tservers {\n\t\ttimeouts {\n\t\t\tread_header 10s\n\t\t}\n\t}\n\tlog {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\tfields {\n\t\t\t\trequest>uri regexp "(?i)(/+start/)[^?]*|\\?.*" "$1"\n\t\t\t}\n\t\t}\n\t}\n'
 { printf '{\n\temail %s\n%s}\n\n' "$ADMIN_EMAIL" "$LC"; cat "$O/caddy/Caddyfile.tmpl"
   has files && cat "$O/caddy/modules/files.caddy"; has obsidian && cat "$O/caddy/modules/vault.caddy"; has cockpit && cat "$O/caddy/modules/cockpit.caddy"
@@ -65,7 +67,17 @@ if caddy validate --config "$C/Caddyfile" >/dev/null 2>&1; then echo "성공: ca
 else caddy validate --config "$C/Caddyfile" 2>&1 | tail -5; echo "실패: Caddyfile 검증 실패"; exit 1; fi
 # root 로 validate 하면 로그 파일이 root 소유로 생긴다 — caddy 가 못 연다
 chown -R caddy:caddy /var/log/caddy
-systemctl enable caddy >/dev/null 2>&1; systemctl reload-or-restart caddy
+# 보안 점검 2026-12-23(H1): Caddy 관리 API 를 127.0.0.1:2019(같은 호스트 누구나) 대신 유닉스 소켓(/run/caddy/admin.sock, caddy 소유 0200)으로.
+#   CADDY_ADMIN 은 서버와 «systemctl reload caddy»(ExecReload) 둘 다에 적용된다. 드롭인이 새로 생기거나 바뀌면 reload 가 아니라 restart(1~3초 끊김) 1회.
+ADROP=/etc/systemd/system/caddy.service.d/$PFX-admin-socket.conf
+ANEW=$(printf '%s\n' "# $PFX — Caddy 관리 API 유닉스 소켓(보안 점검 H1). 손으로 reload: caddy reload --config $C/Caddyfile --address unix//run/caddy/admin.sock" '[Service]' 'Environment=CADDY_ADMIN=unix//run/caddy/admin.sock' 'RuntimeDirectory=caddy' 'RuntimeDirectoryMode=0750')
+CRESTART=0
+if [ "$(cat "$ADROP" 2>/dev/null)" != "$ANEW" ]; then
+  # 먼저 옛 관리 주소로 reload 해 돌고 있는 caddy 가 grace_period 3s 를 받게 한다 — 아니면 아래 restart 가 옛 무한 grace 로 TimeoutStopSec 를 넘겨 SIGKILL(거짓 실패 알림)
+  systemctl is-active --quiet caddy && systemctl reload caddy >/dev/null 2>&1 || true
+  install -d -m 0755 /etc/systemd/system/caddy.service.d; printf '%s\n' "$ANEW" > "$ADROP.new" && chmod 0644 "$ADROP.new" && mv "$ADROP.new" "$ADROP"; systemctl daemon-reload; CRESTART=1
+fi
+systemctl enable caddy >/dev/null 2>&1; if [ $CRESTART = 1 ]; then systemctl restart caddy; else systemctl reload-or-restart caddy; fi
 sleep 2; systemctl is-active --quiet caddy && echo "성공: caddy 동작 중" || { echo "실패: caddy 가 시작되지 않음(journalctl -u caddy)"; exit 1; }
 SB=/usr/local/sbin
 # >>> domain-resync (1.9.3)

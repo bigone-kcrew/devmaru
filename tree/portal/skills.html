@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>@@BRAND@@ Skills</title>
-<meta name="description" content="@@BRAND@@ 기본 제공 Core Skill 22개와, 필요할 때 설치하는 Catalog Skill을 확인합니다.">
+<meta name="description" content="@@BRAND@@ 기본 제공 Core Skill 26개와, 필요할 때 설치하는 Catalog Skill을 확인합니다.">
 <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="@@BRAND@@">
 <meta property="og:title" content="@@BRAND@@ Skills Hub">
-<meta property="og:description" content="기본 제공 Core Skill 22개와 선택 설치용 Catalog Skill을 한곳에서 확인합니다.">
+<meta property="og:description" content="기본 제공 Core Skill 26개와 선택 설치용 Catalog Skill을 한곳에서 확인합니다.">
 <meta property="og:url" content="https://@@PORTAL_HOST@@/skills/">
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23171717'/%3E%3Ccircle%20cx='16'%20cy='16'%20r='3.6'%20fill='%23ffffff'/%3E%3Ccircle%20cx='16'%20cy='6.5'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='7.4'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Ccircle%20cx='24.6'%20cy='22'%20r='2.4'%20fill='%23ffffff'/%3E%3Cpath%20d='M16%2012.4V8.9M13.4%2018.1l-4%202.4M18.6%2018.1l4%202.4'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -1480,7 +1480,7 @@ footer a { color: var(--accent); }
   font-size: var(--text-xs);
 }
 
-/* Core 22종을 한 덩어리로 보이면 무엇이 무엇인지 안 읽힌다. 레지스트리의 group
+/* Core 26종을 한 덩어리로 보이면 무엇이 무엇인지 안 읽힌다. 레지스트리의 group
    으로 나누고, 각 묶음 머리에 개수를 붙여 훑어보기 쉽게 한다. */
 .sprite { display: none; }
 
@@ -1515,7 +1515,7 @@ footer a { color: var(--accent); }
 }
 
 /* 묶음 칩. Catalog 의 검색은 client-side 라 Core 에 쓸 수 없다. Core 는 정적이므로
-   앵커가 맞고, 22개를 위에서 한눈에 세어 보게 한다. */
+   앵커가 맞고, 26개를 위에서 한눈에 세어 보게 한다. */
 .s-jump {
   display: flex;
   flex-wrap: wrap;
@@ -1882,7 +1882,7 @@ footer a { color: var(--accent); }
   </p>
 
   <ul class="summary" aria-label="Skill 구성 요약">
-    <li><a href="#core"><b>22</b><span class="summary-name">Core Skills</span><span class="summary-sub">기본 제공</span></a></li>
+    <li><a href="#core"><b>26</b><span class="summary-name">Core Skills</span><span class="summary-sub">기본 제공</span></a></li>
     <li><a href="#superpowers"><b>15</b><span class="summary-name">Superpowers</span><span class="summary-sub">워크플로</span></a></li>
     <li><a href="#catalog"><b>25</b><span class="summary-name">Catalog</span><span class="summary-sub">선택 설치</span></a></li>
   </ul>
@@ -1892,7 +1892,7 @@ footer a { color: var(--accent); }
 
 <section class="s-section" id="core" aria-labelledby="core-h">
   <div class="s-head-row">
-    <h2 id="core-h">Core Skills&nbsp;· 22</h2>
+    <h2 id="core-h">Core Skills&nbsp;· 26</h2>
     <p class="s-note">설치 없이 바로 사용&nbsp;· Claude&nbsp;· Codex&nbsp;· Antigravity 공용&nbsp;· @@BRAND@@ 중앙 관리</p>
     <p class="s-note">
       중앙 원본 <code>/opt/@@PFX@@/skills</code>&#8288;에서 <strong>Claude</strong>,
@@ -1909,7 +1909,7 @@ footer a { color: var(--accent); }
     <p class="s-note">
       아이디어 정리, 계획 수립&#8288;·실행, 디버깅, 테스트&#8288;·검증, 코드 리뷰, 병렬 작업,
       git worktree, Skill 작성까지 다루는 워크플로우 Skill 세트입니다.
-      Plugin으로 기본 제공되며 Core 22개와는 별개입니다.
+      Plugin으로 기본 제공되며 Core 26개와는 별개입니다.
     </p>
   </div>
   <ul class="s-grid">
@@ -1980,7 +1980,7 @@ footer a { color: var(--accent); }
   <div class="s-head-row">
     <h2 id="catalog-h">Catalog Skills&nbsp;· 선택 설치</h2>
     <p class="s-note">
-      모두 Optional Catalog Skill입니다. 기본 제공 Core 22개에 포함되지 않으며,
+      모두 Optional Catalog Skill입니다. 기본 제공 Core 26개에 포함되지 않으며,
       필요할 때 골라서 설치합니다. <code>@@PFX@@-skill install &lt;name&gt;</code>
     </p>
     <p class="s-note">

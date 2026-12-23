@@ -43,9 +43,18 @@ cp_tree host/systemd /etc/systemd/system; cp_tree host/libexec /usr/local/libexe
 # 회원 SSH 진입: 로그인 훅(자동으로 개발환경 입장) · sudoers(member-shell 한 명령만) · sshd 드롭인(회원 그룹만 비밀번호 로그인)
 [ -d "$R/host/profile.d" ] && install -m 0644 "$R"/host/profile.d/* /etc/profile.d/
 for f in "$R"/host/sudoers/*; do [ -f "$f" ] || continue; d=/etc/sudoers.d/$(basename "$f"); install -m 0440 "$f" "$d"; visudo -cf "$d" >/dev/null || { rm -f "$d"; echo "실패: sudoers 검증 실패 — $d"; exit 1; }; done
-for f in "$R"/host/sshd/*; do [ -f "$f" ] || continue; d=/etc/ssh/sshd_config.d/$(basename "$f"); install -m 0644 "$f" "$d"; install -d -m 0755 /run/sshd; sshd -t || { rm -f "$d"; echo "실패: sshd 설정 검증 실패 — $d 를 되돌렸습니다"; exit 1; }; done
+# 회원 SSH 관문(1.17.0, 선택 — site.env MEMBER_SSH_GATE=1): 꺼져 있으면 sshd 조각의 «# >>> MEMBER_SSH_GATE» 구간을 지워 1.16.0 과 같은 파일을 둔다
+SSHG='/# >>> MEMBER_SSH_GATE/,/# <<< MEMBER_SSH_GATE/d'; [ "${MEMBER_SSH_GATE:-0}" = 1 ] && SSHG=''
+for f in "$R"/host/sshd/*; do [ -f "$f" ] || continue; d=/etc/ssh/sshd_config.d/$(basename "$f"); _t=$(mktemp); sed "$SSHG" "$f" > "$_t"; install -m 0644 "$_t" "$d"; rm -f "$_t"; install -d -m 0755 /run/sshd; sshd -t || { rm -f "$d"; echo "실패: sshd 설정 검증 실패 — $d 를 되돌렸습니다"; exit 1; }; done
 systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || echo "경고: ssh 서비스를 켜지 못했습니다 — 회원이 SSH 로 접속할 수 없을 수 있습니다(systemctl status ssh)"
 systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
+# 회원 SSH 관문(MEMBER_SSH_GATE=1 일 때만): 회원(관리자·root 제외) 로그인 셸 = SSH 진입점 — bash 면 ~/.bashrc 로 ForceCommand 를 우회한다. /bin/bash 인 회원만 바꾼다(nologin 등은 그대로).
+# 관문을 다시 끄면 셸은 그대로 둔다(ssh-entry 셸은 관문 없이도 같은 경로로 동작) — 되돌리려면 usermod -s /bin/bash <회원>
+ENTRY="$O/scripts/$PFX-ssh-entry"
+if [ "${MEMBER_SSH_GATE:-0}" = 1 ] && [ -x "$ENTRY" ]; then for _m in $(getent group "$PFX" | cut -d: -f4 | tr ',' ' '); do
+  [ "$_m" = "$ADMIN_USER" ] || [ "$_m" = root ] && continue
+  if [ "$(getent passwd "$_m" | cut -d: -f7)" = /bin/bash ]; then usermod -s "$ENTRY" "$_m" && echo "성공: 회원 $_m 로그인 셸 → $PFX-ssh-entry" || echo "경고: 회원 $_m 로그인 셸을 바꾸지 못했습니다"; fi
+done; fi
 # SSH 비밀번호 변경 → 파일 서비스(SFTPGo)·Samba 비밀번호 동기화(PAM)
 if [ -d "$R/host/pam" ]; then install -m 0644 "$R"/host/pam/* /usr/share/pam-configs/; pam-auth-update --package >/dev/null 2>&1 || echo "경고: pam-auth-update 실패 — 비밀번호 동기화가 꺼져 있을 수 있음"; fi
 cp_tree golden "$O/images/dev"; rm -rf "$O"/images/dev/skills/memory-{save,forget,status}   # 1.2.0: 제거된 memory 스킬(rsync 는 지우지 않으므로 옛 설치에 남은 것을 치운다)

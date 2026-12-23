@@ -2,7 +2,7 @@
 """admin-web 시험(T4). 실행: python3 -I kit/tests/admin_web_test.py  (표준 라이브러리만, /tmp 아래만 쓴다)
 가짜 도우미(유닛 소켓)를 띄우고 웹을 실제 프로세스로 실행해 HTTP 를 날 소켓으로 보낸다."""
 import sys; sys.dont_write_bytecode = True
-import json, os, re, secrets, shutil, socket, socketserver, subprocess, tempfile, threading, time
+import json, os, re, secrets, shutil, socket, socketserver, stat, subprocess, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 SRC = os.path.join(ROOT, "kit/tree/host/sbin/@@PFX@@-admin-web")
@@ -184,6 +184,36 @@ try:
 except OSError: w = "skip"
 if w != "skip": chk("직접 연결 상대가 127.0.0.1 이 아니면 헤더 무시(덮어씀)", w == ("127.0.0.2", "local"))
 else: print("건너뜀: 127.0.0.2 로 바인딩 불가")
+
+# ── M4(1.17.0): --unix 유닉스 소켓 모드 — 소켓 연결만 X-Admin-* 를 믿고, TCP 리스너는 없다 ──
+UP = os.path.join(TMP, "wsd", "web.sock"); os.makedirs(os.path.dirname(UP), mode=0o750)
+def ustart():
+    p = subprocess.Popen([sys.executable, "-I", WEB, "--unix", UP, "--socket", SOCK, "--allow-host", HOST, "--deadline", "2"], stdout=OUT, stderr=ERR, stdin=subprocess.DEVNULL)
+    for _ in range(600):      # 최대 30초(병렬 시험 부하에서도 기동을 기다린다)
+        if os.path.exists(UP) and stat.S_ISSOCK(os.lstat(UP).st_mode):
+            try: (lambda c: (c.connect(UP), c.close()))(socket.socket(socket.AF_UNIX)); break
+            except OSError: pass
+        if p.poll() is not None: break
+        time.sleep(0.05)
+    return p
+def uwho(hd):
+    n = len(CALLS); c = socket.socket(socket.AF_UNIX); c.settimeout(8); c.connect(UP)
+    c.sendall(("GET /members HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in dict({"Host": HOST, "Cookie": sck}, **hd).items()) + "\r\n").encode())
+    while True:
+        try: d = c.recv(65536)
+        except OSError: break
+        if not d: break
+    c.close()
+    return (CALLS[-1]["src_ip"], CALLS[-1]["via"]) if len(CALLS) > n else None
+up = ustart()
+chk("unix: 소켓 생성·권한 0660", up.poll() is None and stat.S_ISSOCK(os.lstat(UP).st_mode) and stat.S_IMODE(os.lstat(UP).st_mode) == 0o660)
+chk("unix: 소켓 연결의 X-Admin-Client-IP·Via 는 신뢰(Caddy 가 덮어씀)", uwho({"X-Admin-Client-IP": "198.51.100.9", "X-Admin-Via": "public"}) == ("198.51.100.9", "public"))
+chk("unix: 헤더 없으면 127.0.0.1·local(소켓 직접 = root·caddy 만)", uwho({}) == ("127.0.0.1", "local"))
+up.kill(); up.wait(5)
+up = ustart(); chk("unix: 지난 실행이 남긴 소켓은 지우고 다시 듣는다", up.poll() is None and uwho({"X-Admin-Via": "lan"}) == ("127.0.0.1", "lan"))
+up.terminate(); up.wait(5); os.unlink(UP); open(UP, "w").write("keep")
+up = ustart(); up.wait(10)
+chk("unix: 그 경로가 소켓이 아닌 파일이면 지우지 않고 멈춤", up.returncode not in (0, None) and open(UP).read() == "keep")
 
 # ── 보안 헤더 ──
 need = {"cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "same-origin"}

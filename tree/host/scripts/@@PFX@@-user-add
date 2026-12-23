@@ -110,7 +110,8 @@ fi
 # --------------------------------------------------------------------
 
 echo "[1/7] Creating Linux user..."
-adduser --disabled-password --gecos "" "$USERNAME"
+_shell=(); grep -qx 'MEMBER_SSH_GATE=1' /etc/@@PFX@@/site.env 2>/dev/null && [[ -x /opt/@@PFX@@/scripts/@@PFX@@-ssh-entry ]] && _shell=(--shell /opt/@@PFX@@/scripts/@@PFX@@-ssh-entry)   # 회원 SSH 관문(1.17.0, 선택): 회원 로그인 셸 = SSH 진입점
+adduser --disabled-password --gecos "" "${_shell[@]}" "$USERNAME"
 
 echo "[1.5/7] Setting bootstrap password and forcing change..."
 

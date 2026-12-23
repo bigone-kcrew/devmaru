@@ -40,10 +40,12 @@ q(){ docker exec "$PG" psql -U postgres -tAc "$1"; }
 x(){ docker exec "$PG" psql -U postgres -v ON_ERROR_STOP=1 -c "$1" >/dev/null; }
 q 'select 1' >/dev/null 2>&1 || { echo "postgres 응답 없음" >&2; exit 1; }
 mem=""; for d in "$USERS"/*/; do m=$(basename "$d"); [[ $m =~ ^[a-z][a-z0-9_-]{1,31}$ ]] || continue; [ "$(q "select count(*) from pg_roles where rolname='$m'")" = 1 ] && mem="$mem $m"; done
+qv(){ sed -n "s/^$2=\([1-9][0-9]\{0,3\}\)[ \t]*$/\1/p" "${AI_QUOTA_DIR:-/opt/@@PFX@@/config/members}/$1.quota" 2>/dev/null | head -1 || true; }   # 회원별 한도 덮어쓰기 <ID>.quota (KEY=값, 없으면 빈 값)
 fix=0
 for m in $mem; do
+  ML=$LIMIT; ql=$(qv "$m" DB_CONNLIMIT); [ -n "$ql" ] && ML=$ql
   cl=$(q "select rolconnlimit from pg_roles where rolname='$m'")
-  if [ "$cl" = "-1" ]; then echo "위반: role $m 연결 수 무제한"; fix=$((fix+1)); [ $CHECK = 0 ] && x "ALTER ROLE \"$m\" CONNECTION LIMIT $LIMIT" && echo "  → CONNECTION LIMIT $LIMIT"; fi
+  if [ "$cl" = "-1" ]; then echo "위반: role $m 연결 수 무제한"; fix=$((fix+1)); [ $CHECK = 0 ] && x "ALTER ROLE \"$m\" CONNECTION LIMIT $ML" && echo "  → CONNECTION LIMIT $ML"; fi
   nopen=$(q "select count(*) from pg_database where not datistemplate and datdba=(select oid from pg_roles where rolname='$m') and (datacl is null or datacl::text like '%=Tc/%')")
   if [ "${nopen:-0}" != 0 ]; then
     echo "위반: 회원 $m 소유 DB $nopen 개가 PUBLIC CONNECT 열림"; fix=$((fix+1))

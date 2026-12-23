@@ -31,6 +31,16 @@ PROJ_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 SHARED_RE = re.compile(r'^[a-z][a-z0-9-]{1,30}$')
 MAX_PROJECTS = int(E.get('AI_SITE_MAX_PROJECTS', 20))
 MAX_SHARED = int(E.get('AI_SITE_MAX_SHARED', 10))
+QDIR = E.get('AI_QUOTA_DIR', '/opt/@@PFX@@/config/members')   # 회원별 한도 덮어쓰기 <ID>.quota (KEY=값, 없으면 전역 값 그대로)
+
+
+def member_max_projects(m):
+    """회원 <ID>.quota 의 SITE_MAX_PROJECTS (없거나 잘못되면 전역 MAX_PROJECTS)."""
+    try:
+        mm = re.search(r'^SITE_MAX_PROJECTS=([1-9][0-9]{0,3})[ \t]*$', open(os.path.join(QDIR, m + '.quota'), encoding='utf-8').read(4096), re.M)
+        return int(mm.group(1)) if mm and MEMBER_RE.match(m) else MAX_PROJECTS
+    except OSError:
+        return MAX_PROJECTS
 PORT_LO, PORT_HI = 18100, 18189
 SHARED_PORT = 18199
 FIXED_RESERVED = set('ops skills tools api admin guide ai www static assets app apps docs dev test status mail portal paseo'.split())
@@ -96,9 +106,10 @@ def discover_member(m):
                 rej.append((p, why))
             continue
         acc.append((p, d, ino))
-    for p, d, ino in acc[MAX_PROJECTS:]:
-        rej.append((p, f'공개 프로젝트는 회원당 최대 {MAX_PROJECTS}개'))
-    return acc[:MAX_PROJECTS], rej
+    mx = member_max_projects(m)
+    for p, d, ino in acc[mx:]:
+        rej.append((p, f'공개 프로젝트는 회원당 최대 {mx}개'))
+    return acc[:mx], rej
 
 
 def reserved_names():

@@ -46,9 +46,9 @@ esac''', 0o755)
 echo "curl $*" >> {CALLS}
 for last; do :; done
 case "$last" in
-  https://portal.*) k=portal;; *:5678/*) k=n8n;; *:8080/*) k=files;; *:3001/*) k=kuma;; *:9090/*) k=cockpit;; *:8433/*) k=admin;; *) k=other;;
+  https://portal.*) k=portal;; *:5678/*) k=n8n;; *:8080/*) k=files;; *:3001/*) k=kuma;; *:9090/*) k=cockpit;; *) k=other;;
 esac
-case "$*" in *:8433/*) case "$*" in *"Host: admin.example.org"*) ;; *) printf 421; exit 0;; esac;; esac   # 실제 관리 화면은 허용된 Host 가 아니면 421
+case "$*" in *"--unix-socket /run/tst-admin-web/web.sock"*) k=admin; case "$*" in *"Host: admin.example.org"*) ;; *) printf 421; exit 0;; esac;; esac   # 관리 화면(M4: 유닉스 소켓)은 허용된 Host 가 아니면 421
 [ -e {ST}/http_$k ] && cat {ST}/http_$k || printf 000''', 0o755)
     w("usr/bin/systemctl", f'''#!/bin/sh
 echo "systemctl $*" >> {CALLS}
@@ -107,6 +107,7 @@ for k in ("doctor", "portal", "first_member", "disk", "firewall", "ssh_port", "p
 chk("① 근거 없는 항목은 ❔: n8n 소유자·Uptime Kuma 초기 설정·시험 메일·저장소 암호 서버 밖 보관", all(s.get(k) == "manual" for k in ("n8n_owner", "kuma_setup", "mail_test", "backup_offsite")))
 chk("① 회원은 명수만(1명)", next(i for i in d["items"] if i["id"] == "first_member")["detail"] == "1명")
 chk("① 읽기 전용: 운영 파일 트리 변화 없음·docker 는 inspect·exec 만·systemctl 은 is-active 만", tree_hash() == h0 and "FORBIDDEN" not in open(CALLS).read())
+chk("① 관리 화면 응답은 유닉스 소켓으로 확인(M4 — TCP 8433 호출 없음)", "--unix-socket /run/tst-admin-web/web.sock" in open(CALLS).read() and ":8433" not in open(CALLS).read() and s.get("admin_up") == "ok")
 chk("① 모든 docker 호출이 허용 하위 명령(inspect·exec)", all(l.split()[1] in ALLOWED_DOCKER for l in open(CALLS).read().splitlines() if l.startswith("docker ")))
 chk("① 비밀 미출력(JSON): 가짜 비밀·이메일·회원 ID 0건", not any(x in raw for x in SECRETS))
 rc, out, err = run(); chk("① 사람용 출력: 비밀 0건·아이콘·결과 줄·종료 0", rc == 0 and not any(x in out + err for x in SECRETS) and "✅" in out and "❔" in out and "결과: 완료" in out and "[n8n]" in out)

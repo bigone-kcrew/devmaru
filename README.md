@@ -4,9 +4,9 @@
 
 > 남는 PC를 서버로 활용해 **우리 팀의 개발 마루**로 만듭니다. 서비스 이름 · 도메인 · 명령 접두어는 설치할 때 직접 정합니다.
 >
-> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.16.0 베타
+> 셀프호스팅 · 서비스별 선택 설치 · MIT 라이선스 · 1.17.0 베타
 
-- **회원별 개발환경** — Claude Code · Codex · 스킬 22종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
+- **회원별 개발환경** — Claude Code · Codex · 스킬 26종이 갖춰진 격리 컨테이너. SSH 나 Paseo 앱으로 바로 들어갑니다.
 - **바로 공개 · 내 DB** — 정적 사이트와 서버 앱을 `<ID>.도메인` 으로 공개하고, 회원마다 PostgreSQL DB 를 받습니다.
 - **문서 · 자동화 · 파일** — Kordoc(HWP) · MarkItDown · Crawl4AI 를 MCP 로, 그리고 n8n · SFTPGo 를 함께 설치합니다.
 - **웹으로 설치 · 관리** — 웹 설치 화면과, 선택 모듈 `admin` 의 웹 관리 화면(회원 · Golden · 서비스 · 접속 지역).
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구분 | 내용 |
 |---|---|
-| **릴리스** | [v1.16.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.16.0) |
+| **릴리스** | [v1.17.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.17.0) |
 | **필요 환경** | Ubuntu 26.04 (x86_64 · arm64 — 맥 미니의 Lima VM 에서 시험, [MAC.md](docs/MAC.md)) · 메모리 8GB+ (16GB 권장) · 디스크 60GB+ |
 | **설치 시간** | 약 18분 (Golden 빌드 포함, 네트워크에 따라 다름) |
 | **이런 곳에** | 공공 실험실 · 연구 모임 · 동호회 · 소규모 개발팀 |
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 
 | 구성 | 쓰임 |
 |---|---|
-| **회원별 개발환경** | 격리된 컨테이너 · Claude Code · Codex · gh/glab · 스킬 22종(Golden 이미지 빌드가 개수를 검사) |
+| **회원별 개발환경** | 격리된 컨테이너 · Claude Code · Codex · gh/glab · 스킬 26종(Golden 이미지 빌드가 개수를 검사) |
 | **Paseo 원격 접속** | 등록하면 만들어지는 QR·링크로 Paseo 앱에서 바로 연결 |
 | **웹 공개** | 정적 사이트·앱을 `<ID>.도메인` 으로 공개 (자동 인증서) |
 | **PostgreSQL 18** | pgvector · pg_bigm 포함, 회원별 DB 발급 |
@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/bigone-kcrew/devmaru/main/install.s
 |---|---|---|
 | **접속** | `ssh <ID>@서버` 로 로그인하면 내 개발환경으로 자동 입장 | 자동 |
 | **원격** | 등록하면 Paseo 앱용 QR·링크가 만들어짐 | 자동 |
-| **에이전트** | Claude Code · Codex · 스킬 22종이 이미 설치됨 | 자동 |
+| **에이전트** | Claude Code · Codex · 스킬 26종이 이미 설치됨 | 자동 |
 | **정적 공개** | `publish/` 폴더에 파일을 두면 `<ID>.도메인/<프로젝트>/` (1분 이내) | 자동 |
 | **서버 앱 공개** | `<접두어>-app publish <이름> <포트>` → `<이름>.도메인` | 자동 |
 | **내 DB** | 회원 전용 PostgreSQL DB 자동 준비, 다른 회원 DB 는 막힘 | 자동 |
@@ -240,6 +240,8 @@ sudo <접두어>-member-add alice --email alice@example.org     # 첫 회원 등
 | `--config site.env --yes` | 질문 없이 자동 설치 (원격·자동화) |
 | `--skip-golden` | Golden 이미지 빌드를 나중으로 미룸 |
 | `TLS_MODE=internal` (설정 파일) | 공인 도메인 없는 내부망 설치 (내부 인증서) |
+| `MEMBER_SSH_GATE=1` (설정 파일, 1.17.0) | 회원 SSH 관문 켬(기본 꺼짐): 회원 로그인 셸을 SSH 진입점으로, 에이전트·유닉스 소켓 전달·`~/.ssh/rc` 금지. 켜면 `ssh -A`·소켓 전달·호스트 `~/.bashrc` 가 안 되고, scp·sftp·원격 명령은 VM 미확인 → [운영](docs/OPERATIONS.md) |
+| `DEPS_MIN_AGE_HOURS=0` (설정 파일 · 환경 변수) | Golden 빌드의 «게시 72시간 지난 판만» 규칙(기본 켬)을 끔 — 방금 나온 판으로 직접 빌드할 때. RC 는 `sudo DEPS_MIN_AGE_HOURS=0 <접두어>-golden rc` |
 
 ---
 
@@ -300,6 +302,7 @@ flowchart TB
 - 웹 관리 화면(선택 모듈 `admin`)은 한 명의 관리자용입니다. 접근 정책·서비스 키(kordoc·Crawl4AI) 화면은 아직 없습니다(OS·킷 업데이트 적용이 웹에 없는 것은 위 «운영자» 절 참고). 접속 지역 제한은 실제 해외 IP 에서의 접속을 시험하지 못했습니다. 화면은 개발 도구의 Chromium 으로 확인했고, 실제 브라우저별 모습·스크린리더는 확인하지 못했습니다.
 - 1회 열람 링크(`https://도메인/start/…`)는 포털이 아닌 **도메인 자체 주소**를 쓰므로 DNS 에 `도메인`(@) A 레코드가 꼭 있어야 합니다(`*` 만 있으면 링크가 열리지 않습니다). 메일을 쓰면 `MAIL_PASEO=1` 로 «Paseo 연결 중심» 메일(연결 버튼·페어링 주소)을 보낼 수 있습니다 → [메일](docs/MAIL.md).
 - 공개 도메인의 인증서(Let's Encrypt) 발급은 맥 미니(Lima VM, arm64)에서 실제로 시험했습니다(LTE 접속 확인). 일반 x86 서버에서의 발급은 시험하지 않았고, 그쪽은 내부 인증서 모드로만 시험했습니다.
+- 1.17.0 보안 기본값: 회원 컨테이너는 프로세스·스레드 4096개 한도(`DEV_PIDS_LIMIT`, 0 이면 끔), Golden 빌드는 게시 72시간이 지난 의존성만 받습니다(`DEPS_MIN_AGE_HOURS`, 0 이면 끔 — 72시간 안에 나온 판으로 올리면 빌드가 실패할 수 있습니다). Caddy 관리 API·웹 관리 화면은 유닉스 소켓으로 옮겨 1.17.0 으로 올릴 때 caddy 가 **한 번 재시작**(1~3초 끊김)합니다.
 - Paseo 페어링 링크는 재발급해도 같은 값인 **영구 자격증명**처럼 다뤄야 합니다. 회원에게만 전달하세요.
 - 릴리스는 `check-release.sh`(비밀 패턴 · 조직 이름 잔여 · 버전 표기 · 두 접두어 렌더링 · 문법 점검)를 통과한 것만 올립니다. Gitleaks · Semgrep · OSV-Scanner · Trivy · Syft 스캔은 GitLab 에 올리던 1.2.1 까지만 거쳤고, GitHub 로 옮긴 뒤에는 돌리지 않았습니다(그때 억제한 규칙 1건의 근거: [구조 문서](docs/ARCHITECTURE.md#보안-스캔과-예외-투명성)).
 
