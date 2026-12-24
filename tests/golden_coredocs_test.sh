@@ -27,7 +27,7 @@ chk "계산식 = find | LC_ALL=C sort | sha256sum 목록의 sha256 (공백 든 �
 chk "fetch-upstream 구문 · 기록에 content_sha256 · modified=no" bash -c "bash -n '$FU' && grep -q '\"content_sha256=\$ASC\" \"modified=no\"' '$FU'"
 echo "== 문서·목록"
 chk "포털 skills.html 문구 5곳 = 게이트($gate)" bash -c "for k in 'Core Skill $gate개와, 필요할 때' '<b>$gate</b><span class=\"summary-name\">Core Skills' 'Core Skills&nbsp;· $gate<' 'Core $gate개와는 별개' 'Core $gate개에 포함'; do grep -qF -- \"\$k\" '$K/tree/portal/skills.html' || exit 1; done"
-chk "README «스킬 ${gate}종» 3곳" test "$(grep -c "스킬 ${gate}종" "$K/README.md")" = 3
+chk "README·OVERVIEW «스킬 ${gate}종» 3곳" test "$(cat "$K/README.md" "$K/docs/OVERVIEW.md" | grep -c "스킬 ${gate}종")" = 3
 chk "PINS.list 새 핀 8개가 Dockerfile 에서 값을 찾는다" python3 -I -c '
 import re,sys; k=sys.argv[1]; n=0
 for l in open(k+"/PINS.list",encoding="utf-8"):

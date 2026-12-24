@@ -8,6 +8,38 @@
 
 ---
 
+## 1.18.1 — 2026-12-25 — 공급망 숙성 72시간 → 48시간 · Golden 1.4.4(glab 1.141.0) · README 정비 · 릴리스 커밋 작성자 규칙
+
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.3 → 1.4.4, 회원 컨테이너 재생성 필요). `update` 가 Golden 새 이미지를 빌드합니다(60 단계, 수십 분·인터넷 필요).
+
+### ✨ 바뀐 것 — 공급망 숙성 규칙 72시간 → 48시간
+- Golden 빌드의 «게시 뒤 N시간 지난 판만»(`DEPS_MIN_AGE_HOURS`, npm `--before`·uv `--exclude-newer`) 기본값이 **48** 이 됐습니다. 값은 Golden `Dockerfile` 의 `ARG DEPS_MIN_AGE_HOURS` **한 곳**에서 정합니다.
+- 선택 모듈 `golden-auto` 의 채택 기준도 숫자를 따로 두지 않고 설치된 Golden `Dockerfile` 의 같은 ARG 를 읽습니다(전에는 스크립트 안에 72 고정). ARG 를 읽지 못하면 그 주는 채택하지 않고 멈춥니다(주의 알림).
+- 끄기·바꾸기는 전과 같습니다: `DEPS_MIN_AGE_HOURS=0`(설정 파일·환경 변수)로 빌드 숙성 규칙을 끔. 크롤링 방어(`crawlguard`)의 «monitor 72시간 뒤 enforce» 는 다른 규칙이라 그대로입니다.
+
+### ✨ 바뀐 것 — Golden 이미지 1.4.3 → 1.4.4
+- 올림: glab 1.139.0 → **1.141.0**(GitLab 게시 2026-12-22 12:18 UTC, amd64·arm64 체크섬은 상류 `checksums.txt` 와 내려받은 파일로 대조).
+- **보류**(이 릴리스 시각 2026-12-24 14:26 UTC 기준 게시 48시간 미달 — 1.4.3 값 그대로): Claude Code 2.1.358(npm 게시 2026-12-24 03:45 UTC, 48시간은 12-26 03:45) · Codex 0.180.0(12-23 01:52 UTC → 12-25 01:52) · Paseo 0.22.4(12-23 01:22 UTC → 12-25 01:22) · Antigravity 1.6.4(GitHub 게시 12-24 04:25 UTC → 12-26 04:25). 다음 릴리스 또는 `golden-auto`(숙성 뒤 자동 채택, Paseo 는 평가값일 때만)로 올라갑니다.
+- 회차 검사 `releases/1.4.4.checks` 는 1.4.3 과 같은 항목입니다(glab 버전도 이미 Dockerfile ARG 와 대조).
+
+### 📖 README 정비(처음 보는 분용)
+- GitHub 첫 화면 README 를 «이게 무엇인가요 · 누구를 위한 것인가요 · 설치 3단계 · 설치가 끝나면 첫 할 일 · 더 읽을 문서» 로 줄였습니다(341줄 → 82줄). 전문용어는 처음 나올 때 짧게 풀었습니다.
+- 옮긴 내용: 구성·회원/관리자가 하는 일·설치 옵션·만든 방식·함께 쓰는 오픈소스·한계와 시험 범위 → 새 문서 [데브마루 자세히 보기](docs/OVERVIEW.md), 웹 관리 화면 설명과 화면 → 새 문서 [웹 관리 화면](docs/ADMIN-WEB.md). 맥 미니·웹 화면·Windows 설치 순서는 이미 [설치 가이드](docs/INSTALL.md)·[맥 미니](docs/MAC.md) 에 있어 README 에서는 링크만 남겼습니다. 내용은 지우지 않고 옮겼습니다.
+- 스크린샷: README·새 문서에 직접 보이는 5장(웹 설치 모음·회원 목록·최종 삭제·휴대폰 메뉴·서버 전체 접속 지역)의 문구·표 열·메뉴를 현재 화면 코드와 대조해 바뀐 것이 없어 그대로 두었습니다. 링크로만 걸린 나머지 화면(Golden·서비스·접속 지역(웹)·첫 설정·진행 로그·두 번째 설치 모음)은 대조하지 않았습니다. 모든 이미지에 메타데이터(텍스트 청크) 없음, 화면 값은 예시(`example.org`·가짜 회원)만.
+
+### 🔧 릴리스 도구 — 커밋 작성자 규칙(공개 저장소 `dev/`)
+- `dev/publish-github.sh` 는 공개하는 사람의 **전역 git 설정**(`git config --global user.name`·`user.email`) 하나로 커밋·커미터를 정하고, **noreply 주소이면 멈춥니다**(전에는 `gh api user` 로 만든 GitHub noreply 주소). `GIT_AUTHOR_*`·`GIT_COMMITTER_*` 환경변수가 있어도 이 값으로 덮어쓰고, 커밋 뒤 실제 작성자·커미터·메시지를 확인해 다르면 푸시하지 않습니다.
+- `dev/release.sh` 익명 재검증: 최신 커밋 작성자·커미터 이메일이 기대값(publish 스크립트의 `AUTHOR_EMAIL=`, 없으면 전역 git 설정)과 같고 noreply 가 아닌지 봅니다. 문서([기여](docs/CONTRIBUTING.md)·[릴리스](docs/RELEASING.md))·PR 양식도 같이 바꿨습니다.
+- CI 결과 대기: `gh run list --commit` 이 없는 gh(2.23 등)에서 실행 id 를 못 찾던 것을 `headSha` 로 거르게 고쳤습니다.
+
+### ⚠ 호환 영향
+- Golden 1.4.4 새 이미지 빌드와 회원 컨테이너 재생성(`member-update-all`)이 필요합니다.
+- 숙성 시간을 바꾸려면 설치된 Golden `Dockerfile` 의 ARG 한 줄만 고치면 빌드와 `golden-auto` 가 함께 따릅니다.
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 전체 시험 `run-all` 통과 **106** / 실패 0 / 건너뜀 2(1.18.0: 104). 새 시험 `doc_links_1181_test.py`(README·AGENTS·docs 의 상대 링크·앵커 깨짐 0, README 5개 절·120줄 이하), `release_flow_test.sh` 에 작성자 규칙 항목(noreply 커밋·기대값과 다른 이메일 판정 실패, 환경변수 noreply 무시, 전역 설정이 noreply 면 푸시 전 중단), 새 시험 `deps_min_age_1181_test.py`(ARG 48 한 줄·빌드 줄 7개가 같은 ARG 사용·golden-auto 숫자 고정 없음·47/49시간 경계·ARG 24 로 바꾸면 기준도 24·ARG 못 읽으면 멈춤 8항목), `golden_auto_test.py` 를 Dockerfile ARG 고정 사본으로 갱신. `check-release.sh` 통과.
+- ⬜ **VM 미실시**. ⬜ 실제 Golden 1.4.4 이미지 빌드·selftest·canary(이 환경에 docker 없음). ⬜ arm64 Golden 빌드(체크섬만 확인).
+
 ## 1.18.0 — 2026-12-24 — Golden 1.4.3(원본 운영 Golden 0.6.9 핀 일부) · Kordoc 4.26.9 · 관리형 MCP 0.6.1 · n8n 3.8.1 · Ollama 0.40.25 · Golden 조회 토큰 파일 · 앱 공개 동기화 시간 초과 처리
 
 > **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.2 → 1.4.3, 회원 컨테이너 재생성 필요). `update` 는 Kordoc 이미지를 다시 빌드·재시작하고(40 단계), n8n·Ollama 컨테이너를 새 이미지로 다시 만들며, Golden 새 이미지를 빌드합니다(60 단계, 수십 분·인터넷 필요). 회원에게 «Agent 세션을 다시 시작하세요» 라고 안내하세요(관리형 MCP 도구 설명이 바뀌었습니다).

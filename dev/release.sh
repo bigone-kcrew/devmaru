@@ -4,7 +4,7 @@
 #   드라이런 순서: 1 check-release → 2 시험 일괄(--fast 면 장시간 시험 제외) → 3 임시 폴더에 tarball 빌드 → 4 내부 문자열 검사
 #                  (.devmaru-denylist — 저장소 루트의 로컬 파일, 단어 한 줄에 하나·# 주석. 없으면 «검사 안 됨» 경고 — dev/denylist.example 참고) → 5 --baseline 과 diff -r(없으면 건너뜀) → 요약
 #   --publish    publish 스크립트(기본: 소유자 작업 폴더면 <루트>/publish-github.sh, 공개 저장소면 dev/publish-github.sh — DEVMARU_PUBLISH_SCRIPT 로 변경)를 부른 뒤 익명 재검증을 판정까지 한다:
-#                  릴리스 tarball·.sha256 을 인증 없이 받아 sha256 일치 · 최신 커밋 작성자가 <id>+<계정>@users.noreply.github.com 형식 · 커밋 본문에 Co-Authored-By 없음.
+#                  릴리스 tarball·.sha256 을 인증 없이 받아 sha256 일치 · 최신 커밋 작성자·커미터 이메일이 기대값(publish 스크립트의 AUTHOR_EMAIL=, 없으면 git config --global user.email)과 같고 noreply 가 아님 · 커밋 본문에 Co-Authored-By 없음.
 #                  서명 키(--sign-key 또는 DEVMARU_SIGN_KEY)가 있으면 sign-release.sh 로 .sig 를 만들어 첨부, 없으면 sha256 만.
 #   --verify-only  1~5 와 publish 를 건너뛰고 익명 재검증만(로컬 out/ 의 같은 버전 파일과 비교).
 #   저장소 이름은 DEVMARU_GH_REPO, 없으면 publish 스크립트의 기본값·git remote(origin) 에서 읽는다. 시험용 주소 치환: DEVMARU_GH_BASE · DEVMARU_RAW_BASE · DEVMARU_GIT_BASE.
@@ -37,8 +37,10 @@ verify_anon(){   # 익명 재검증 — 인증 없이 받아 판정한다
   [ "$("${cu[@]}" -o /dev/null -w '%{http_code}' "$raw/$R/main/install.sh" 2>/dev/null || true)" = 200 ] && ok "익명으로 install.sh 열람(200)" || die "익명으로 install.sh 를 열 수 없음"
   git -c credential.helper= clone -q "$git/$R.git" "$A/repo" || die "익명 clone 실패"
   local ae ce body; ae=$(git -C "$A/repo" log -1 --format=%ae); ce=$(git -C "$A/repo" log -1 --format=%ce); body=$(git -C "$A/repo" log -1 --format=%B)
-  for e in "$ae" "$ce"; do [[ "$e" =~ ^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$ ]] || die "최신 커밋 이메일이 <id>+<계정>@users.noreply.github.com 형식이 아닙니다: $e"; done
-  ok "최신 커밋 작성자·커밋터 이메일 noreply id 형식"
+  local exp; exp=$(sed -n 's/^AUTHOR_EMAIL=//p' "$PS" 2>/dev/null | head -1); [ -n "$exp" ] || exp=$(git config --global user.email || true)
+  [ -n "$exp" ] || die "기대하는 커밋 이메일을 알 수 없습니다(publish 스크립트의 AUTHOR_EMAIL= 또는 git config user.email)"
+  for e in "$ae" "$ce"; do case "$e" in *noreply*) die "최신 커밋 이메일이 noreply 주소입니다: $e";; esac; [ "$e" = "$exp" ] || die "최신 커밋 이메일($e)이 기대값($exp)과 다릅니다"; done
+  ok "최신 커밋 작성자·커밋터 이메일 = $exp(noreply 아님)"
   if grep -qi '^co-authored-by:' <<<"$body"; then die "최신 커밋 본문에 Co-Authored-By 가 있습니다"; fi
   ok "최신 커밋에 Co-Authored-By 없음"
   if [ -s "$A/../signed" ]; then "${cu[@]}" -o "$A/$N.tar.gz.sig" "$gh/$R/releases/download/v$V/$N.tar.gz.sig" || die "익명 다운로드 실패: .sig"; ok "서명 .sig 익명 다운로드"; fi

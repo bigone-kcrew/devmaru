@@ -328,7 +328,7 @@ def main():
     with open(log, "w") as fh:
         # --progress=plain: 단계 로그가 파일에 남아야 진행률을 읽을 수 있다
         bp = subprocess.Popen(["docker", "build", "--progress=plain", "--build-arg", "INSTALL_VOICE_MODELS=" + os.environ.get("GOLDEN_VOICE", "0")]
-                              + (["--build-arg", "DEPS_MIN_AGE_HOURS=" + os.environ["DEPS_MIN_AGE_HOURS"]] if os.environ.get("DEPS_MIN_AGE_HOURS") else [])   # 1.17.0: 공급망 숙성 시간(기본 72 = Dockerfile ARG, 0 이면 끔)
+                              + (["--build-arg", "DEPS_MIN_AGE_HOURS=" + os.environ["DEPS_MIN_AGE_HOURS"]] if os.environ.get("DEPS_MIN_AGE_HOURS") else [])   # 1.17.0: 공급망 숙성 시간(기본 48 = Dockerfile ARG, 0 이면 끔)
                               + ["-t", rc, "."],
                               cwd=DEV, stdout=fh, stderr=subprocess.STDOUT, text=True)
         last = None

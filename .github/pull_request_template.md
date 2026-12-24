@@ -7,5 +7,5 @@
 - [ ] `python3 dev/devmaru-dev check` 통과(check-release + 시험 `--fast`). 해당 기능의 시험을 추가·수정했다.
 - [ ] 비밀(토큰·키·비밀번호)과 운영 환경의 내부 문자열(실제 도메인·계정·서버 이름·개인 경로)이 없다.
 - [ ] 커밋 메시지에 `Co-Authored-By` 같은 trailer 가 없다.
-- [ ] 커밋 작성자 이메일이 `<id>+<계정>@users.noreply.github.com` 형식이다.
+- [ ] 커밋 작성자 이메일이 본인의 실제 이메일이다(noreply 주소가 아니다).
 - [ ] 사용자에게 보이는 변경이면 `CHANGELOG.md` 에 적었다. 핀(고정 버전)을 바꿨다면 `PINS.list` 와 문서도 맞췄다.

@@ -158,9 +158,9 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
 
 # GitLab CLI (glab) — gitlab.aigov.go.kr 등 회원이 쓰는 GitLab 용. 릴리스 tarball 을 핀·체크섬으로 받는다.
 # 인증은 회원이 직접 한다(HTTPS + 개인 액세스 토큰: glab auth login --stdin). 토큰은 회원 홈에 저장된다.
-ARG GLAB_VERSION=1.139.0
-ARG GLAB_SHA256=29450bcad663009f2d8ba8cd22ecf0898ab57b78e73ec4761bdf3d957665c0ba
-ARG GLAB_SHA256_ARM64=6c280a43a65e65ea7fa61a3007dcf80a62815f9dc14b55f03991a33f70324c6e
+ARG GLAB_VERSION=1.141.0
+ARG GLAB_SHA256=0147da1669cc0833533cc31d444294a9cac14577637eb181a327383c7a063893
+ARG GLAB_SHA256_ARM64=0ecd71faac5a744fbf0abd35224d2bda3a008f6211effd7190020c1f461d0e5e
 RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S="${GLAB_SHA256_ARM64}"; \
     curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${A}.tar.gz" -o /tmp/glab.tgz \
     && echo "${S}  /tmp/glab.tgz" | sha256sum -c - \
@@ -190,8 +190,8 @@ RUN uv --version | grep -F "uv ${UV_VERSION}"   # digest 와 UV_VERSION 이 어�
 # The Optional Skills themselves are not bundled in the Golden Image.
 
 # H3: 최상위 판만이 아니라 전이 의존성도 «DEPS_MIN_AGE_HOURS 시간 전까지 게시된 판» 만 받는다(npm --before · uv --exclude-newer).
-#     72시간이 안 된 최상위 판을 급히 넣어야 하면 이 값을 0 으로 바꿔 빌드한다(그때는 숙성 보호 없음). 층 캐시는 그대로 쓰인다.
-ARG DEPS_MIN_AGE_HOURS=72
+#     숙성 시간은 이 ARG 한 곳에서 정한다(golden-auto 의 채택 기준도 이 값을 읽는다 · 1.18.1: 72 → 48). 기준 시간이 안 된 최상위 판을 급히 넣어야 하면 이 값을 0 으로 바꿔 빌드한다(그때는 숙성 보호 없음). 층 캐시는 그대로 쓰인다.
+ARG DEPS_MIN_AGE_HOURS=48
 ARG PYTHON_PPTX_VERSION=1.0.2
 ARG LXML_VERSION=6.2.1
 ARG PILLOW_VERSION=13.0.0

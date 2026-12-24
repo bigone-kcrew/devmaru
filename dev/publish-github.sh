@@ -6,8 +6,8 @@
 # 저장소: 환경변수 DEVMARU_GH_REPO(owner/name). 없으면 이 폴더의 git remote(origin)·gh 에서 찾고, 못 찾으면 멈춘다.
 # 흐름: check-release → make-kit.sh 로 tarball(기본 <루트>/out, DEVMARU_OUT_DIR) → 저장소 임시 clone 에 tarball 내용을 덮어쓰기(킷에서 지워진 옛 파일은 남는다; dev/·tests/ 는 일반 git 흐름으로 올린다)
 #       → 요약 출력 → 커밋 → 푸시 → gh release create v<VERSION>(릴리스 노트 = CHANGELOG 의 «## <VERSION>» 절).
-# 커밋 작성자 이메일은 «gh api user» 의 id·login 으로 만든 <id>+<login>@users.noreply.github.com 이다(일반 noreply@users.noreply.github.com 은 GitHub 에서
-#   «noreply» 라는 다른 외부 계정으로 연결된다). 커밋에 Co-Authored-By trailer 를 넣지 않는다. 토큰은 gh 가 관리하며 이 스크립트가 읽거나 출력하지 않는다.
+# 커밋 작성자·커미터는 공개하는 사람의 git 설정(git config --global user.name · user.email) 하나다. noreply 주소(…noreply…)이거나 비어 있으면 멈춘다.
+#   GIT_AUTHOR_*·GIT_COMMITTER_* 환경변수가 있어도 이 값으로 덮어쓰고, 커밋 뒤 실제 값을 확인한다. 커밋에 Co-Authored-By trailer 를 넣지 않는다. 토큰은 gh 가 관리하며 이 스크립트가 읽거나 출력하지 않는다.
 #   --skip-tree-test  푸시 전 CI 동일 점검을 건너뜀(비상용, 크게 경고)   --no-ci-wait  푸시 뒤 CI 결과를 기다리지 않음
 # 푸시 전: tarball 의 모든 파일이 커밋 대상인지 + 커밋한 트리에서 check-release·run-all --fast·bash-n·pyast(= CI 와 같은 단계) 통과 확인(--dry-run 도 같음).
 # 푸시 뒤: gh 가 있으면 그 커밋의 CI 를 최대 12분 기다려 실패하면 실패 항목과 함께 비영으로 끝낸다.
@@ -42,7 +42,8 @@ ci_wait(){ # <커밋> — 푸시한 커밋의 CI 결과를 최대 12분 기다�
   local id="" st="" cc="" t0=$SECONDS
   echo "== CI 대기(최대 12분): 커밋 ${1:0:7}"
   while [ $((SECONDS-t0)) -lt 720 ]; do
-    id=$(gh run list --repo "$R" --workflow CI --commit "$1" --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+    # gh 2.23(데비안)에는 --commit 이 없어 오류가 묻히고 id 를 영영 못 찾았다(1.18.0 rc=3) — headSha 로 거른다
+    id=$(gh run list --repo "$R" --workflow CI -L 30 --json databaseId,headSha --jq "map(select(.headSha==\"$1\"))|.[0].databaseId // empty" 2>/dev/null || true)
     if [ -n "$id" ]; then
       read -r st cc < <(gh run view "$id" --repo "$R" --json status,conclusion --jq '[.status,.conclusion]|@tsv' 2>/dev/null) || true
       [ "$st" = completed ] && break
@@ -65,11 +66,10 @@ fi
 [ -n "$R" ] || die "저장소를 알 수 없습니다. DEVMARU_GH_REPO=<owner>/<name> 을 지정하세요(예: DEVMARU_GH_REPO=myorg/devmaru)"
 command -v gh >/dev/null || [ "$DRY" = 1 ] || die "gh(GitHub CLI)가 필요합니다 — gh auth login"
 CRED=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
-# 작성자 이메일: 숫자 id 는 gh api user 로만 얻는다. 드라이런은 로그인이 없으면 자리 표시 이메일로 계속한다.
-UID_=$(gh api user --jq .id 2>/dev/null || true); LOGIN=$(gh api user --jq .login 2>/dev/null || true)
-if [ -n "$UID_" ] && [ -n "$LOGIN" ]; then EMAIL="$UID_+$LOGIN@users.noreply.github.com"
-elif [ "$DRY" = 1 ]; then LOGIN=owner; EMAIL="0+owner@users.noreply.github.com"; echo "경고: gh 로그인 없음 — 드라이런이라 자리 표시 이메일($EMAIL)로 진행(실제 공개는 gh auth login 필요)"
-else die "gh 로그인 정보를 얻지 못했습니다(gh auth login · gh api user --jq .id 확인)"; fi
+# 작성자: 공개하는 사람의 git 설정. noreply 주소는 받지 않는다(GitHub 의 noreply 주소는 다른 외부 계정으로 연결되는 일이 있었다).
+LOGIN=$(git config --global user.name || true); EMAIL=$(git config --global user.email || true)   # 저장소별(.git/config) 값이 아니라 공개하는 사람의 전역 설정
+[ -n "$LOGIN" ] && [ -n "$EMAIL" ] || die "커밋 작성자를 알 수 없습니다 — git config --global user.name <이름> · git config --global user.email <이메일>"
+case "$EMAIL" in *noreply*) die "noreply 주소($EMAIL)는 커밋 작성자로 쓰지 않습니다 — git config --global user.email <실제 이메일>";; esac
 echo "== 대상: $R · 버전 v$V · 커밋 작성자 $LOGIN <$EMAIL>"
 bash "$KIT/check-release.sh" >/dev/null || die "릴리스 점검 실패 — bash $KIT/check-release.sh"
 bash "$KIT/make-kit.sh" "$OUTD" >/dev/null
@@ -84,7 +84,10 @@ echo "== 변경 요약(이전 커밋 대비)"; git diff --cached --stat | tail -
 SIG=(); [ -s "$OUTD/$N.tar.gz.sig" ] && SIG=("$OUTD/$N.tar.gz.sig")
 echo "== 계획: 브랜치 $BR 푸시$([ "$NOREL" = 1 ] || echo " → 릴리스 v$V 생성(첨부: $N.tar.gz · .sha256${SIG:+ · .sig})")"
 if git diff --cached --quiet; then echo "안내: 변경이 없습니다(커밋 없음)"; else
-  git -c user.name="$LOGIN" -c user.email="$EMAIL" commit -q -m "devmaru $V"
+  env GIT_AUTHOR_NAME="$LOGIN" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$LOGIN" GIT_COMMITTER_EMAIL="$EMAIL" \
+    git -c user.name="$LOGIN" -c user.email="$EMAIL" commit -q -m "devmaru $V"
+  got=$(git log -1 --format='%an <%ae>|%cn <%ce>|%B')
+  [ "$got" = "$LOGIN <$EMAIL>|$LOGIN <$EMAIL>|devmaru $V" ] || die "커밋 작성자·커미터·메시지가 기대와 다릅니다 — 푸시하지 않습니다: $got"
 fi
 gate
 if [ "$DRY" = 1 ]; then echo "안내: --dry-run 이므로 여기서 멈춥니다(푸시·릴리스 없음). 커밋 $(git rev-parse --short HEAD)"; exit 0; fi

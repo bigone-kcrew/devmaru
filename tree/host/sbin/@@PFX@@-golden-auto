@@ -11,7 +11,7 @@
   승인 단계 없는 무인 실행 · 알림은 한 방향. 시간 창 00:40~04:25(하드 스톱 04:25).
   시작 조건: 검사 파일(guards.d, GA_PHASE=start)이 모두 통과할 때 — 02:30 까지 2분 간격으로 기다리고, 안 되면 그 주 건너뜀(주의). 검사 파일이 없으면 바로 시작.
   멈추는 조건: HOLD(/etc/@@PFX@@/golden-auto/HOLD) · VETO(/etc/@@PFX@@/golden-auto/veto.d/* — 있으면 유효, «expires=<epoch>» 가 지났으면 무효, 못 읽으면 유효) · 루트 여유 < 15 GiB(긴급).
-  채택: @@PFX@@-golden-rc 의 AUTO 항목 중 패치·마이너, 게시 뒤 72시간 이상 지난 판만. ★major·손 핀·역행·deprecated/yanked·게시 시각 모름은 건너뜀(주의).
+  채택: @@PFX@@-golden-rc 의 AUTO 항목 중 패치·마이너, 게시 뒤 DEPS_MIN_AGE_HOURS(Golden Dockerfile ARG, 기본 48)시간 이상 지난 판만. ★major·손 핀·역행·deprecated/yanked·게시 시각 모름은 건너뜀(주의).
         Paseo 는 사람이 평가한 판(releases/mins.conf 의 PASEO_EVALUATED)일 때만 채택, 아니면 건너뜀(주의 — NEEDS_HUMAN).
   RC·승격은 원클릭(@@PFX@@-golden update-all --yes --pin-file --no-members)이 합니다. RC·selftest·canary·승격 FAIL 은 회차 중단(긴급).
   회원 컨테이너: @@PFX@@-member-update-all --skip-busy --deadline(04:20). 작업 중 판정은 @@PFX@@-member-busy(최근 15분 CPU·새 에이전트 프로세스, tmux 제외).
@@ -36,6 +36,7 @@ RC_SRC = "/opt/@@PFX@@/scripts/@@PFX@@-golden-rc"
 MUA = "/opt/@@PFX@@/scripts/@@PFX@@-member-update-all"
 MINS = "/opt/@@PFX@@/images/dev/releases/mins.conf"
 POINTER = "/opt/@@PFX@@/config/dev-container.env"
+DOCKERFILE = "/opt/@@PFX@@/images/dev/Dockerfile"   # 숙성 기준 ARG DEPS_MIN_AGE_HOURS 를 여기서 읽는다(빌드의 npm --before·uv --exclude-newer 와 한 값)
 GU = "/var/lib/@@PFX@@/golden-update"                   # 원클릭 상태(last-promote.json)
 DISK = "/"
 OWNER_UID = 0                                           # guards.d 파일 소유자(시험만 바꿈)
@@ -47,7 +48,6 @@ START_GIVEUP = (2, 30)           # 시작 조건(guards.d start)을 이 시각�
 START_POLL = 120
 RC_BUDGET_MIN = 150              # RC·승격 예상 최대(콜드 빌드 ~100분 + selftest·canary)
 MIN_FREE_GIB = 15
-MIN_AGE_H = 72
 GH_MIN = 48                      # 판정·원클릭 재조회·RC·숙성 확인 + 여유
 WAIT_ALERT_DAYS = 7
 IMG_KEEP_DAYS = 7
@@ -420,6 +420,15 @@ def auto_names():
     return set(m.AUTO)
 
 
+def min_age_h():
+    """Golden Dockerfile 의 ARG DEPS_MIN_AGE_HOURS(숙성 시간, 한 곳에서만 정함). 못 읽으면 None"""
+    try:
+        m = re.search(r"(?m)^ARG DEPS_MIN_AGE_HOURS=(\d+)[ \t]*$", open(DOCKERFILE, encoding="utf-8").read())
+        return int(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
 def paseo_evaluated():
     try:
         m = re.search(r"(?m)^PASEO_EVALUATED=(\S+)[ \t]*$", open(MINS, encoding="utf-8").read())
@@ -481,6 +490,9 @@ def stage_candidates(run, st):
     if errs:
         raise Stop("warn", "업스트림 조회 실패 %d개(%s) — 원클릭이 ② 에서 멈추므로 이번 주 건너뜀" % (len(errs), ", ".join(map(str, errs[:5]))))
     auto = auto_names()
+    lim = min_age_h()
+    if lim is None:
+        raise Stop("warn", "숙성 기준(ARG DEPS_MIN_AGE_HOURS)을 %s 에서 읽지 못함 — 이번 주 건너뜀" % DOCKERFILE)
     pins, skipped, aging = {}, [], []
     for x in up:
         n, s, cur, new = x.get("name"), x.get("state"), x.get("pinned"), x.get("latest")
@@ -498,7 +510,7 @@ def stage_candidates(run, st):
         if t is None or why:
             skipped.append("%s %s -> %s: %s" % (n, cur, new, why or "게시 시각 모름")); continue
         age_h = (now() - t) / 3600
-        if age_h < MIN_AGE_H:
+        if age_h < lim:
             aging.append("%s %s(%d시간)" % (n, new, age_h)); continue
         pins[n] = new
     if "Paseo" in pins and paseo_evaluated() != pins["Paseo"]:      # 평가 관문 — 사람이 평가한 판만(자동 평가 도구는 킷에 없음)

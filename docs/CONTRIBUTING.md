@@ -15,8 +15,7 @@
 
 ## 커밋 작성자와 trailer
 
-- 작성자 이메일은 GitHub noreply 형식 **`<숫자 id>+<계정>@users.noreply.github.com`** 을 씁니다.
-  일반 `noreply@users.noreply.github.com` 은 GitHub 에서 «noreply» 라는 **다른 외부 계정**으로 연결되어 기여자(contributors)에 그 계정이 올라간 적이 있습니다(확인한 사례가 있습니다 — 그래서 릴리스 도구 `dev/publish-github.sh` 는 `gh api user` 의 id·계정으로 만든 주소만 씁니다). 숫자 id 는 `gh api user --jq .id` 로 확인합니다.
+- 작성자 이메일은 **본인의 실제 이메일**(`git config --global user.email`)을 씁니다. **noreply 주소는 쓰지 않습니다** — GitHub 의 noreply 주소가 «noreply» 라는 **다른 외부 계정**으로 연결되어 기여자(contributors)에 그 계정이 올라간 적이 있습니다. 릴리스 도구 `dev/publish-github.sh` 는 전역 git 설정의 이름·이메일로만 커밋하고, noreply 주소이면 멈춥니다.
 - 커밋 메시지에 **`Co-Authored-By:` trailer 를 넣지 않습니다.** 공동 작성자 주소가 저장소 기여자로 보이는 것을 소유자가 원하지 않아 릴리스 스크립트(`dev/publish-github.sh`)가 trailer 없이 커밋합니다. 이미 올라간 이력은 force push 없이는 못 고칩니다 — force push 는 소유자 승인 사항입니다.
 
 ## PR 체크리스트
@@ -27,7 +26,7 @@
 - [ ] 문서 갱신(README 표·해당 `kit/docs/*.md`), 새 명령·경로는 실제로 존재
 - [ ] 설치·업데이트 경로(`stages/`·`bin/`·`install.sh`·Golden Dockerfile·유닛)를 바꿨다면 VM 시험 필요 여부를 PR 에 적음([DEVELOPING](DEVELOPING.md) 3절)
 - [ ] 핀을 바꿨다면 [PINS](PINS.md) 절차(운영 검증값 근거) 이행
-- [ ] 작성자 이메일 noreply id 형식, trailer 없음
+- [ ] 작성자 이메일이 실제 이메일(noreply 아님), trailer 없음
 
 ## 보안 취약점 신고
 

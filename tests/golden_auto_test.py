@@ -143,7 +143,7 @@ def setup(**kw):
     os.makedirs(G + "/gu"); os.makedirs(G + "/conf/veto.d")
     files = {"check.json": json.dumps({"current": {}, "upstream": kw.get("up", UP)}), "uamode": kw.get("uamode", "promote"),
              "pointer": "GOLDEN_IMAGE=tst-dev:1.5.0\n", "outdated": "2", "waiting": "alice", "updated": "1", "muarc": "0",
-             "mins.conf": "PASEO_EVALUATED=%s\n" % kw.get("evaluated", "0.21.5"), "meminfo": "MemTotal:       32000000 kB\nMemAvailable:   21540732 kB\n",
+             "mins.conf": "PASEO_EVALUATED=%s\n" % kw.get("evaluated", "0.21.5"), "Dockerfile": "ARG DEPS_MIN_AGE_HOURS=%s\n" % kw.get("age", 48), "meminfo": "MemTotal:       32000000 kB\nMemAvailable:   21540732 kB\n",
              "conf/golden-auto.conf": kw.get("conf", "NOTIFY_EMAIL=\nMEM_START_GIB=0\nMEM_ABORT_GIB=0\n")}
     files.update(kw.get("files", {}))
     for k, v in files.items():
@@ -155,7 +155,7 @@ def setup(**kw):
     m = load(CTL, "ga")
     m.STATE, m.CONF, m.NOTIFY_CFG, m.LOCK, m.MAIL = G + "/state", G + "/conf", G + "/notify.json", G + "/lock", TMP + "/mail"
     m.GOLDEN, m.RC_SRC, m.MUA, m.MINS, m.POINTER, m.GU = TMP + "/shim", TMP + "/rc.py", TMP + "/mua", G + "/mins.conf", G + "/pointer", G + "/gu"
-    m.OWNER_UID, m.POLL, m.MEMINFO = os.getuid(), 0.05, G + "/meminfo"
+    m.OWNER_UID, m.POLL, m.MEMINFO, m.DOCKERFILE = os.getuid(), 0.05, G + "/meminfo", G + "/Dockerfile"
     json.dump(kw.get("notify", {"notify_url": "http://127.0.0.1:5678/webhook/ops", "notify_token_file": G + "/tok"}), open(G + "/notify.json", "w"))
     open(G + "/tok", "w").write("시험값")
     clock = [kw.get("t", SUN_0110)]
@@ -230,7 +230,7 @@ m = setup()
 rc, out = call(m, "run")
 pins = json.loads(rd("pins-seen.json") or "{}")
 T("종료 0 · 상태 done", rc == 0 and st(m)["run"]["status"] == "done")
-T("채택 = 숙성 72시간 지난 AUTO 패치·마이너만(Codex·Bun·XlsxWriter)", pins == {"Codex": "0.2.1", "Bun": "1.4.3", "XlsxWriter": "3.3.0"})
+T("채택 = 숙성 48시간(Dockerfile ARG) 지난 AUTO 패치·마이너만(Codex·Bun·XlsxWriter)", pins == {"Codex": "0.2.1", "Bun": "1.4.3", "XlsxWriter": "3.3.0"})
 sk = " ".join(st(m)["run"]["skipped"])
 T("건너뜀: ★major·손 핀·deprecated·Paseo 평가 전(NEEDS_HUMAN)", all(x in sk for x in ("Vercel", "★major", "glab", "손 핀", "pnpm", "deprecated", "Paseo 0.22.1", "NEEDS_HUMAN")))
 T("숙성 대기: Claude Code 2.2.0(10시간)", any("Claude Code 2.2.0" in a for a in st(m)["run"]["aging"]))

@@ -10,7 +10,7 @@
 | 순서 | 단계 | 내용 | 멈추면 |
 |---|---|---|---|
 | 0 | 사전 점검 | HOLD·VETO 가 있으면 «이번 주 실행 안 함»(정보). 시간 창 00:40~04:25 밖이면 실행하지 않음. 루트 여유 < 15 GiB 면 긴급. 시작 조건(검사 파일 `GA_PHASE=start`)을 02:30 까지 2분 간격으로 기다림 | 포인터 그대로 |
-| 1 | 후보 계산 | `golden check --json --refresh` → AUTO 항목의 패치·마이너 중 게시 뒤 72시간이 지난 판만 채택. Paseo 는 `releases/mins.conf` 의 `PASEO_EVALUATED` 와 같을 때만(사람이 평가한 판) | ★major·손 핀·역행·deprecated/yanked·게시 시각 모름·평가 전 Paseo 는 그 항목만 건너뜀(주의) |
+| 1 | 후보 계산 | `golden check --json --refresh` → AUTO 항목의 패치·마이너 중 게시 뒤 `DEPS_MIN_AGE_HOURS`(Golden Dockerfile ARG — 빌드의 숙성 규칙과 같은 값, 기본 48)시간이 지난 판만 채택(1.18.0 까지 72). Paseo 는 `releases/mins.conf` 의 `PASEO_EVALUATED` 와 같을 때만(사람이 평가한 판) | ★major·손 핀·역행·deprecated/yanked·게시 시각 모름·평가 전 Paseo 는 그 항목만 건너뜀(주의) |
 | 2 | RC·승격 | 채택 목록을 `pins.json` 으로 고정 → `golden update-all --yes --pin-file pins.json --no-members`. 시작 전 남은 시간 150분 이상. 04:25 하드 스톱(승격 단계 [4/5] 면 04:29 까지 기다림). 도중 HOLD·VETO 면 원클릭을 멈춤(승격 단계면 끝나기를 기다림) | ①~④·도중 HOLD/VETO = 주의 · ⑤(RC·selftest·canary·승격 FAIL)·하드 스톱·SIGTERM = 긴급 |
 | 3 | 회원 컨테이너 갱신 | `<접두어>-member-update-all --skip-busy --deadline <04:20>`. 작업 중인 회원은 **절대 강제로 다시 만들지 않습니다**. 하드 스톱·SIGTERM·HOLD·VETO 는 회원과 회원 사이에서만 반영. 멈춘 컨테이너는 건드리지 않음 | 시간·정비 락 = 주의 · 실패·실행 중 컨테이너 감소 = 긴급 |
 | 4 | 점검 | 승격이 있었으면 포인터 = 승격 결과 · 이미지 있음 | 긴급 |

@@ -27,6 +27,7 @@ X
 cat > "$R/publish-github.sh" <<'X'
 #!/bin/bash
 # 가짜 publish: 로컬 산출물을 out/ 에 만들고 «GitHub» 서버 폴더에 올린다
+AUTHOR_EMAIL=owner@example.org
 H=$(cd "$(dirname "$0")" && pwd); DEVMARU_GH_REPO="${DEVMARU_GH_REPO:-o/r}"; touch "$SRV/PUBLISHED"; mkdir -p "$H/out"; bash "$H/kit/make-kit.sh" "$H/out"
 [ -e "$SRV/NO_UPLOAD" ] || cp "$H"/out/devmaru-kit-*.tar.gz* "$SRV/files/"; [ -e "$SRV/BAD_SHA" ] && echo 0000 > "$SRV/files/devmaru-kit-9.9.9.tar.gz.sha256"; exit 0
 X
@@ -52,7 +53,8 @@ esac; exit 0
 X
 chmod +x "$T/bin/curl" "$T/bin/gh"
 mkrepo(){ rm -rf "$SRV/git/o/r.git"; git init -q "$SRV/git/o/r.git"; ( cd "$SRV/git/o/r.git" && echo x > f && mkdir dev && cp "$(dirname "$REL")/ci-lint.sh" dev/ && ln -s . kit && git add -A && GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL="$1" GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL="$1" git commit -q -m "$2" ); }
-GOODMAIL=12345+owner@users.noreply.github.com
+GOODMAIL=owner@example.org
+printf '[user]\n\tname = owner\n\temail = owner@example.org\n' > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig"   # 공개하는 사람의 git 설정(가짜)
 reset(){ rm -rf "$SRV/PUBLISHED" "$SRV/NO_UPLOAD" "$SRV/BAD_SHA" "$SRV/gh.log" "$SRV/files"/* "$R/out" "$R/kit/FAIL_CHECK" "$R/kit/tests/RAN_ALL" "$R/.devmaru-denylist"; echo ok > "$SRV/files/install.sh"; mkrepo "$GOODMAIL" "devmaru 9.9.9"; }
 run(){ env PATH="$T/bin:$PATH" SRV="$SRV" DEVMARU_GH_REPO=o/r DEVMARU_GIT_BASE="$SRV/git" DEVMARU_GH_BASE=https://x DEVMARU_RAW_BASE=https://y bash "$R/dev/release.sh" "$@" > "$T/out.txt" 2>&1; }
 echo "== 드라이런"
@@ -71,7 +73,8 @@ if command -v ssh-keygen >/dev/null; then
   chk "키가 있으면 .sig 생성·gh 로 첨부·익명 다운로드 확인" bash -c "[ $rc = 0 ] && grep -q 'release upload v9.9.9' '$SRV/gh.log' && grep -q '서명 .sig 익명 다운로드' '$T/out.txt' && [ -s '$R/out/devmaru-kit-9.9.9.tar.gz.sig' ]"
 else echo "  건너뜀: ssh-keygen 없음 — 서명 시험"; fi
 reset; mkrepo "$GOODMAIL" $'devmaru 9.9.9\n\nCo-Authored-By: X <x@example.org>'; run --publish; rc=$?; chk "커밋 본문에 Co-Authored-By → 판정 실패(rc 1)" bash -c "[ $rc = 1 ] && grep -q 'Co-Authored-By 가 있습니다' '$T/out.txt'"
-reset; mkrepo noreply@users.noreply.github.com "devmaru 9.9.9"; run --publish; rc=$?; chk "id 없는 noreply 이메일 → 판정 실패" bash -c "[ $rc = 1 ] && grep -q 'noreply.github.com 형식이 아닙니다' '$T/out.txt'"
+reset; mkrepo 12345+owner@users.noreply.github.com "devmaru 9.9.9"; run --publish; rc=$?; chk "noreply 이메일 커밋 → 판정 실패" bash -c "[ $rc = 1 ] && grep -q 'noreply 주소입니다' '$T/out.txt'"
+reset; mkrepo other@example.org "devmaru 9.9.9"; run --publish; rc=$?; chk "publish 스크립트의 AUTHOR_EMAIL 과 다른 이메일 → 판정 실패" bash -c "[ $rc = 1 ] && grep -q '기대값(owner@example.org)과 다릅니다' '$T/out.txt'"
 reset; touch "$SRV/BAD_SHA"; run --publish; rc=$?; chk ".sha256 불일치 → 판정 실패" bash -c "[ $rc = 1 ] && grep -q '공개된 .sha256' '$T/out.txt'"
 reset; touch "$SRV/NO_UPLOAD"; run --publish; rc=$?; chk "릴리스 자산이 없으면(익명 다운로드 불가) 실패" bash -c "[ $rc = 1 ] && grep -q '익명 다운로드 실패' '$T/out.txt'"
 reset; mv "$R/publish-github.sh" "$R/pg.bak"; run --publish; rc=$?; chk "publish 스크립트가 없으면 실패" bash -c "[ $rc = 1 ] && grep -q 'publish 스크립트가 없음' '$T/out.txt'"; mv "$R/pg.bak" "$R/publish-github.sh"
@@ -85,7 +88,9 @@ rel2(){ env PATH="$T/bin:$PATH" SRV="$SRV" DEVMARU_GH_REPO=o/r DEVMARU_GIT_BASE=
 ncommits(){ git -C "$SRV/git/o/r.git" rev-list --count main; }
 reset2; pub --dry-run; rc=$?; chk "--dry-run: 계획·요약 출력, 푸시·릴리스 없음" bash -c "[ $rc = 0 ] && grep -q '== 계획' '$T/out.txt' && grep -q '변경 요약' '$T/out.txt' && grep -q 'dry-run' '$T/out.txt' && [ \$(git -C '$SRV/git/o/r.git' rev-list --count main) = 1 ] && ! grep -q 'release create' '$SRV/gh.log'"
 reset2; pub; rc=$?; chk "정상: 푸시(force 없음)·릴리스 생성·tarball+sha256 첨부·노트 파일" bash -c "[ $rc = 0 ] && [ \$(git -C '$SRV/git/o/r.git' rev-list --count main) = 2 ] && grep -q 'release create v9.9.9 --repo o/r' '$SRV/gh.log' && [ -s '$SRV/files/devmaru-kit-9.9.9.tar.gz' ] && [ -s '$SRV/files/devmaru-kit-9.9.9.tar.gz.sha256' ]"
-chk "커밋 작성자·커밋터 = <id>+<계정> noreply, trailer 없음" bash -c "[ \$(git -C '$SRV/git/o/r.git' log -1 --format=%ae) = 12345+owner@users.noreply.github.com ] && [ \$(git -C '$SRV/git/o/r.git' log -1 --format=%ce) = 12345+owner@users.noreply.github.com ] && ! git -C '$SRV/git/o/r.git' log -1 --format=%B | grep -qi co-authored"
+chk "커밋 작성자·커밋터 = 공개하는 사람의 git 설정(owner@example.org), trailer 없음" bash -c "[ \$(git -C '$SRV/git/o/r.git' log -1 --format=%ae) = owner@example.org ] && [ \$(git -C '$SRV/git/o/r.git' log -1 --format=%ce) = owner@example.org ] && ! git -C '$SRV/git/o/r.git' log -1 --format=%B | grep -qi co-authored"
+reset2; GIT_AUTHOR_EMAIL=1+x@users.noreply.github.com GIT_COMMITTER_EMAIL=1+x@users.noreply.github.com pub; chk "GIT_AUTHOR_EMAIL·GIT_COMMITTER_EMAIL 환경변수(noreply)는 무시" bash -c "[ \$(git -C '$SRV/git/o/r.git' log -1 --format=%ae%ce) = owner@example.orgowner@example.org ]"
+reset2; printf '[user]\n\tname = owner\n\temail = 1+owner@users.noreply.github.com\n' > "$T/gitconfig2"; GIT_CONFIG_GLOBAL="$T/gitconfig2" pub; rc=$?; chk "git 설정 이메일이 noreply 면 푸시 전에 중단" bash -c "[ $rc = 1 ] && grep -q 'noreply 주소' '$T/out.txt' && [ \$(git -C '$SRV/git/o/r.git' rev-list --count main) = 1 ]"
 chk "스크립트에 force push 없음" bash -c "! grep -E 'push[^#]*(--force|-f |--force-with-lease)' '$R2/dev/publish-github.sh'"
 reset2; touch "$SRV/RELEASE_EXISTS"; pub; rc=$?; chk "같은 버전 릴리스가 이미 있으면 푸시 전에 중단" bash -c "[ $rc = 1 ] && grep -q '이미 있습니다' '$T/out.txt' && [ \$(git -C '$SRV/git/o/r.git' rev-list --count main) = 1 ]"
 reset2; mkdir -p "$R2/out"; echo sig > "$R2/out/devmaru-kit-9.9.9.tar.gz.sig"; pub; chk ".sig 가 있으면 첨부" bash -c "grep -q 'tar.gz.sig' '$SRV/gh.log'"
