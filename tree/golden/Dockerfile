@@ -1,6 +1,6 @@
-ARG UV_VERSION=0.13.17
+ARG UV_VERSION=0.14.0
 # H3(2026-12-23): 태그는 바뀔 수 있어 digest 로 고정한다. UV_VERSION 을 올리면 golden-rc 가 같은 판의 digest 로 UV_DIGEST 도 바꾼다.
-ARG UV_DIGEST=sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9
+ARG UV_DIGEST=sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin
 
@@ -142,7 +142,7 @@ ENV COREPACK_HOME=/opt/corepack \
     COREPACK_DEFAULT_TO_LATEST=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-ARG PNPM_VERSION=12.29.0
+ARG PNPM_VERSION=12.30.1
 RUN mkdir -p "${COREPACK_HOME}" \
 && corepack enable \
 && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
@@ -151,7 +151,7 @@ RUN mkdir -p "${COREPACK_HOME}" \
 
 # Bun
 ENV BUN_INSTALL=/opt/bun
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
     && ln -s /opt/bun/bin/bun /usr/local/bin/bun \
     && ln -s /opt/bun/bin/bunx /usr/local/bin/bunx
@@ -170,9 +170,9 @@ RUN A="$(dpkg --print-architecture)"; S="${GLAB_SHA256}"; [ "$A" != arm64 ] || S
     && test "$(glab --version | head -1 | awk '{print $2}')" = "${GLAB_VERSION}"
 
 # GitHub CLI (gh) — Ubuntu 패키지(2.46.0)는 보안 권고가 다수 지난 낡은 버전이라 상류 릴리스 tarball 을 핀·체크섬으로 받는다(0.5.0).
-ARG GH_VERSION=2.107.0
-ARG GH_SHA256=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
-ARG GH_SHA256_ARM64=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+ARG GH_VERSION=2.108.0
+ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+ARG GH_SHA256_ARM64=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
 RUN A="$(dpkg --print-architecture)"; S="${GH_SHA256}"; [ "$A" != arm64 ] || S="${GH_SHA256_ARM64}"; \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${A}.tar.gz" -o /tmp/gh.tgz \
     && echo "${S}  /tmp/gh.tgz" | sha256sum -c - \
@@ -195,7 +195,7 @@ ARG DEPS_MIN_AGE_HOURS=72
 ARG PYTHON_PPTX_VERSION=1.0.2
 ARG LXML_VERSION=6.2.1
 ARG PILLOW_VERSION=13.0.0
-ARG XLSXWRITER_VERSION=3.3.6
+ARG XLSXWRITER_VERSION=3.3.7
 ARG TYPING_EXTENSIONS_VERSION=4.16.0
 
 RUN UV_EXCLUDE_NEWER="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" uv pip install --system --break-system-packages --no-cache \
@@ -210,7 +210,7 @@ RUN UV_EXCLUDE_NEWER="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%
 # Browser runtime
 # --------------------------------------------------------------------
 
-ARG PLAYWRIGHT_VERSION=1.66.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_GC=1

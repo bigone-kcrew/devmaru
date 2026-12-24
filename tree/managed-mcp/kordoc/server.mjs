@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* @@PFX@@-kordoc thin MCP 0.6.0 — 공식 kordoc-mcp(4.25.106)와 같은 도구·같은 응답.
+/* @@PFX@@-kordoc thin MCP 0.6.1 — 공식 kordoc-mcp(4.26.5)와 같은 도구·같은 응답.
    공식 도구 23개는 중앙 래퍼 /v1/mcp/call(API 1.15.0+)이 공식 kordoc-mcp 를 그대로 돌려 낸 응답(content)을 그대로 돌려준다.
    이 파일이 하는 일은 «파일 나르기»뿐이다: 인자 속 입력 경로의 파일을 올리고, 출력 경로를 격리 폴더 자리로 바꾸고,
    결과 파일을 회원 경로에 쓰고, 응답 글 속 격리 폴더 경로를 회원 경로로 되돌린다.
@@ -196,7 +196,7 @@ const OFFICIAL_TOOLS = [
  },
  {
   "name": "parse_pages",
-  "description": "문서의 특정 페이지 범위만 파싱합니다. PDF와 한컴 저장본 HWP/HWPX는 실제 페이지 기준(metadata.pageMode=layout), 조판 캐시가 없는 생성 파일은 섹션 단위 근사(pageMode=section)이고, reflow_pages 를 켜면 줄을 다시 짜서 센 쪽(pageMode=reflow)입니다.",
+  "description": "문서의 특정 페이지 범위만 파싱합니다. PDF와 한컴 저장본 HWP/HWPX는 실제 페이지 기준(metadata.pageMode=layout), 조판 캐시가 없는 생성 파일은 줄을 다시 짜서 센 쪽(pageMode=reflow)이고, reflow_pages=false 면 섹션 단위 근사(pageMode=section)입니다.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -216,7 +216,7 @@ const OFFICIAL_TOOLS = [
      "type": "boolean"
     },
     "reflow_pages": {
-     "description": "조판 캐시가 없어 섹션 근사가 되는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 실제 쪽에 가깝게 셉니다(pageMode=reflow, 기본 off, CLI --reflow-pages 대응). 쪽 번호는 kordoc 조판 추정이라 한글에서 연 쪽과 다를 수 있습니다",
+     "description": "조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 실제 쪽에 가깝게 셉니다(pageMode=reflow, 기본 켬, 글 40만 자나 문단·표 칸 50,000개를 넘는 문서는 true 를 줄 때만 다시 짬, false 면 섹션 근사 pageMode=section, CLI --no-reflow-pages 대응). 쪽 번호는 kordoc 조판 추정이라 한글에서 연 쪽과 다를 수 있습니다",
      "type": "boolean"
     }
    },
@@ -315,7 +315,7 @@ const OFFICIAL_TOOLS = [
      "type": "boolean"
     },
     "reflow_pages": {
-     "description": "조판 캐시가 없어 섹션 근사가 되는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 청크 pageNumber 를 실제 쪽에 가깝게 셉니다(기본 off, CLI --reflow-pages 대응)",
+     "description": "조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 청크 pageNumber 를 실제 쪽에 가깝게 셉니다(기본 켬, 글 40만 자나 문단·표 칸 50,000개를 넘는 문서는 true 를 줄 때만 다시 짬, false 면 섹션 근사, CLI --no-reflow-pages 대응)",
      "type": "boolean"
     },
     "chunk_offset": {
@@ -1935,7 +1935,7 @@ async function runHelper(args) {
 }
 
 const server = new Server(
-  { name: "@@PFX@@-kordoc", version: "0.6.0" },
+  { name: "@@PFX@@-kordoc", version: "0.6.1" },
   { capabilities: { tools: { listChanged: true } }, instructions: OFFICIAL_INSTRUCTIONS }
 );
 

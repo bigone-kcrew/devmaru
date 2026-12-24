@@ -72,7 +72,20 @@ def members():
     return out
 
 
+# 1.18.0: 한 회원이 느리면(디스크 I/O 포화 등) 그 회원은 이 주기만 건너뛰고, 회원 호출 전체를 RUN_BUDGET 초 안에서 끝낸다 —
+#   유닛 TimeoutStartSec(120초)에 걸려 서비스 전체가 실패(OnFailure 거짓 알림)하던 문제. 건너뛴 회원은 다음 주기(1분 뒤)에 다시 본다.
+RUN_BUDGET = float(E.get('AI_APP_RUN_BUDGET', 100)); MEMBER_TIMEOUT = 40
+_T0 = time.monotonic(); _SLOW = set()
+
+
 def run_member(m, args, inp=None):
+    if m in _SLOW:
+        return None
+    left = RUN_BUDGET - (time.monotonic() - _T0)
+    if left < 5:
+        log(f'회원 실행 건너뜀 {m} {args[0]}: 이번 주기 시간 예산({RUN_BUDGET:.0f}초) 소진 — 다음 주기에 다시')
+        _SLOW.add(m)
+        return None
     cmd = [MEMBER] + args
     if os.geteuid() == 0:
         try:
@@ -81,7 +94,11 @@ def run_member(m, args, inp=None):
             return None
         cmd = ['setpriv', f'--reuid={pw.pw_uid}', f'--regid={pw.pw_gid}', '--init-groups', '--'] + cmd
     try:
-        r = subprocess.run(cmd, input=inp, capture_output=True, text=True, timeout=40)
+        r = subprocess.run(cmd, input=inp, capture_output=True, text=True, timeout=min(MEMBER_TIMEOUT, left))
+    except subprocess.TimeoutExpired:
+        log(f'회원 실행 시간 초과 {m} {args[0]}: 이 회원은 이번 주기만 건너뜀')
+        _SLOW.add(m)
+        return None
     except Exception as e:
         log(f'회원 실행 실패 {m}: {e}')
         return None

@@ -201,7 +201,7 @@ echo "== D. golden-check 업스트림 캐시"
 GC="$S/tst-golden-check-real"; fakeify host/scripts/tst-golden-check "$GC"
 sed -i -e "s#/var/lib/tst#$FR/var/lib/tst#g" -e 's/os\.geteuid() == 0/True/' "$GC"
 printf 'ARG CLAUDE_CODE_VERSION=2.1.0\nARG BUN_VERSION=1.2.0\n' > "$D/Dockerfile"
-python3 -I - "$GC" "$FR/var/lib/tst/golden-check-cache.json" <<'PY' && ok "캐시: 6개 항목 통과" || ng "캐시 시험 실패"
+python3 -I - "$GC" "$FR/var/lib/tst/golden-check-cache.json" <<'PY' && ok "캐시: 7개 항목 통과" || ng "캐시 시험 실패"
 import importlib.machinery, importlib.util, json, os, stat, sys, urllib.error
 path, cache = sys.argv[1], sys.argv[2]
 def load(argv):
@@ -246,6 +246,24 @@ for env in ("tok-123", None):
 auth = [h.get("Authorization") for h in seen]
 assert auth == ["Bearer tok-123", None, None, None], auth
 print("  성공: 6) GITHUB_TOKEN 이 있으면 api.github.com 에만 Authorization, 없으면 지금처럼")
+import tempfile, types
+tf = tempfile.NamedTemporaryFile("w", delete=False); tf.write("tok-file\n"); tf.close(); os.chmod(tf.name, 0o600)
+m.GH_TOKEN_FILE = tf.name; os.environ.pop("GITHUB_TOKEN", None); real_os = m.os
+def fos(uid, mode):
+    st = lambda p: types.SimpleNamespace(st_uid=uid, st_mode=mode)
+    return types.SimpleNamespace(environ=os.environ, stat=st)
+m.os = fos(0, 0o100600); assert m.gh_token() == "tok-file"
+m.os = fos(0, 0o100644); assert m.gh_token() == ""
+m.os = fos(1000, 0o100600); assert m.gh_token() == ""
+os.environ["GITHUB_TOKEN"] = "tok-env"; m.os = fos(0, 0o100600); assert m.gh_token() == "tok-env"; os.environ.pop("GITHUB_TOKEN")
+m.os = real_os; m.GH_TOKEN_FILE = tf.name + ".none"; assert m.gh_token() == ""
+m.os = fos(0, 0o100600); m.GH_TOKEN_FILE = tf.name; seen.clear()
+for u in ("https://api.github.com/repos/a/b", "https://pypi.org/pypi/x/json"):
+    try: m.get(u)
+    except RuntimeError: pass
+assert [h.get("Authorization") for h in seen] == ["Bearer tok-file", None], seen
+m.os = real_os; os.unlink(tf.name)
+print("  성공: 7) GITHUB_TOKEN 없을 때 root 소유 0600 토큰 파일만 사용(그 밖·파일 없음은 익명, 환경 변수 우선, api.github.com 에만)")
 PY
 chk "check 출력: JSON 에 checked_at·from_cache, 표에 조회 시각·--refresh 안내" bash -c "grep -q 'upstream=rows, \*\*meta' '$GC' && grep -q -- '--refresh' '$GC'"
 echo "== E. golden-changes(1.13.0) — rc 가 남긴 Dockerfile.pre-<버전> 과의 ARG 차이로 변경 내용 자동 작성"

@@ -43,7 +43,7 @@
 | `/etc/<접두어>/golden-auto/veto.d/` | 다른 시스템이 «지금은 하지 마» 를 놓는 곳(§5) |
 | `/etc/<접두어>/golden-auto/guards.d/` | 사이트 검사 파일(§5) |
 | `/etc/<접두어>/golden-auto/keep-images.list` | 지우지 않을 이미지(태그 또는 `sha256:` ID, `#` 주석) |
-| `/etc/<접두어>/golden-auto/github.token` | (선택) GitHub 읽기 전용 토큰 — root 소유 0600 일 때만 씀 |
+| `/etc/<접두어>/golden-auto/github.token` | (선택) GitHub 읽기 전용 토큰 — root 소유 0600 일 때만 씀. 1.18.0 부터 `golden check`(웹 «Golden» 탭·원클릭 업데이트)도 이 파일을 읽음 — 모듈을 켜지 않아도 파일만 두면 됨 |
 | `/var/lib/<접두어>/golden-auto/` | 상태·감사 기록·outbox·ALERT·로그(root 0700/0600) |
 
 ## 3. 켜기

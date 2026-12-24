@@ -211,7 +211,7 @@ def update_all(yes, min_gb, disk_path):
     lim = [x.get("name") for x in up if x.get("state") == "error" and x.get("rate_limited") or x.get("cached_at")]
     if lim:
         stop("②", "판정 불가 — 업스트림 조회 한도 초과(GitHub API 403/429): %s. 한도가 풀린 뒤(최대 1시간) 다시 실행하세요"
-                  "(GITHUB_TOKEN 을 설정하면 한도가 늘어납니다 — CLI 에서 sudo GITHUB_TOKEN=… @@PFX@@-golden update-all)" % ", ".join(map(str, lim)))
+                  "(읽기 전용 토큰을 /etc/@@PFX@@/golden-auto/github.token 에 root 0600 으로 두면 한도가 늘어납니다)" % ", ".join(map(str, lim)))
     bad = [x.get("name") for x in up if x.get("state") == "error"]
     if bad:
         stop("②", "업스트림 조회 실패: " + ", ".join(map(str, bad)))

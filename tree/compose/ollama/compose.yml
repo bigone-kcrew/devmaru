@@ -3,7 +3,7 @@
 services:
   @@PFX@@-ollama:
     container_name: @@PFX@@-ollama
-    image: ollama/ollama:0.40.19
+    image: ollama/ollama:0.40.25
     restart: unless-stopped
     mem_limit: 3758096384          # 3.5GiB (기존과 동일)
     memswap_limit: 3758096384      # 2026-10-21: 스왑 비활성(= mem_limit). 모델 메모리가 스왑으로 내려가 임베딩이 9초 걸린 적이 있어(18:50) 막는다

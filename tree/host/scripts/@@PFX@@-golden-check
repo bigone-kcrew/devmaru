@@ -54,12 +54,30 @@ def sh(*cmd):
         return ""
 
 
+GH_TOKEN_FILE = "/etc/@@PFX@@/golden-auto/github.token"   # 1.18.0: GITHUB_TOKEN 이 없을 때 읽는 읽기 전용 토큰(root 소유 0600 일 때만). 없으면 익명
+
+
+def gh_token():
+    t = os.environ.get("GITHUB_TOKEN")
+    if t:
+        return t
+    try:
+        s = os.stat(GH_TOKEN_FILE)
+        if s.st_uid != 0 or s.st_mode & 0o077:
+            return ""
+        with open(GH_TOKEN_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def get(url, method="GET"):
     if not url.startswith("https://"):
         raise ValueError("https 주소만 조회한다: " + url)
     hdr = {"User-Agent": "@@PFX@@-golden-check"}
-    if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):   # 있으면 인증(시간당 한도가 늘어난다). 값은 출력하지 않는다
-        hdr["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    tok = gh_token() if url.startswith("https://api.github.com/") else ""
+    if tok:   # 있으면 인증(익명 시간당 60회 → 5000회). 값은 출력하지 않는다
+        hdr["Authorization"] = "Bearer " + tok
     req = urllib.request.Request(url, method=method, headers=hdr)
     with _OPENER.open(req, timeout=25) as r:
         return r if method == "HEAD" else json.load(r)
