@@ -7,6 +7,7 @@ K="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$K/.." && pwd)"; T=$(mktemp -
 ok(){ P=$((P+1)); echo "  성공: $*"; }; ng(){ F=$((F+1)); echo "  실패: $*"; }
 chk(){ local d="$1"; shift; if "$@"; then ok "$d"; else ng "$d"; [ -z "${DBG:-}" ] || echo "    >> $*"; fi }
 SRV="$T/srv"; mkdir -p "$SRV/git/o" "$T/bin"
+printf '[user]\n\tname = owner\n\temail = owner@example.org\n' > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig"   # 1.18.1: dev 공개 도구는 공개하는 사람의 전역 git 설정을 작성자로 쓴다(CI 러너에는 없음)
 # 가짜 gh: 로그인·릴리스·CI 실행 조회. CI_CONC 로 결론을 정한다.
 cat > "$T/bin/gh" <<'X'
 #!/bin/bash
