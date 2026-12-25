@@ -8,6 +8,33 @@
 
 ---
 
+## 1.19.0 — 2026-12-25 — `member-update-all --force-user` · Golden 1.4.5(Codex 0.180.0 · Paseo 0.22.4)
+
+> **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.4 → 1.4.5, 회원 컨테이너 재생성 필요). `update` 가 Golden 새 이미지를 빌드합니다(60 단계, 수십 분·인터넷 필요).
+
+### ✨ 바뀐 것 — 회원 1명만 «작업 중» 무시: `member-update-all --force-user <ID>`
+- 지정한 회원 **1명**의 «작업 중» 판정(tmux 세션 수 또는 golden-auto 켬이면 busy 판정)만 무시하고 갱신합니다. 그 회원의 열린 세션(tmux·에이전트)은 끊깁니다 — 실행하면 경고 줄을 내고 `logger`(journal)에 «force-user <ID> (by <sudo 사용자>)» 를 남깁니다.
+- 다른 옵션과 함께 쓸 수 있습니다(`--check`·`--skip-busy`·`--skip-busy --deadline`). 다른 회원이 작업 중이면 `--skip-busy` 없이는 기존대로 전체 BLOCKED 입니다(강제는 지정한 1명에게만).
+- 없는 ID·정지 회원·갱신 제외 회원·잘못된 ID·두 번 지정은 아무것도 바꾸기 전에 거부합니다. 옵션이 없으면 동작이 예전과 같습니다. 웹 원클릭·golden-auto·`--json` 은 이 옵션을 쓰지 않습니다.
+- 배경: 작업 중인 회원 때문에 갱신이 막혔을 때 임시 사본에서 판정 도구를 바꿔 우회하던 일을 정식 옵션으로 만들었습니다.
+
+### ✨ 바뀐 것 — Golden 이미지 1.4.4 → 1.4.5
+- 올림: Codex 0.178.0 → **0.180.0**(npm 게시 2026-12-23 01:52 UTC, 이 릴리스 시각 06:00 UTC 기준 52시간) · Paseo 0.21.5 → **0.22.4**(npm 게시 2026-12-23 01:22 UTC, 52시간. 원본 운영 Golden 0.6.10 이 평가·채택한 값이라 `PASEO_EVALUATED` 도 0.22.4).
+- **보류**(게시 48시간 미달 — 1.4.4 값 그대로): Claude Code 2.1.358(npm 게시 12-24 03:45 UTC, 26시간) · Antigravity 1.6.4(GitHub 게시 12-24 04:25 UTC, 26시간). 다음 릴리스 또는 `golden-auto` 로 올라갑니다.
+- 회차 검사 `releases/1.4.5.checks` 는 1.4.4 와 같은 항목입니다(기대값은 Dockerfile ARG·mins.conf 에서 읽음).
+
+### 해당 없음(원본 운영 서버의 자동화 중 킷에 구조가 없는 것)
+- kordoc A/B 판정·canary·thin MCP 자동 재생성·최신 버전 캐시·canary 예약 타이머는 원본 운영 서버의 `service-update` 하네스 기능입니다. 킷의 `service-update` 는 compose 이미지 교체 도구라 같은 구조가 없어 옮기지 않았습니다.
+
+### ⚠ 호환 영향
+- Golden 1.4.5 새 이미지 빌드와 회원 컨테이너 재생성(`member-update-all`)이 필요합니다.
+
+### ⚠️ 이번 릴리스의 시험 범위
+- ✅ 전체 시험 `run-all` 통과 **107** / 실패 0 / 건너뜀 2(1.18.1: 106). 새 시험 `member_force_1190_test.sh`(23항목: --check·적용·거부·옵션 조합). `check-release.sh` 통과.
+- **VM 미실시**(가짜 root·가짜 docker 시험만). Golden 1.4.5 이미지는 이 릴리스에서 새로 빌드해 보지 않았다(Dockerfile ARG 두 줄·mins.conf.seed·checks 만 바뀜 — 설치 단계 60 이 빌드).
+
+---
+
 ## 1.18.1 — 2026-12-25 — 공급망 숙성 72시간 → 48시간 · Golden 1.4.4(glab 1.141.0) · README 정비 · 릴리스 커밋 작성자 규칙
 
 > **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.3 → 1.4.4, 회원 컨테이너 재생성 필요). `update` 가 Golden 새 이미지를 빌드합니다(60 단계, 수십 분·인터넷 필요).

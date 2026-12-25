@@ -149,6 +149,7 @@ sudo <접두어>-site-caddy shared on|off    # 공용 정적 공개(portal 주�
 sudo <접두어>-update [릴리스 주소]       # 주소를 생략하면 설치할 때 쓴 주소
 sudo <접두어>-member-update-all --check   # 회원 컨테이너 갱신 사전 점검
 sudo <접두어>-member-update-all           # 전체 회원을 새 Golden 이미지로 갱신
+sudo <접두어>-member-update-all --force-user <ID>   # 그 회원 1명만 «작업 중» 판정을 무시하고 갱신(그 회원의 열린 세션이 끊김 — 1.19.0)
 ```
 
 - `update` 는 모든 설치 단계를 **다시 실행**합니다(비밀·설정은 유지, Golden 은 버전이 바뀔 때만 다시 빌드).

@@ -231,12 +231,12 @@ RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
 
-ARG CODEX_VERSION=0.178.0
+ARG CODEX_VERSION=0.180.0
 RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @openai/codex@${CODEX_VERSION} \
     && rm -rf /root/.npm \
     && codex --version | grep -F "${CODEX_VERSION}"
 
-ARG PASEO_VERSION=0.21.5
+ARG PASEO_VERSION=0.22.4
 RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @getpaseo/cli@${PASEO_VERSION} \
     && rm -rf /root/.npm \
     && paseo --version | grep -Fx "${PASEO_VERSION}"
