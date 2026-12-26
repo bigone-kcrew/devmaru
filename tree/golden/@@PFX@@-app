@@ -4,7 +4,7 @@
 #                           --start: 컨테이너가 다시 만들어진 뒤 앱이 꺼져 있으면 서버가 이 명령으로 다시 시작)
 #   @@PFX@@-app status [이름]    결과 보기        @@PFX@@-app list    내 요청 목록        @@PFX@@-app ports    내 포트 범위·규칙
 #   @@PFX@@-app password <이름>  --basic 로그인 정보   @@PFX@@-app renew <이름> [--days N]  만료 연장        @@PFX@@-app off <이름>  공개 중지
-#   @@PFX@@-app log <이름>       앱 로그(--start 로 시작한 것)    @@PFX@@-app template django|fastapi|node [폴더]  공개용 시작 골격 만들기(Flask 등 다른 프레임워크도 포트·시작 명령만 맞으면 됨)
+#   @@PFX@@-app log <이름>       앱 로그(--start 로 시작한 것)    @@PFX@@-app template django|fastapi|node [앱이름|폴더]  공개용 시작 골격 만들기(앱이름만 주면 app/<앱이름>/, Flask 등 다른 프레임워크도 포트·시작 명령만 맞으면 됨)
 #   @@PFX@@-app db status|dsn|schema <앱>|backup|psql   내 PostgreSQL(관리자가 발급, 암호는 ~/.pgpass 에서만 읽음 — 출력·파일·코드에 넣지 않는다)
 # 공개하면 인터넷(허용 IP)에서 누구나 접속한다(--basic 이 아니면 로그인 없음). 공개 전에 사용자에게 무엇을 공개하는지 먼저 확인받는다.
 set -euo pipefail
@@ -13,7 +13,7 @@ nm(){ [[ ${1:-} =~ ^[a-z][a-z0-9-]{1,30}$ && ! ${1:-} =~ -$ ]] || { echo "이름
 have(){ [[ -f $D/$1.app ]] || { echo "요청 없음: $1 (@@PFX@@-app list)" >&2; exit 2; }; }
 mk(){ mkdir -p "$D"; chmod 700 "$HOME/.@@PFX@@" "$D" 2>/dev/null || true; }
 get(){ sed -n "s/^$2=//p" "$D/$1.app" | tail -1; }
-# 앱 소스 위치 규칙: /workspace/<프로젝트>/app (앱이 여럿이면 app/<앱이름>) · 공용은 /shared/workspaces/<프로젝트>/app. publish/·.private/ 안은 안 된다.
+# 앱 소스 위치 규칙: /workspace/<프로젝트>/app/<앱이름> (앱마다 폴더 하나, 첫 앱도 같다) · 공용은 /shared/workspaces/<프로젝트>/app/<앱이름>. 예전처럼 app/ 루트에 둔 앱은 경고만 한다. publish/·.private/ 안은 안 된다.
 ROOTS=${AI_APP_ROOTS:-/workspace|/shared/workspaces}; APP_DIR_RE="^($ROOTS)/[A-Za-z0-9_-]+/app(/[A-Za-z0-9._-]+)*\$"
 check_app_dir(){ local p; p=$(realpath -e -- "$1" 2>/dev/null) || { echo "--dir 폴더가 없습니다: $1" >&2; return 1; }
   [[ -d $p && $p =~ $APP_DIR_RE ]] || { echo "--dir 는 /workspace/<프로젝트>/app(또는 그 아래) 폴더여야 합니다: $p" >&2; return 1; }
@@ -27,6 +27,7 @@ case "${1:-}" in
     [[ -z $days || $days =~ ^[0-9]{1,3}$ ]] || { echo "--days 는 숫자" >&2; exit 2; }
     [[ -n $dir ]] || dir=$(app_dir_default)
     if [[ -n $dir ]]; then dir=$(check_app_dir "$dir") || exit 2; fi
+    if [[ -n $dir && $dir =~ /app$ ]] && ! [[ -f $D/$n.app && $(get "$n" dir) == "$dir" ]]; then echo "경고: 앱을 app/ 루트에 두면 같은 프로젝트의 다른 앱과 섞입니다. 새 앱은 app/<앱이름>/ 에 두세요(이미 공개한 앱은 그대로 둬도 됩니다)." >&2; fi
     mk; { echo "port=$port"; echo "access=$access"; [[ -n $days ]] && echo "days=$days"; if [[ -f $D/$n.app ]]; then r=$(get "$n" renewed); [[ -n $r ]] && echo "renewed=$r"; [[ -z $start ]] && start=$(get "$n" start); [[ -z $dir ]] && dir=$(get "$n" dir); fi; [[ -n $dir ]] && echo "dir=$dir"; [[ -n $start ]] && echo "start=$start"; true; } > "$D/$n.app.tmp"; mv -f "$D/$n.app.tmp" "$D/$n.app"
     if command -v ss >/dev/null; then
       ls=$(ss -H -ltn "sport = :$port" 2>/dev/null | awk '{print $4}' | head -3 | tr '\n' ' ')
@@ -45,9 +46,9 @@ case "${1:-}" in
   off) nm "${2:-}"; have "$2"; rm -f "$D/$2.app" "$D/$2.status" "$D/$2.secret"; echo "공개 중지 요청: $2 (1분 안에 주소가 닫힙니다). 컨테이너 안의 앱 프로세스는 직접 종료하세요.";;
   log) nm "${2:-}"; [[ -f $D/$2.log ]] && tail -n "${3:-50}" "$D/$2.log" || echo "로그 없음(--start 로 시작한 앱만 기록)";;
   template) kind=${2:-}; dir=${3:-}
-    case $kind in django|fastapi|node) ;; *) echo "사용: @@PFX@@-app template django|fastapi|node [폴더]  (프로젝트 폴더 안에서 폴더를 생략하면 ./app 에 만듭니다)" >&2; exit 2;; esac
-    if [[ -z $dir ]]; then proj=$(printf '%s' "$PWD" | grep -oE "^($ROOTS)/[A-Za-z0-9_-]+" || true); [[ -n $proj ]] && dir=$proj/app; fi
-    [[ -n $dir ]] || { echo "사용: @@PFX@@-app template django|fastapi|node [폴더]  (프로젝트 폴더 안에서 폴더를 생략하면 ./app 에 만듭니다)" >&2; exit 2; }
+    case $kind in django|fastapi|node) ;; *) echo "사용: @@PFX@@-app template django|fastapi|node [앱이름|폴더]  (프로젝트 폴더 안에서 생략하면 app/<종류>, 앱이름만 주면 app/<앱이름> 에 만듭니다)" >&2; exit 2;; esac
+    if [[ -z $dir || $dir =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then proj=$(printf '%s' "$PWD" | grep -oE "^($ROOTS)/[A-Za-z0-9_-]+" || true); [[ -n $proj ]] && dir=$proj/app/${dir:-$kind}; fi
+    [[ -n $dir ]] || { echo "사용: @@PFX@@-app template django|fastapi|node [앱이름|폴더]  (프로젝트 폴더 안에서 생략하면 app/<종류>, 앱이름만 주면 app/<앱이름> 에 만듭니다)" >&2; exit 2; }
     [[ ! -e $dir || -z $(ls -A "$dir" 2>/dev/null) ]] || { echo "폴더가 비어 있어야 합니다: $dir" >&2; exit 2; }
     mkdir -p "$dir"; cd "$dir"; port=$(sed -n 's/.*포트 \([0-9]*\)-.*/\1/p' "$D/.ports" 2>/dev/null | head -1 || true); port=${port:-8100}
     printf '__pycache__/\n*.pyc\n.venv/\n.secret_key\n.env\nnode_modules/\nstaticfiles/\ndb.sqlite3\n' > .gitignore
