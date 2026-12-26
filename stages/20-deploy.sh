@@ -59,9 +59,12 @@ done; fi
 if [ -d "$R/host/pam" ]; then install -m 0644 "$R"/host/pam/* /usr/share/pam-configs/; pam-auth-update --package >/dev/null 2>&1 || echo "경고: pam-auth-update 실패 — 비밀번호 동기화가 꺼져 있을 수 있음"; fi
 cp_tree golden "$O/images/dev"; rm -rf "$O"/images/dev/skills/memory-{save,forget,status}   # 1.2.0: 제거된 memory 스킬(rsync 는 지우지 않으므로 옛 설치에 남은 것을 치운다)
 install -d -m 0755 "$O/images/dev/releases"   # Golden 운영 도구(<접두어>-golden)의 릴리스 기록 자리
+PGP=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' "$O/compose/postgres/compose.yml" 2>/dev/null | head -1 || true)   # 1.21.0: 덮어쓰기 전 PostgreSQL 핀(메이저 변경 보호 판단용)
 N8P=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' "$O/compose/n8n/compose.yml" 2>/dev/null | head -1 || true)   # 1.12.2: 덮어쓰기 전 n8n 핀(메이저 변경 보호 판단용)
 cp_tree images/postgres "$O/images/postgres"; cp_tree compose "$O/compose"
 # 1.12.2: n8n 메이저 변경 보호 — 기존 n8n 과 메이저가 다르면 image 줄을 지금 이미지로 되돌려 보류(--n8n-major-ok 이면 백업·검사 뒤 진행, 실패하면 중단)
+# 1.21.0: PostgreSQL 메이저 변경 보호 — 기존 DB 와 메이저가 다르면 image 줄을 지금 이미지로 되돌려 보류한다(자동 변환은 하지 않는다 — docs/POSTGRES.md)
+[ -f "$O/compose/postgres/compose.yml" ] && { bash "$KIT/lib/pg-major-guard.sh" apply "$O/compose/postgres/compose.yml" "$PGP" || exit 1; }
 [ -f "$O/compose/n8n/compose.yml" ] && { bash "$KIT/lib/n8n-major-guard.sh" apply "$O/compose/n8n/compose.yml" "$N8P" || exit 1; }
 # 1.9.7: 운영 안내 페이지(/ops)를 기본 제공 — 이미 있으면 덮어쓰지 않는다(운영자가 고쳤을 수 있다. 새 판으로 바꾸려면 파일을 지우고 이 단계를 다시)
 if [ -f "$R/ops/index.html" ]; then

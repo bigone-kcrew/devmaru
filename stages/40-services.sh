@@ -12,7 +12,7 @@ wait_ctr(){ # <컨테이너> <초>
   done; echo "  > $c 상태: $st"; return 1; }
 echo "== 서비스 기동"
 echo "  > postgres 이미지 빌드(pgvector · pg_bigm 컴파일, 몇 분 걸림)"
-docker build -q -t "$PFX-postgres:18-pgvector087-bigm" "$O/images/postgres" >/dev/null && pass "이미지 $PFX-postgres:18-pgvector087-bigm" || { fail "postgres 이미지 빌드 실패"; echo "결과: 실패"; exit 1; }
+docker build -q -t "$PFX-postgres:19-pgvector100-bigm" "$O/images/postgres" >/dev/null && pass "이미지 $PFX-postgres:19-pgvector100-bigm" || { fail "postgres 이미지 빌드 실패"; echo "결과: 실패"; exit 1; }
 # 1.8.3 I1: 공용 도구는 compose 에 고정 IP 가 들어 있다. 그 IP 가 실제 망 서브넷 밖이거나 이미 다른 컨테이너가 쓰면 compose up 이 실패해 «이미 떠 있던 서비스가 내려간 채» 끝난다(업데이트 중 DB 정지).
 # 사전 검사가 거부(rc 2)하면 이미 있는 고정 IP 서비스는 재생성하지 않고 경고 + netiso 미적용(85 단계가 마커를 보고 건너뜀)으로 계속한다(fail-open). 검사 자체가 안 되면(rc 1·도구 없음) 예전처럼 진행한다.
 NETISO_MARK="${INSTALL_STATE:-/var/lib/$PFX/install}/netiso-skip"; rm -f "$NETISO_MARK"; netiso_pre=0

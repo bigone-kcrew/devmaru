@@ -1,18 +1,18 @@
-# PostgreSQL 18.7 + pgvector 0.8.7 + pg_bigm v1.2-20261118 (verified 2026-12-04).
+# PostgreSQL 19.0 + pgvector 1.0.0 + pg_bigm v1.2-20261118 (verified 2026-12-26).
 # - Base is the official postgres image pinned by digest (rebuilt tags cannot change the result).
 #   MUST stay on -bookworm (glibc 2.36): the unsuffixed tag is trixie (glibc 2.41), which changes
 #   text collation and forces a REINDEX of every text btree index.
 # - pgvector and pg_bigm are built from tags and the commit is verified.
 # - Server headers are pinned to the server version ($PG_VERSION); the pg_bigm out-of-range-read
-#   fix only takes effect when built against 18.2+ headers.
+#   fix only takes effect when built against 18.2+ headers (19.x qualifies).
 # - Multi-stage: pgvector/pg_bigm are compiled in a builder stage (build-essential needs the newest libc6-dev/libc6,
 #   so libc6 must NOT be held there); the final image stays on the pinned base and only receives the built files,
 #   so its glibc (collation safety) never changes.
-ARG PG_BASE=postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+ARG PG_BASE=postgres:19.0-bookworm@sha256:4883da92f5782327992f60b6ce96c4f20040c73bad8486cf8c40f9ed4c0b578b
 FROM ${PG_BASE} AS builder
 
-ARG PGVECTOR_REF=v0.8.7
-ARG PGVECTOR_SHA=f37c13f68b57d2c3472b2214fbcff699d6d34876
+ARG PGVECTOR_REF=v1.0.0
+ARG PGVECTOR_SHA=5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc
 ARG PG_BIGM_REF=v1.2-20261118
 ARG PG_BIGM_SHA=a372ba66e192bc2cdc9dfe6e482d167fecc9a1c2
 

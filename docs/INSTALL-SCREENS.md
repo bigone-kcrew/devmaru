@@ -77,7 +77,7 @@
 [5/22] 서비스 기동
     == 서비스 기동
       > postgres 이미지 빌드(pgvector · pg_bigm 컴파일, 몇 분 걸림)
-    성공: 이미지 devmaru-postgres:18-pgvector087-bigm
+    성공: 이미지 devmaru-postgres:19-pgvector100-bigm
     성공: postgres (postgres)
     성공: n8n (n8n)
     성공: files (sftpgo)

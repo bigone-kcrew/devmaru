@@ -2,9 +2,9 @@
 
 # 데브마루 — 작은 조직을 위한 개발 서버 설치 도구
 
-> 남는 PC 한 대를 **우리 팀의 개발 서버**로 만들어 줍니다. 셀프호스팅(내 서버에 직접 설치) · MIT 라이선스 · 1.20.0 베타
+> 남는 PC 한 대를 **우리 팀의 개발 서버**로 만들어 줍니다. 셀프호스팅(내 서버에 직접 설치) · MIT 라이선스 · 1.21.0 베타
 >
-> 최신 릴리스: [v1.20.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.20.0)
+> 최신 릴리스: [v1.21.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.21.0)
 
 ## 이게 무엇인가요
 

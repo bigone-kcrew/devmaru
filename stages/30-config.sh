@@ -80,7 +80,7 @@ fi
 [ -e "$E/catalog-api.env" ] || { : > "$E/catalog-api.env"; chmod 0600 "$E/catalog-api.env"; echo "성공: 생성 $E/catalog-api.env (빈 파일 — 공공데이터 API 키가 있으면 DATA_GO_KR_API_KEY=… 를 넣으세요)"; }
 mk "$O/config/platform.env" <<X
 POSTGRES_MAJOR=18
-POSTGRES_IMAGE=$PFX-postgres:18-pgvector087-bigm
+POSTGRES_IMAGE=$PFX-postgres:19-pgvector100-bigm
 POSTGRES_REQUIRE_PGVECTOR=true
 POSTGRES_REQUIRE_PG_BIGM=true
 PGVECTOR_VERSION=0.8.6

@@ -16,7 +16,7 @@
 | Kordoc | **여러 곳이 한 버전으로 맞아야 함**: `compose/kordoc/package.json`·`package-lock.json`(의존성), `compose/kordoc/compose.yml` 이미지 태그, `compose/kordoc/Dockerfile` 의 `FROM node:<버전>`. `build_inputs_test.sh` 가 일치를 검사 |
 | MarkItDown | `compose/markitdown/Dockerfile` 의 `pip install 'markitdown[…]==<버전>'`, 태그는 `compose/markitdown/compose.yml`(라벨과 실제 버전이 달라도 동작에는 영향 없음) |
 | 파이썬 베이스 | `compose/markitdown/Dockerfile`·`compose/crawl4ai/api/Dockerfile` 의 `FROM python:3.12-slim`(digest 없음 — 시험의 허용 목록에 사유가 있음) |
-| PostgreSQL·pgvector·pg_bigm | `images/postgres/Dockerfile` 의 `ARG PG_BASE`(태그+digest)·`PGVECTOR_REF/SHA`·`PG_BIGM_REF/SHA`. 이미지 태그는 `compose/postgres/compose.yml`. `stages/30-config.sh` 의 `PGVECTOR_VERSION=` 은 표시용인데 이미지와 값이 다름(알려진 불일치, 읽는 곳 없음) |
+| PostgreSQL·pgvector·pg_bigm (19.0 · 1.21.0 부터. 메이저 변경 보호는 `lib/pg-major-guard.sh`, 이행 안내 [POSTGRES](POSTGRES.md)) | `images/postgres/Dockerfile` 의 `ARG PG_BASE`(태그+digest)·`PGVECTOR_REF/SHA`·`PG_BIGM_REF/SHA`. 이미지 태그는 `compose/postgres/compose.yml`. `stages/30-config.sh` 의 `PGVECTOR_VERSION=` 은 표시용인데 이미지와 값이 다름(알려진 불일치, 읽는 곳 없음) |
 | Golden(개발환경) 도구 | `golden/Dockerfile` 의 `ARG …_VERSION=`(uv·Node deb·pnpm·bun·glab·gh·Playwright·Claude Code·Codex·Paseo·Antigravity·ponytail·archify·agent-browser·superpowers 등)과 `ARG …_COMMIT=`·`…_SHA256=` |
 | Golden 서드파티 재료 | `golden/fetch-upstream.sh` — 스킬·플러그인의 **커밋·sha256 이 여기에도** 적힘 |
 | Golden 이미지 버전 | `golden/GOLDEN_VERSION`(킷 버전과 별개), 회차 검증 `golden/releases/<버전>.checks`(기대값은 Dockerfile ARG 에서 읽음) · 평가한 최소 버전·Paseo `golden/releases/mins.conf.seed`(설치 때 `mins.conf` 로, 이후 운영자가 관리) |

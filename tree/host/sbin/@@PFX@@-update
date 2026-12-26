@@ -69,6 +69,11 @@ G=$(tar -xzOf "$T/kit.tar.gz" --wildcards '*/lib/n8n-major-guard.sh' 2>/dev/null
 NI=$(tar -xzOf "$T/kit.tar.gz" --wildcards '*/tree/compose/n8n/compose.yml' 2>/dev/null | sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' | head -1 || true)
 PI=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' /opt/@@PFX@@/compose/n8n/compose.yml 2>/dev/null | head -1 || true)
 [ -n "$G" ] && [ -n "$NI" ] && { PFX=@@PFX@@ bash -c "$G" n8n-major-guard status "$NI" "$PI" || true; }
+# 1.21.0: PostgreSQL 메이저 변경 보호 — 위와 같은 방식(읽기 전용, 새 릴리스의 판단 코드)
+GP=$(tar -xzOf "$T/kit.tar.gz" --wildcards '*/lib/pg-major-guard.sh' 2>/dev/null || true)
+PN=$(tar -xzOf "$T/kit.tar.gz" --wildcards '*/tree/compose/postgres/compose.yml' 2>/dev/null | sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' | head -1 || true)
+PO=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*//p' /opt/@@PFX@@/compose/postgres/compose.yml 2>/dev/null | head -1 || true)
+[ -n "$GP" ] && [ -n "$PN" ] && { PFX=@@PFX@@ bash -c "$GP" pg-major-guard status "$PN" "$PO" || true; }
 echo "========================================================"
 [ "$CHECK" = 1 ] && { echo "안내: --check 이므로 여기까지만 보여 줍니다. 적용하려면 sudo @@PFX@@-update"; exit 0; }
 if [ "$YES" = 0 ] && [ -t 0 ]; then
