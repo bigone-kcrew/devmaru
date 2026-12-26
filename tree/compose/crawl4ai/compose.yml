@@ -1,7 +1,7 @@
 # crawl4ai (회원·중앙용): 중앙 엔진 + 회원 MCP 안전 게이트웨이.
 # 엔진 이미지 태그는 맨 위 x-crawl4ai-image 한 줄만 고친다(update-crawl4ai.sh 가 이 줄을 바꾼다).
 # 토큰·SECRET_KEY 는 같은 디렉터리 .env 하나(root 600)에서 읽는다.
-x-crawl4ai-image: &c4ai-image unclecode/crawl4ai:0.9.6
+x-crawl4ai-image: &c4ai-image unclecode/crawl4ai:0.9.7
 
 services:
   crawl4ai:

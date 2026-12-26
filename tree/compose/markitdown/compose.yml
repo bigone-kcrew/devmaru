@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: @@PFX@@-markitdown:0.1.2
+    image: @@PFX@@-markitdown:0.1.3
     container_name: markitdown
     restart: unless-stopped
 

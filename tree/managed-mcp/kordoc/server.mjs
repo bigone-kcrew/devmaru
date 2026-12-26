@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* @@PFX@@-kordoc thin MCP 0.6.1 — 공식 kordoc-mcp(4.26.5)와 같은 도구·같은 응답.
+/* @@PFX@@-kordoc thin MCP 0.6.3 — 공식 kordoc-mcp(4.26.15)와 같은 도구·같은 응답.
    공식 도구 23개는 중앙 래퍼 /v1/mcp/call(API 1.15.0+)이 공식 kordoc-mcp 를 그대로 돌려 낸 응답(content)을 그대로 돌려준다.
    이 파일이 하는 일은 «파일 나르기»뿐이다: 인자 속 입력 경로의 파일을 올리고, 출력 경로를 격리 폴더 자리로 바꾸고,
    결과 파일을 회원 경로에 쓰고, 응답 글 속 격리 폴더 경로를 회원 경로로 되돌린다.
@@ -99,7 +99,7 @@ const OFFICIAL_TOOLS = [
      "type": "boolean"
     },
     "charts": {
-     "description": "차트 값은 표로(\"차트: 제목 (종류)\" 캡션), SmartArt 는 목록으로, HWP·HWPX·PPT 안 엑셀 개체는 시트 표로 (HWP·HWPX·DOCX·PPTX·XLSX·ODT, 기본 off, CLI --charts 대응)",
+     "description": "차트 값은 표로(\"차트: 제목 (종류)\" 캡션), SmartArt 는 목록으로, HWP·HWPX·PPT·PPTX·DOCX 안 엑셀 개체는 시트 표로 (HWP·HWPX·DOCX·PPTX·XLSX·ODT, 기본 off, CLI --charts 대응)",
      "type": "boolean"
     },
     "memos": {
@@ -259,7 +259,7 @@ const OFFICIAL_TOOLS = [
  },
  {
   "name": "compare_documents",
-  "description": "두 한국 문서 파일을 비교하여 추가/삭제/변경된 블록을 표시합니다. 신구대조표 생성에 활용됩니다. 크로스 포맷(HWP↔HWPX) 비교 가능.",
+  "description": "두 한국 문서 파일을 비교하여 추가/삭제/변경된 블록을 표시합니다(변경은 이후 글 아래 이전 글, 표는 바뀐 칸마다 이전 → 이후). 신구대조표 생성에 활용됩니다. 크로스 포맷(HWP↔HWPX) 비교 가능.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -286,7 +286,7 @@ const OFFICIAL_TOOLS = [
  },
  {
   "name": "parse_chunks",
-  "description": "문서를 RAG용 구조 청크 JSON으로 파싱합니다. 헤딩·개조식 위계(□○- / 1.·가.·1))가 breadcrumb 경로로 보존되고 표는 독립 청크로 나옵니다. 임베딩·인덱싱 전처리용. 자르기(토큰 상한·오버랩)는 소비자 몫입니다. 응답이 200,000자를 넘거나 chunk_offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks } 객체로 답합니다: next_offset 을 chunk_offset 에 넣어 이어 받으세요.",
+  "description": "문서를 RAG용 구조 청크 JSON으로 파싱합니다. 헤딩·개조식 위계(□○- / 1.·가.·1))가 breadcrumb 경로로 보존되고 표는 독립 청크로 나옵니다. 임베딩·인덱싱 전처리용. 자르기(토큰 상한·오버랩)는 소비자 몫입니다. 응답이 200,000자를 넘거나 chunk_offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks } 객체로 답합니다: next_offset 을 chunk_offset 에 넣어 이어 받으세요. 청크 하나가 상한보다 크면 앞부분만 싣고 text_truncated 를 답니다(제목 없는 긴 문서): granularity: \"block\" 으로 나눠 받으세요.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -335,7 +335,7 @@ const OFFICIAL_TOOLS = [
  },
  {
   "name": "parse_form",
-  "description": "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다: next_offset 을 field_offset 에 넣어 이어 받으세요.",
+  "description": "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 누름틀(CLICK_HERE)이 있으면 clickHereFields 에 이름·안내문·현재 값을 함께 냅니다: fill_form 에는 그 이름을 그대로 쓰세요. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다(누름틀은 fields 뒤 순번): next_offset 을 field_offset 에 넣어 이어 받으세요.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -586,7 +586,7 @@ const OFFICIAL_TOOLS = [
  },
  {
   "name": "patch_document",
-  "description": "원본 HWPX/HWP의 서식(글꼴·표·도장칸·로고·결재란·이미지)을 그대로 두고, 편집된 마크다운대로 글을 바꿔 새 문서로 출력합니다. 두 가지 용도: (1) 문구 수정·빈칸 채우기, (2) ★서식 베끼기 — \"이 문서 서식대로/똑같은 양식으로/이거 참고해서 ○○ 문서 써줘\"처럼 견본의 분위기를 그대로 재현해 새 공문서를 쓰는 요청. 절차: parse_document(견본, keep_layout_tables: true) → 받은 마크다운의 골격(표지·결재란 표, 제목, □·ㅇ·- 부호와 들여쓰기, 강조 표지 **, 표 표기)을 유지한 채 내용만 새로 쓰기 → 이 도구(file_path=견본, output_path=새 파일) → render_document 로 확인. HWPX 견본은 문단을 자유롭게 늘리고 줄여도 됩니다: 새 줄은 같은 항목 부호(□·ㅇ·-·※·1.·가.)를 단 견본 문단을 복제해 같은 들여쓰기·글꼴·굵기로 들어가고, 지운 줄은 문단째 빠집니다. 표는 견본 표를 그대로 두고 칸 글만 바꾸며 행은 추가·삭제(<table> 표기면 그 HTML 꼴 유지, GFM 으로 바꾸지 말 것). 견본에 없는 요소를 새로 만들거나 kordoc 기본 서식으로 다시 짜는 generate_document 는 서식 베끼기에 쓰지 마세요. HWP(5.x) 견본은 제자리 수정에서 문단 추가·삭제가 안 됩니다 — 줄 수가 바뀌면 원본을 서식 그대로 HWPX 로 바꿔 반영한 대체본(<출력>.rewrite.hwpx)을 받습니다(HWP 결과가 꼭 필요하면 줄 수를 견본에 맞추세요). 좌표가 어긋난 자리(틀 표·제목 상자·강제 줄바꿈 문단 등)는 원문 글을 찾아 그 자리만 고치고, 그래도 제자리 반영 못 한 편집이 있으면 편집 내용을 다 담은 대체본(원본 서식으로 새로 쓴 <출력>.rewrite.hwpx)을 함께 만듭니다 — 서식을 맞추려고 칸을 비우거나 내용을 빼지 말고 넣을 내용을 그대로 쓰세요.",
+  "description": "원본 HWPX/HWP의 서식(글꼴·표·도장칸·로고·결재란·이미지)을 그대로 두고, 편집된 마크다운대로 글을 바꿔 새 문서로 출력합니다. 두 가지 용도: (1) 문구 수정·빈칸 채우기, (2) ★서식 베끼기 — \"이 문서 서식대로/똑같은 양식으로/이거 참고해서 ○○ 문서 써줘\"처럼 견본의 분위기를 그대로 재현해 새 공문서를 쓰는 요청. 절차: parse_document(견본, keep_layout_tables: true) → 받은 마크다운의 골격(표지·결재란 표, 제목, □·ㅇ·- 부호와 들여쓰기, 강조 표지 **, 표 표기)을 유지한 채 내용만 새로 쓰기 → 이 도구(file_path=견본, output_path=새 파일) → render_document 로 확인. HWPX 견본은 문단을 자유롭게 늘리고 줄여도 됩니다: 새 줄은 같은 항목 부호(□·ㅇ·-·※·1.·가.)를 단 견본 문단을 복제해 같은 들여쓰기·글꼴·굵기로 들어가고, 지운 줄은 문단째 빠집니다. 표는 견본 표를 그대로 두고 칸 글만 바꾸며 행은 추가·삭제(<table> 표기면 그 HTML 꼴 유지, GFM 으로 바꾸지 말 것). 견본에 없는 요소를 새로 만들거나 kordoc 기본 서식으로 다시 짜는 generate_document 는 서식 베끼기에 쓰지 마세요. HWP(5.x) 견본은 제자리 수정에서 문단 추가·삭제가 안 됩니다 — 줄 수가 바뀌면 원본을 서식 그대로 HWPX 로 바꿔 반영한 대체본(<출력>.rewrite.hwpx)을 받습니다(HWP 결과가 꼭 필요하면 줄 수를 견본에 맞추세요). 좌표가 어긋난 자리(틀 표·제목 상자·강제 줄바꿈 문단 등)는 원문 글을 찾아 그 자리만 고치고, 그래도 제자리 반영 못 한 편집이 있으면 편집한 글을 다 담은 대체본(원본 서식으로 새로 쓴 <출력>.rewrite.hwpx, 빠진 그림은 응답에 ⚠️ 로 적음)을 함께 만듭니다 — 서식을 맞추려고 칸을 비우거나 내용을 빼지 말고 넣을 내용을 그대로 쓰세요.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -1935,7 +1935,7 @@ async function runHelper(args) {
 }
 
 const server = new Server(
-  { name: "@@PFX@@-kordoc", version: "0.6.1" },
+  { name: "@@PFX@@-kordoc", version: "0.6.3" },
   { capabilities: { tools: { listChanged: true } }, instructions: OFFICIAL_INSTRUCTIONS }
 );
 

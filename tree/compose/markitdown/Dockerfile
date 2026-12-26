@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN pip install --no-cache-dir \
-    'markitdown[docx,pptx,xls,xlsx,outlook]==0.1.9' \
+    'markitdown[docx,pptx,xls,xlsx,outlook]==0.1.10' \
     'fastapi>=0.116,<1' \
     'uvicorn[standard]>=0.35,<1' \
     'python-multipart>=0.0.20,<1'

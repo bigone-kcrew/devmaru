@@ -107,7 +107,7 @@ o=$(FAKE_IMG=n8nio/n8n:2.47.5 DEVMARU_N8N_MAJOR_OK=1 RL_FAIL=1 KIT="$H/kit" bash
 chk "20 단계 구간 실행: 백업 검사 실패 → 단계 중단(rc≠0)·2.47.5 유지" bash -c "[ $rc != 0 ] && ! grep -q NOT-REACHED <<<'$o' && grep -q 'n8nio/n8n:2.47.5' '$T/d/O/compose/n8n/compose.yml'"
 chk "설치기: --n8n-major-ok · --plan 에 상태" bash -c "grep -q -- '--n8n-major-ok' '$H/kit/bin/devmaru-install' && grep -q 'n8n-major-guard.sh' '$H/kit/bin/devmaru-install'"
 TREEC="$H/kit/tree/compose/n8n/compose.yml"
-chk "tree 핀 3.8.1" bash -c "grep -q 'image: n8nio/n8n:3.8.1' '$TREEC'"
+chk "tree 핀 3.8.2" bash -c "grep -q 'image: n8nio/n8n:3.8.2' '$TREEC'"
 # update --check: 가짜 릴리스 tarball(file://)과 가짜 root 로 실제 스크립트를 돌린다
 build_render "$T/r"; R="$T/r"; FR="$T/fr"; mkdir -p "$FR/etc/tst" "$FR/opt/tst/compose/n8n" "$FR/kit"
 fakeify host/sbin/tst-update "$FR/upd"
