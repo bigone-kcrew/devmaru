@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* @@PFX@@-kordoc thin MCP 0.6.3 — 공식 kordoc-mcp(4.26.15)와 같은 도구·같은 응답.
+/* @@PFX@@-kordoc thin MCP 0.6.5 — 공식 kordoc-mcp(4.26.25)와 같은 도구·같은 응답.
    공식 도구 23개는 중앙 래퍼 /v1/mcp/call(API 1.15.0+)이 공식 kordoc-mcp 를 그대로 돌려 낸 응답(content)을 그대로 돌려준다.
    이 파일이 하는 일은 «파일 나르기»뿐이다: 인자 속 입력 경로의 파일을 올리고, 출력 경로를 격리 폴더 자리로 바꾸고,
    결과 파일을 회원 경로에 쓰고, 응답 글 속 격리 폴더 경로를 회원 경로로 되돌린다.
@@ -39,7 +39,7 @@ const OFFICIAL_TOOLS = [
      "description": "파싱할 문서 파일의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX, ODT, PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)"
     },
     "ocr": {
-     "description": "스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 ~18MB 자동 다운로드). true=텍스트층이 없거나 깨진 페이지만 인식하고 정상 페이지는 그대로 둡니다. \"force\"=텍스트층이 있어도 무시하고 전 페이지 강제 재인식. parse 결과에 NEEDS_OCR 경고가 있으면 이 옵션으로 재시도하세요",
+     "description": "스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 ~18MB 자동 다운로드). true=텍스트층이 없거나 깨진 페이지와 스캔에 숨은 OCR 글자층을 얹은 페이지만 인식하고 정상 페이지는 그대로 둡니다. \"force\"=텍스트층이 있어도 무시하고 전 페이지 강제 재인식. parse 결과에 NEEDS_OCR 경고가 있으면 이 옵션으로 재시도하세요",
      "anyOf": [
       {
        "type": "boolean"
@@ -115,14 +115,14 @@ const OFFICIAL_TOOLS = [
      "type": "boolean"
     },
     "table_format": {
-     "description": "\"gfm\": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고 관계를 <!-- <table id parent_id /> --> 표지로 남김 (RAG 색인용, html_tables 와 함께 못 씀, CLI --table-format 대응)",
+     "description": "\"gfm\": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고 관계를 <!-- <table id parent_id /> --> 표지로 남김, 머리 행이 두 줄 이상이면 표지의 header_rows 가 그 수 (RAG 색인용, html_tables 와 함께 못 씀, CLI --table-format 대응)",
      "type": "string",
      "enum": [
       "gfm"
      ]
     },
     "script_tags": {
-     "description": "위·아래첨자를 <sup>·<sub> 로 표기(\"10⁴ m²\" 가 \"104 m2\" 로 펴지지 않게) — 기본: HWPX·HWP·DOCX 켬, PDF 끔(논문·수식 PDF 는 true 권장), false 면 모두 평문. CLI --script-tags / --no-script-tags 대응",
+     "description": "위·아래첨자를 <sup>·<sub> 로 표기(\"10⁴ m²\" 가 \"104 m2\" 로 펴지지 않게). 기본: HWPX·HWP·DOCX 켬, PDF 는 떼면 옆의 수가 바뀌는 첨자만(논문·수식 PDF 는 true 권장), false 면 모두 평문. CLI --script-tags / --no-script-tags 대응",
      "type": "boolean"
     },
     "plain": {
@@ -408,7 +408,7 @@ const OFFICIAL_TOOLS = [
      "minLength": 1
     },
     "formats": {
-     "description": "필드별 값 서식 (라벨 → 포맷). 정준값 하나로 서식마다 다른 모양을 채울 때: date:yy.mm.dd / phone:hyphen·dot·digits / rrn:hyphen·masked / mask:###-## / 자유 패턴(yyyy년 m월 d일, ###-####-####)",
+     "description": "필드별 값 서식 (라벨 → 포맷). 정준값 하나로 서식마다 다른 모양을 채울 때: date:yy.mm.dd (요일 ddd, 값에 적힌 시각 hh:mm 도 가능: date:yyyy. m. d.(ddd) hh:mm) / phone:hyphen·dot·digits / rrn:hyphen·masked / mask:###-## / 자유 패턴(yyyy년 m월 d일, ###-####-####)",
      "type": "object",
      "propertyNames": {
       "type": "string"
@@ -1935,7 +1935,7 @@ async function runHelper(args) {
 }
 
 const server = new Server(
-  { name: "@@PFX@@-kordoc", version: "0.6.3" },
+  { name: "@@PFX@@-kordoc", version: "0.6.5" },
   { capabilities: { tools: { listChanged: true } }, instructions: OFFICIAL_INSTRUCTIONS }
 );
 

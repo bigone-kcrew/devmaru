@@ -142,7 +142,7 @@ ENV COREPACK_HOME=/opt/corepack \
     COREPACK_DEFAULT_TO_LATEST=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-ARG PNPM_VERSION=12.30.1
+ARG PNPM_VERSION=12.31.0
 RUN mkdir -p "${COREPACK_HOME}" \
 && corepack enable \
 && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
@@ -226,7 +226,7 @@ RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:
 
 # Build-time latest baseline
 # [0.6-struct] B3: 도구별 RUN(한 도구의 핀 변경이 다른 도구의 설치를 다시 돌리지 않는다) · B2: npm 캐시 /root/.npm 은 같은 RUN 에서 지운다.
-ARG CLAUDE_CODE_VERSION=2.1.351
+ARG CLAUDE_CODE_VERSION=2.1.358
 RUN npm_config_before="$(date -u -d "-${DEPS_MIN_AGE_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)" npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.npm \
     && claude --version | grep -F "${CLAUDE_CODE_VERSION}"
