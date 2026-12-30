@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# @@PFX@@-kordoc-pool-setup — kordoc 풀(선택 모듈 kordoc-pool) 설치·교체·끄기·상태. 66 단계가 부른다(설치·업데이트 때마다 apply — 다시 실행해도 안전).
+#   apply    풀(LB·health·일반/무거운 풀 컨테이너)을 만들고 컨트롤러를 켠다. kordoc 판이 바뀌었으면 풀 이미지를 새 판으로 교체한다.
+#   upgrade  apply 와 같다(판이 바뀐 뒤 손으로 맞출 때)
+#   off      풀을 걷어낸다(이미지·모델 사본·설정은 남김). 회원 MCP 는 단일 kordoc 으로 되돌린다
+#   status   컨테이너·컨트롤러·판 일치 여부(읽기 전용)
+# 설정: site.env 의 KORDOC_POOL_GPU(1 = GPU 사용 · 0 = 사용 안 함, 기본 0). 1 인데 GPU·CDI 를 못 찾으면 경고하고 CPU 로 만든다.
+# 하는 일 밖: 단일 kordoc 컨테이너·Caddy·회원 컨테이너는 바꾸지 않는다(단일 kordoc 은 그대로 남는다 — 풀이 느려지면 되돌릴 자리).
+set -uo pipefail
+PFX=@@PFX@@; O=/opt/$PFX; DIR=$O/compose/kordoc-pool; ETC=/etc/$PFX; SITE=$ETC/site.env; CFG=$ETC/kordoc-pool.json
+MCP=$O/managed-mcp/kordoc/server.mjs; NETISO_LIST=$ETC/netiso.list; LB_IP=172.18.255.6; LB_PORT=3440; UNIT=$PFX-kordoc-pool.service; RUN=/run/$PFX-kordoc-pool
+say(){ printf '%s\n' "$*"; }; die(){ say "실패: $*" >&2; exit 1; }
+site_get(){ sed -n "s/^$1=//p" "$SITE" 2>/dev/null | tail -1 | tr -d "'\""; }
+kordoc_image(){ docker inspect kordoc --format '{{.Config.Image}}' 2>/dev/null; }
+pool_image(){ docker inspect kordoc-g1 --format '{{.Config.Image}}' 2>/dev/null; }
+gpu_present(){ command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 && { [ -e /etc/cdi/nvidia.yaml ] || [ -e /var/run/cdi/nvidia.yaml ]; }; }
+want_gpu(){
+  [ "$(site_get KORDOC_POOL_GPU)" = 1 ] || return 1
+  gpu_present && return 0
+  say "경고: GPU 사용을 골랐지만 nvidia-smi 또는 CDI 스펙(/etc/cdi/nvidia.yaml)을 찾지 못했습니다 — CPU 로 만듭니다(GPU 준비는 docs/KORDOC-POOL.md)"; return 1
+}
+desired_image(){   # → 풀이 써야 할 이미지 태그(GPU 면 CUDA 층을 얹은 것 — 없으면 빌드)
+  local b; b=$(kordoc_image) || return 1; [ -n "$b" ] || return 1
+  if want_gpu; then
+    local t="${b}-cuda"
+    if ! docker image inspect "$t" >/dev/null 2>&1; then
+      say "GPU 이미지 빌드: BASE=$b → $t (수 분~십수 분, 이미지 약 +2GB)" >&2
+      docker build -f "$DIR/Dockerfile.cuda" --build-arg BASE="$b" -t "$t" "$DIR" >&2 || return 1
+    fi
+    echo "$t"; return 0
+  fi
+  echo "$b"
+}
+write_env(){   # $1 = 이미지
+  local cores g h gpu=0 prov=cpu cf=compose.yml; cores=$(nproc 2>/dev/null || echo 4)
+  if [ "$cores" -ge 8 ]; then g=1.5; h=2; else g=1; h=1.5; fi
+  [ "$1" != "$(kordoc_image)" ] && { gpu=1; prov=cuda,cpu; cf=compose.yml:compose.gpu.yml; }
+  umask 022
+  { printf 'POOL_IMAGE=%s\nORT_PROVIDERS=%s\nG_CPUS=%s\nH_CPUS=%s\nPOOL_MEM=6g\nLB_IP=%s\nLB_HOST_PORT=%s\nCOMPOSE_FILE=%s\n' "$1" "$prov" "$g" "$h" "$LB_IP" "$LB_PORT" "$cf"; } > "$DIR/.env"
+  say "설정: 이미지 $1 · GPU $([ $gpu = 1 ] && echo 사용 || echo 안 씀) · 일반 ${g}코어 · 무거운 ${h}코어"
+}
+write_cfg(){   # 컨트롤러 설정 — 이미 있으면 건드리지 않는다(관리자가 고친 값 보존)
+  [ -e "$CFG" ] && return 0
+  python3 - "$CFG" "$(nproc 2>/dev/null || echo 4)" "$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)" <<'PY' || return 1
+import json, sys
+p, cores, mem = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+gmax, hmax = (2, 3) if cores >= 8 else (1, 2)
+d = {"load_max": round(cores * 1.2, 1), "mem_min_mb": max(3000, int(mem * 0.18)), "total_max": gmax + hmax,
+     "pools": {"general": {"max": gmax}, "heavy": {"max": hmax}}}
+json.dump(d, open(p, "w"), indent=1, ensure_ascii=False); open(p, "a").write("\n")
+PY
+  say "성공: 컨트롤러 설정 $CFG 생성(바꾸려면 직접 고친 뒤 sudo systemctl restart $UNIT)"
+}
+seed_models(){   # 단일 kordoc 이 이미 받은 OCR 모델을 풀 공유 볼륨에 복사한다(없으면 풀 컨테이너가 처음 쓸 때 내려받는다)
+  local img h; img=$(kordoc_image); docker volume inspect kordoc-pool-models >/dev/null 2>&1 || docker volume create kordoc-pool-models >/dev/null
+  h=$(docker create -u root -v kordoc-pool-models:/m --entrypoint sleep "$img" 120) || return 0
+  docker start "$h" >/dev/null 2>&1
+  docker cp kordoc:/home/node/.cache/kordoc/models/. "$h":/m/ >/dev/null 2>&1 && say "성공: OCR 모델 사본을 풀 공유 볼륨에 복사" || say "안내: 단일 kordoc 에 OCR 모델이 아직 없어 복사하지 않았습니다(풀이 처음 OCR 할 때 내려받습니다)"
+  docker exec "$h" chown -R 1000:1000 /m >/dev/null 2>&1; docker rm -f "$h" >/dev/null 2>&1
+}
+netiso_set(){   # on|off — 회원 컨테이너가 LB 에 닿도록 허용 목록에 고정 IP 를 더하거나 뺀다
+  local line="kordoc-lb $LB_IP 3400   # kordoc-pool 모듈(LB)" want=$1 had=0
+  grep -q "^kordoc-lb " "$NETISO_LIST" 2>/dev/null && had=1
+  if [ "$want" = on ] && [ $had = 0 ]; then printf '%s\n' "$line" >> "$NETISO_LIST"
+  elif [ "$want" = off ] && [ $had = 1 ]; then sed -i '/^kordoc-lb /d' "$NETISO_LIST"
+  else return 0; fi
+  [ "$(site_get NETISO)" = off ] && return 0
+  [ -x /usr/local/sbin/$PFX-netiso ] && { /usr/local/sbin/$PFX-netiso apply >/dev/null 2>&1 && say "성공: 회원 망 허용 목록 갱신(kordoc-lb $LB_IP)" || say "경고: $PFX-netiso apply 실패 — sudo $PFX-netiso plan 으로 확인(회원이 LB 에 닿지 못할 수 있음)"; }
+}
+mcp_base(){     # pool|single — 관리형 MCP 의 기본 호출처
+  [ -f "$MCP" ] || return 0
+  if [ "$1" = pool ]; then sed -i 's#"http://kordoc:3400"#"http://kordoc-lb:3400"#' "$MCP"; else sed -i 's#"http://kordoc-lb:3400"#"http://kordoc:3400"#' "$MCP"; fi
+}
+case "${1:-}" in
+ apply|upgrade)
+  [ "$(id -u)" = 0 ] || die "root 로 실행하세요"; [ -d "$DIR" ] || die "$DIR 가 없습니다(20 단계를 다시 실행하세요)"
+  docker inspect kordoc >/dev/null 2>&1 || die "kordoc 컨테이너가 없습니다(kordoc 모듈이 먼저 필요합니다)"
+  T=$(desired_image) || die "풀 이미지를 정하지 못했습니다"
+  write_env "$T"; write_cfg || die "컨트롤러 설정 생성 실패"; mkdir -p "$RUN" "/var/lib/$PFX/kordoc-pool"; [ -e "$RUN/health.json" ] || echo '{"ok":false,"status":"starting"}' > "$RUN/health.json"
+  seed_models
+  cur=$(pool_image)
+  if [ -n "$cur" ] && [ "$cur" != "$T" ]; then say "풀 판 교체: $cur → $T"; systemctl stop "$UNIT" >/dev/null 2>&1; F="--force-recreate"; else F=""; fi
+  ( cd "$DIR" && docker compose up -d $F kordoc-health kordoc-lb kordoc-g1 kordoc-h1 && docker compose create $F kordoc-g2 kordoc-g3 kordoc-h2 kordoc-h3 ) || die "compose 기동 실패(cd $DIR && docker compose logs)"
+  netiso_set on; mcp_base pool
+  systemctl daemon-reload; systemctl enable "$UNIT" >/dev/null 2>&1; systemctl restart "$UNIT" || die "컨트롤러를 켜지 못했습니다(journalctl -u $UNIT)"
+  sleep 4; say "성공: kordoc 풀 가동 — LB $LB_IP:3400(회원 망) · 127.0.0.1:$LB_PORT(호스트) · 상태 sudo $PFX-kordoc-pool-setup status" ;;
+ off)
+  [ "$(id -u)" = 0 ] || die "root 로 실행하세요"
+  systemctl disable --now "$UNIT" >/dev/null 2>&1
+  [ -d "$DIR" ] && ( cd "$DIR" && docker compose down --remove-orphans >/dev/null 2>&1 )
+  netiso_set off; mcp_base single; rm -rf "$RUN"
+  say "성공: kordoc 풀 걷어냄(이미지·모델 볼륨·$CFG 는 남김 — 다시 켜면 이어서 씁니다). 회원 MCP 는 단일 kordoc 으로 돌아갑니다" ;;
+ status)
+  say "== 컨테이너"; docker ps -a --format '{{.Names}}  {{.Status}}  {{.Image}}' | grep -E '^kordoc-(g|h)[0-9]|^kordoc-lb|^kordoc-health' | sort
+  K=$(kordoc_image); P=$(pool_image); say "== 판: 단일 kordoc=${K:-없음} · 풀=${P:-없음}$([ -n "$P" ] && [ "${P%-cuda}" != "$K" ] && echo '  ⚠ 판이 다릅니다 — sudo '$PFX'-kordoc-pool-setup upgrade')"
+  say "== 컨트롤러 $(systemctl is-active "$UNIT" 2>/dev/null)"; [ -r "$RUN/health.json" ] && cut -c1-300 "$RUN/health.json" && echo
+  say "== LB 서버"; docker exec kordoc-lb wget -qO- "http://127.0.0.1:8404/stats;csv" 2>/dev/null | awk -F, 'NR>1 && $2!="FRONTEND" && $2!="BACKEND"{printf "  %s/%s %s\n",$1,$2,$18}' ;;
+ *) sed -n 2,8p "$0"; exit 2 ;;
+esac

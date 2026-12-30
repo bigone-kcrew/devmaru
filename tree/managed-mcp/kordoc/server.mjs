@@ -16,7 +16,15 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 const HELPER = process.env.KORDOC_API_HELPER || "/usr/local/bin/kordoc-api";
 const API_BASE = (process.env.KORDOC_API_BASE || "http://kordoc:3400").replace(/\/+$/, "");
-const API_TIMEOUT_MS = (Number(process.env.KORDOC_API_TIMEOUT) || 600) * 1000;
+const API_TIMEOUT_MS = (Number(process.env.KORDOC_API_TIMEOUT) || 3600) * 1000;
+// kordoc-pool 모듈(버전 번호는 그대로 0.6.5): LB 가 OCR 요청을 무거운 풀로 보내도록 헤더 X-Kordoc-Ocr 를 붙이고(본문 args.ocr 는 LB 가 못 본다),
+// 회원 출처 표식 X-Kordoc-Source 를 붙인다. 이 MCP 프로세스(= 회원 컨테이너 하나)의 동시 OCR 호출은 KORDOC_OCR_CONCURRENCY(기본 1)로 제한한다.
+// 풀 없는 단일 kordoc 에서는 두 헤더가 무시된다(동작 그대로).
+const OCR_CONCURRENCY = Math.max(1, Number(process.env.KORDOC_OCR_CONCURRENCY) || 1);
+let ocrActive = 0; const ocrWaiters = [];
+async function ocrSlot() { if (ocrActive < OCR_CONCURRENCY) { ocrActive++; return; } await new Promise(res => ocrWaiters.push(res)); }
+function ocrRelease() { const n = ocrWaiters.shift(); if (n) n(); else ocrActive--; }
+function ocrMode(a) { const v = a && a.ocr; return v === "force" ? "force" : (v === true || v === "true") ? "true" : "false"; }
 const HUB_CHILD = process.env.AI_MCP_HUB_CHILD === "1";
 const MAX_DIR_FILES = 60; // image_dir 한 번에 올리는 파일 수(래퍼 한 요청 64개)
 
@@ -1900,8 +1908,13 @@ async function callOfficial(tool, args) {
   form.append("args", JSON.stringify(mapped));
   for (const [rel, abs] of uploads) form.append(rel, new Blob([await readFile(abs)]), basename(abs));
   const headers = process.env.KORDOC_API_TOKEN ? { Authorization: `Bearer ${process.env.KORDOC_API_TOKEN}` } : {};
-  const r = await fetch(API_BASE + "/v1/mcp/call", { method: "POST", headers, body: form, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
-  const body = await r.text();
+  const mode = ocrMode(args); headers["X-Kordoc-Ocr"] = mode; headers["X-Kordoc-Source"] = "member";
+  let r, body;
+  if (mode !== "false") await ocrSlot();
+  try {
+    r = await fetch(API_BASE + "/v1/mcp/call", { method: "POST", headers, body: form, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    body = await r.text();
+  } finally { if (mode !== "false") ocrRelease(); }
   if (!r.ok) throw new Error(`HTTP ${r.status}: POST /v1/mcp/call${r.status === 404 ? " (central Kordoc API older than 1.15.0?)" : ""}: ${body.slice(0, 500)}`);
   const res = JSON.parse(body);
   for (const f of res.files || []) {

@@ -42,6 +42,7 @@ import os, re, sys
 # 허용 목록: (규칙, tree 상대 파일, 항목) -> 사유. 항목은 R1=FROM 참조 · R6=RUN 한 줄 앞부분 · 나머지는 해당 문자열
 ALLOW = {
  ("R1", "golden/Dockerfile", "ubuntu:26.04"): "Golden 베이스는 태그 추종(보안 갱신을 받는다). 고정 방안은 1.13+ 후보(설계서 §8)",
+ ("R8", "compose/kordoc-pool/compose.yml", "${POOL_IMAGE}"): "풀 이미지는 정확한 태그(kordoc 컨테이너가 쓰는 판, GPU 면 -cuda)를 <접두어>-kordoc-pool-setup 이 .env 에 채운다 — compose 에는 변수만 둔다",
  ("R1", "compose/kordoc/Dockerfile", "node:24.21.0-bookworm"): "정확한 버전 태그(digest 아님) — digest 고정은 1.13+ 후보",
  ("R1", "compose/markitdown/Dockerfile", "python:3.12-slim"): "마이너 태그 추종 — digest 고정은 1.13+ 후보",
  ("R1", "compose/crawl4ai/api/Dockerfile", "python:3.12-slim"): "마이너 태그 추종 — digest 고정은 1.13+ 후보",

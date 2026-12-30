@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""@@PFX@@-kordoc-pool — kordoc 컨테이너 풀 컨트롤러(호스트 systemd, docker 그룹 권한). 설계: docs/KORDOC-POOL.md
+  @@PFX@@-kordoc-pool run                 1초 주기 루프(서비스)
+  @@PFX@@-kordoc-pool once [--dry-run]    한 번만 돌고 판단을 출력(--dry-run 은 docker·LB 에 쓰지 않음)
+  @@PFX@@-kordoc-pool status              LB·컨테이너·가드 상태(읽기 전용)
+하는 일: LB(HAProxy) stats 를 읽어 대기열이 쌓이면 풀의 다음 컨테이너를 켜고, 한가하면 진행 중인 요청이 끝난 뒤(drain) 끈다. LB 서버의 drain/ready 는
+«컨테이너가 떠 있고 확인(L7OK)을 통과했는가» 로 매 주기 맞춘다(LB 가 재시작돼도 스스로 복구). 합산 /health JSON 을 만든다.
+가드(켜기 금지): 호스트 메모리·load·io PSI, kordoc 교체 진행 중·판 불일치, 쉬는 분(quiet_minutes, 기본 없음). 임베딩이 바쁘면 무거운 풀 상한 1. 풀 밖 컨테이너는 건드리지 않는다.
+설정 덮어쓰기: /etc/@@PFX@@/kordoc-pool.json"""
+import sys; sys.dont_write_bytecode = True
+import csv, fcntl, glob, io, json, os, re, subprocess, time
+
+DEFAULT = {
+    "lb": "kordoc-lb", "stats": "http://127.0.0.1:8404/stats;csv",
+    "pools": {  # 풀: backend 이름, 컨테이너·LB 서버 쌍, 최소·최대, 컨테이너당 동시성(합산 /health 용)
+        "general": {"backend": "be_general", "min": 1, "max": 2, "conc": 3, "members": [["kordoc-g1", "g1"], ["kordoc-g2", "g2"], ["kordoc-g3", "g3"]]},
+        "heavy":   {"backend": "be_heavy",   "min": 1, "max": 3, "conc": 1, "members": [["kordoc-h1", "h1"], ["kordoc-h2", "h2"], ["kordoc-h3", "h3"]]},
+    },
+    "total_max": 5, "up_sec": 6, "down_sec": 600, "cooldown": 8,
+    "recycle_sec": 1800, "recycle_rss_mb": 1024,
+    "mem_min_mb": 5500, "load_max": 8.0, "psi_io_max": 70.0,
+    "quiet_minutes": [],          # 켜기·끄기를 쉬는 «분»(예: 정각 ±5분 = [55,56,57,58,59,0,1,2,3,4,5]). 기본은 없음 — /etc/@@PFX@@/kordoc-pool.json 으로 정한다
+    "embed_windows": [], "embed_calls_per_min": 60, "embed_container": "@@PFX@@-ollama",   # embed_windows: [["HH:MM", 분]] — 임베딩이 몰리는 시각 뒤 N분 동안 무거운 풀 상한을 낮춘다(기본 없음 — 호출률만 본다)
+    "heavy_cap_when_embedding": 1,
+    "freeze_paths": ["/run/@@PFX@@-kordoc-pool.freeze"], "update_work_glob": "", "update_work_hours": 0.5, "maint_lock": "/run/@@PFX@@-maintenance.lock",
+    "health_file": "/run/@@PFX@@-kordoc-pool/health.json", "state_dir": "/var/lib/@@PFX@@/kordoc-pool", "alert": "",
+}
+
+def load_cfg(path="/etc/@@PFX@@/kordoc-pool.json"):
+    c = json.loads(json.dumps(DEFAULT))
+    try:
+        u = json.load(open(path))
+        for k, v in u.items():
+            if k == "pools": [c["pools"][p].update(pv) for p, pv in v.items()]
+            else: c[k] = v
+    except FileNotFoundError: pass
+    return c
+
+# ───────────────────────── 운영 환경(실제 docker·LB·호스트) ─────────────────────────
+class Env:
+    def __init__(self, cfg, dry=False): self.cfg, self.dry, self._rss, self._rss_t, self._emb, self._emb_t = cfg, dry, {}, 0, False, 0
+    def sh(self, cmd, t=20):
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=t); return r.returncode, r.stdout
+    def now(self): return time.time()
+    def minute(self): return time.localtime().tm_min
+    def hhmm(self): lt = time.localtime(); return lt.tm_hour * 60 + lt.tm_min
+    def running(self):  # {컨테이너: 이미지}
+        rc, o = self.sh(["docker", "ps", "--format", "{{.Names}}\t{{.Image}}"]); return dict(l.split("\t", 1) for l in o.splitlines() if "\t" in l)
+    def lb_stats(self):
+        rc, o = self.sh(["docker", "exec", self.cfg["lb"], "wget", "-qO-", self.cfg["stats"]])
+        if rc != 0 or not o.strip(): return None
+        rows = list(csv.reader(io.StringIO(o.lstrip("# ")))); h = rows[0]
+        d = [dict(zip(h, r)) for r in rows[1:] if len(r) == len(h)]
+        be = {x["pxname"]: {"qcur": int(x["qcur"] or 0), "scur": int(x["scur"] or 0)} for x in d if x["svname"] == "BACKEND"}
+        sv = {x["svname"]: {"backend": x["pxname"], "status": x["status"], "check": x.get("check_status", ""), "scur": int(x["scur"] or 0)} for x in d if x["svname"] not in ("BACKEND", "FRONTEND")}
+        return {"be": be, "sv": sv}
+    def lb_admin(self, backend, server, action):
+        if self.dry: return
+        self.sh(["docker", "exec", self.cfg["lb"], "wget", "-qO-", "--post-data", "s=%s&action=%s&b=%s" % (server, action, backend), self.cfg["stats"].split(";")[0]])
+    def start(self, c):
+        if not self.dry: self.sh(["docker", "start", c], 60)
+    def stop(self, c):
+        if not self.dry: self.sh(["docker", "stop", "-t", "10", c], 60)
+    def rss_mb(self, c):
+        if self.now() - self._rss_t > 10:
+            rc, o = self.sh(["docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"]); self._rss = {}
+            for l in o.splitlines():
+                m = re.match(r"(\S+) ([\d.]+)(MiB|GiB)", l)
+                if m: self._rss[m[1]] = int(float(m[2]) * (1024 if m[3] == "GiB" else 1))
+            self._rss_t = self.now()
+        return self._rss.get(c, 0)
+    def host(self):
+        mem = int(re.search(r"MemAvailable:\s+(\d+)", open("/proc/meminfo").read())[1]) // 1024
+        load1 = float(open("/proc/loadavg").read().split()[0])
+        try: psi = float(re.search(r"some avg10=([\d.]+)", open("/proc/pressure/io").read())[1])
+        except Exception: psi = 0.0
+        return {"mem_avail_mb": mem, "load1": load1, "psi_io": psi}
+    def embed_busy(self):
+        c = self.cfg; hm = self.hhmm()
+        for t, dur in c["embed_windows"]:
+            s = int(t[:2]) * 60 + int(t[3:]); 
+            if (hm - s) % 1440 < dur: return "delta-window(%s+%dm)" % (t, dur)
+        if self.now() - self._emb_t > 30:
+            rc, o = self.sh(["docker", "logs", "--since", "3m", c["embed_container"]], 20)
+            n = len(re.findall(r'POST\s+"/api/embed"', o + ""))
+            self._emb = (n / 3.0) >= c["embed_calls_per_min"]; self._emb_t = self.now()
+        return "embed-rate" if self._emb else None
+    def freeze(self):
+        c = self.cfg
+        for p in c["freeze_paths"]:
+            if os.path.exists(p): return "freeze-file"
+        for w in glob.glob(c["update_work_glob"]):      # 옛 교체의 작업 폴더가 영구히 남아 있다(4.25.106·4.26.13 …) → «최근에 만져진 것» 만 진행 중으로 본다
+            try:
+                if self.now() - os.path.getmtime(w) < c["update_work_hours"] * 3600: return "kordoc-update-work"
+            except OSError: pass
+        try:
+            fd = os.open(c["maint_lock"], os.O_RDWR | os.O_CREAT, 0o600)
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError: return "maintenance-lock"
+            finally: os.close(fd)
+        except OSError: pass
+        return None
+    def container_health(self, c):
+        rc, o = self.sh(["docker", "exec", c, "node", "-e", 'fetch("http://127.0.0.1:3400/health").then(r=>r.text()).then(t=>console.log(t)).catch(()=>process.exit(1))'], 15)
+        try: return json.loads(o)
+        except Exception: return None
+    def write_health(self, d):
+        if self.dry: return
+        p = self.cfg["health_file"]; os.makedirs(os.path.dirname(p), exist_ok=True); t = p + ".tmp"; open(t, "w").write(json.dumps(d, ensure_ascii=False)); os.replace(t, p)
+    def log(self, m):
+        line = "[%s] %s" % (time.strftime("%F %T"), m); print(line, flush=True)
+    def alert(self, lv, key, msg):
+        if self.dry or not os.path.exists(self.cfg["alert"]): return
+        self.sh([self.cfg["alert"], "send", lv, "kordoc-pool-" + key, "kordoc 풀: " + msg], 40)
+
+# ───────────────────────── 판단(환경과 분리 — 시험 가능) ─────────────────────────
+class Controller:
+    def __init__(self, env, cfg):
+        self.e, self.c = env, cfg; self.qs = {}; self.last_act = -1e9; self.win = {p: [] for p in cfg["pools"]}
+        self.draining = {}; self.busy_at = {}; self.rotating = {}; self.block_note = {}; self.hcache = (0, None)
+    # --- 보조
+    def members(self, p): return self.c["pools"][p]["members"]
+    def running_in(self, p, run): return [m[0] for m in self.members(p) if m[0] in run and m[0] not in self.draining]
+    def cap(self, p, embed):
+        pc = self.c["pools"][p]; mx = pc["max"]
+        if p == "heavy" and embed: mx = min(mx, self.c["heavy_cap_when_embedding"])
+        return max(pc["min"], mx)
+    def guards(self, run, p, light=False):
+        """켜기를 막는 이유(없으면 None). light=True 는 최소 개수 채우기용 — 호스트 load·io PSI 는 보지 않는다(메모리·교체 중·판 불일치·정각만)"""
+        h = self.e.host(); fr = self.e.freeze()
+        if fr: return fr
+        if self.e.minute() in self.c["quiet_minutes"]: return "quiet-minute"
+        if h["mem_avail_mb"] < self.c["mem_min_mb"]: return "memory(%dMB)" % h["mem_avail_mb"]
+        if not light and h["load1"] > self.c["load_max"]: return "load(%.1f)" % h["load1"]
+        if not light and h["psi_io"] > self.c["psi_io_max"]: return "io-psi(%.0f)" % h["psi_io"]
+        imgs = {run[c] for pp in self.c["pools"] for c, _ in self.members(pp) if c in run}
+        if len(imgs) > 1: return "image-mismatch"
+        return None
+    def note_block(self, key, reason):
+        if self.block_note.get(key) != reason:
+            self.block_note[key] = reason
+            if reason: self.e.log("켜기 보류(%s): %s" % (key, reason))
+    # --- 한 주기
+    def tick(self):
+        e, c = self.e, self.c; now = e.now(); st = e.lb_stats()
+        if st is None: e.log("LB stats 를 읽지 못함 — 이번 주기 건너뜀"); return {"error": "lb"}
+        run = e.running(); embed = e.embed_busy(); total_running = sum(1 for p in c["pools"] for cn, _ in self.members(p) if cn in run)
+        quiet = e.minute() in c["quiet_minutes"]; acted = False
+        # 1) LB 서버 상태를 컨테이너 상태에 맞춘다
+        for p, pc in c["pools"].items():
+            for cn, sv in pc["members"]:
+                s = st["sv"].get(sv)
+                if not s: continue
+                drained = "DRAIN" in s["status"]
+                if cn not in run or cn in self.draining:
+                    if not drained: e.lb_admin(pc["backend"], sv, "drain")
+                elif s["check"] == "L7OK" and drained: e.lb_admin(pc["backend"], sv, "ready"); e.log("LB 투입: %s" % cn)
+                if cn in run: self.busy_at.setdefault(cn, now)          # 처음 본 시각부터 «한가함» 을 센다(컨트롤러 재시작 직후 곧바로 재활용하지 않게)
+                if s["scur"] > 0: self.busy_at[cn] = now
+        # 2) drain 이 끝난 컨테이너 정지(정각 ±5분은 보류)
+        for cn in list(self.draining):
+            pc = next(pc for pc in c["pools"].values() if any(m[0] == cn for m in pc["members"])); sv = next(m[1] for m in pc["members"] if m[0] == cn)
+            if cn not in run: self.draining.pop(cn); continue
+            if st["sv"].get(sv, {}).get("scur", 0) == 0 and not quiet:
+                e.stop(cn); self.draining.pop(cn); e.log("정지: %s (drain 완료)" % cn); acted = True; self.last_act = now
+        # 3) 풀별 판단
+        for p, pc in c["pools"].items():
+            be = st["be"].get(pc["backend"], {"qcur": 0, "scur": 0}); live = self.running_in(p, run); n = len(live)
+            self.win[p].append((now, be["scur"] + be["qcur"])); self.win[p] = [x for x in self.win[p] if x[0] >= now - c["down_sec"] - 5]
+            self.qs[p] = (self.qs.get(p) or now) if be["qcur"] > 0 else None
+            cap = self.cap(p, embed)
+            # 임베딩 바쁨: 상한 초과분을 drain
+            if n > cap and not acted:
+                for cn in sorted(live, key=lambda x: -e.rss_mb(x))[: n - cap]: self.draining[cn] = now; e.log("drain(%s 상한 %d, %s): %s" % (p, cap, embed or "-", cn))
+                continue
+            # 최소 개수 채우기(컨트롤러·컨테이너가 죽거나 최소를 올렸을 때): 대기열 없이도 켠다
+            if n < pc["min"] and total_running < c["total_max"] and now - self.last_act >= c["cooldown"] and not acted:
+                g = self.guards(run, p, light=True); self.note_block(p + "-min", g)
+                if not g:
+                    nxt = next((cn for cn, _ in pc["members"] if cn not in run and cn not in self.draining), None)
+                    if nxt: e.start(nxt); e.log("켜기(최소 %d 채움): %s (%s, 가동 %d)" % (pc["min"], nxt, p, n)); self.last_act = now; acted = True; total_running += 1; continue
+            # 켜기
+            if self.qs[p] and now - self.qs[p] >= c["up_sec"] and n < cap and total_running < c["total_max"] and now - self.last_act >= c["cooldown"] and not acted:
+                g = self.guards(run, p); self.note_block(p, g)
+                if not g:
+                    nxt = next((cn for cn, _ in pc["members"] if cn not in run and cn not in self.draining), None)
+                    if nxt: e.start(nxt); e.log("켜기: %s (%s 대기열 %d초, 가동 %d)" % (nxt, p, now - self.qs[p], n)); self.last_act = now; self.qs[p] = None; acted = True; total_running += 1; continue
+            elif not self.qs[p]: self.note_block(p, None)
+            # 끄기(한가함)
+            if n > pc["min"] and not acted and now - self.last_act >= c["cooldown"] and not quiet:
+                w = self.win[p]
+                if w and w[0][0] <= now - c["down_sec"] and max(v for t, v in w if t >= now - c["down_sec"]) <= n - 1 and be["qcur"] == 0:
+                    vic = max(live, key=lambda x: (e.rss_mb(x), x)); self.draining[vic] = now; e.log("drain(%s 한가함 %ds): %s" % (p, c["down_sec"], vic)); acted = True
+            # 재활용(RSS 정리): 최소 개수 상태에서 오래 한가하고 메모리가 큰 컨테이너를 다른 컨테이너로 교대
+            if n == pc["min"] == 1 and p not in self.rotating and not acted and not quiet:
+                cn = live[0]
+                if now - self.busy_at.get(cn, now) >= c["recycle_sec"] and e.rss_mb(cn) > c["recycle_rss_mb"] and total_running < c["total_max"] and not self.guards(run, p) and n < cap + 1:
+                    nxt = next((x for x, _ in pc["members"] if x not in run and x not in self.draining), None)
+                    if nxt: e.start(nxt); self.rotating[p] = cn; self.last_act = now; acted = True; total_running += 1; e.log("재활용: %s 를 %s 로 교대(RSS %dMB, 한가함 %ds)" % (cn, nxt, e.rss_mb(cn), c["recycle_sec"]))
+            if p in self.rotating:
+                old = self.rotating[p]; others = [x for x in live if x != old]
+                if old not in run: self.rotating.pop(p)
+                elif others and all(st["sv"].get(sv, {}).get("check") == "L7OK" and "DRAIN" not in st["sv"].get(sv, {}).get("status", "") for x, sv in pc["members"] if x in others):
+                    self.draining[old] = now; self.rotating.pop(p); e.log("재활용: %s drain 시작" % old)
+        # 4) 합산 /health
+        self.write_health(st, run, embed)
+        return {"running": sorted(run.keys() & {m[0] for p in c["pools"] for m in self.members(p)}), "embed": embed}
+    def write_health(self, st, run, embed):
+        e, c = self.e, self.c; now = e.now()
+        if now - self.hcache[0] > 30 or self.hcache[1] is None:
+            for p in c["pools"]:
+                for cn, sv in self.members(p):
+                    if cn in run and "UP" in st["sv"].get(sv, {}).get("status", ""): 
+                        h = e.container_health(cn)
+                        if h: self.hcache = (now, h); break
+                if self.hcache[1]: break
+        base = self.hcache[1] or {}
+        live = {p: len(self.running_in(p, run)) for p in c["pools"]}
+        d = {"ok": True, "status": "ok", "service": "kordoc", "kordoc": base.get("kordoc", "unknown"), "api": base.get("api", "unknown"), "lb": True,
+             "activeJobs": sum(b["scur"] for b in st["be"].values() if b is not None), "queuedJobs": sum(b["qcur"] for b in st["be"].values()),
+             "concurrency": sum(live[p] * c["pools"][p]["conc"] for p in c["pools"]),
+             "pools": {p: {"running": live[p], "max": c["pools"][p]["max"], "embeddingCap": embed if p == "heavy" else None} for p in c["pools"]},
+             "capabilities": base.get("capabilities", []), "redactModelAllowed": False}
+        e.write_health(d)
+
+def main(argv):
+    cfg = load_cfg(); cmd = argv[0] if argv else ""
+    if cmd not in ("run", "once", "status"): print(__doc__.split("\n\n")[0]); return 2
+    env = Env(cfg, dry=("--dry-run" in argv) or cmd == "status"); ctl = Controller(env, cfg)
+    if cmd == "status":
+        st = env.lb_stats(); run = env.running(); print("running:", sorted(k for k in run if k.startswith("kordoc-"))); print("host:", env.host(), "embed:", env.embed_busy(), "freeze:", env.freeze(), "minute:", env.minute())
+        print("guards:", ctl.guards(run, "heavy")); print("lb:", json.dumps(st, ensure_ascii=False)[:600] if st else "읽지 못함"); return 0
+    if cmd == "once": print(json.dumps(ctl.tick(), ensure_ascii=False)); return 0
+    env.log("@@PFX@@-kordoc-pool 시작")
+    while True:
+        try: ctl.tick()
+        except Exception as ex: env.log("주기 오류: %r" % ex)
+        time.sleep(1)
+
+if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

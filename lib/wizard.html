@@ -107,6 +107,9 @@ pre.cmd{background:hsl(var(--term-bg));color:hsl(var(--term-fg));padding:.8rem 1
       <label style="font-weight:400"><input type="checkbox" id="c-n8n"> n8n 워크플로로 메일 보내기(n8n 이 같이 설치됨 — 위의 SMTP 직접 발송과는 같이 쓸 수 없음)</label>
     </details></div>
   <div class="card"><h2>2. 설치할 서비스</h2><div class="mods" id="mods"></div><p class="hint">필수 항목은 항상 설치됩니다.</p></div>
+  <div class="card hide" id="gpucard"><h2>Kordoc 풀 — GPU</h2>
+    <p class="hint" id="gpu-name"></p>
+    <label style="font-weight:400"><input type="checkbox" id="g-use"> OCR 에 GPU 를 씁니다(설치 전에 nvidia-container-toolkit·CDI 가 준비돼 있어야 합니다 — 없으면 CPU 로 만듭니다)</label></div>
   <div class="card hide" id="mailcard"><h2>3. 메일 자동 발송 설정</h2>
     <p class="hint">회원을 등록하면 초기 비밀번호와 Paseo QR 을 메일로 보냅니다. 비밀번호는 서버의 비밀 폴더에만 저장되고 설정 파일에는 쓰지 않습니다.</p>
     <label for="m-MODE">발송 방식</label><select id="m-MODE"><option value="smtp">SMTP 로 직접 보냄 (n8n 불필요 — n8n 으로 보내려면 «고급 설정»)</option></select>
@@ -145,7 +148,7 @@ function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+
   if(mailOn&&$('#c-paseo').checked){values.MAIL_PASEO='1';if(!$('#c-showssh').checked)values.MAIL_SHOW_SSH='0'}
   if($('#c-webhook').checked){const f=values.ONBOARD_WEBHOOK_FORMAT=$('#c-wfmt').value;if($('#c-winc').checked)values.ONBOARD_WEBHOOK_INCLUDE_LINK='1';if(f==='telegram'){values.ONBOARD_WEBHOOK_TELEGRAM_BOT_TOKEN=$('#c-wtok').value.trim();values.ONBOARD_WEBHOOK_TELEGRAM_CHAT_ID=$('#c-wchat').value.trim()}else values.ONBOARD_WEBHOOK_URL=$('#c-wurlv').value.trim()}
   if(mailOn){values.MAIL_MODE=$('#m-MODE').value;if(values.MAIL_MODE==='smtp'){values.MAIL_SMTP_HOST=$('#m-HOST').value.trim();values.MAIL_SMTP_PORT=$('#m-PORT').value.trim();values.MAIL_SMTP_SECURITY=$('#m-SEC').value;values.MAIL_SMTP_USER=$('#m-USER').value.trim();values.MAIL_SMTP_PASSWORD=$('#m-PW').value;values.MAIL_FROM=$('#m-FROM').value.trim()}}
-  const modules=[...document.querySelectorAll('#mods input')].filter(i=>i.checked).map(i=>i.value);return{values,modules}}
+  const modules=[...document.querySelectorAll('#mods input')].filter(i=>i.checked).map(i=>i.value);if(modules.includes('kordoc-pool')&&init.gpu)values.KORDOC_POOL_GPU=$('#g-use').checked?'1':'0';return{values,modules}}
 (async()=>{init=await api('/api/init');
   $('#qs').innerHTML=init.questions.map(q=>`<label for="f-${q.key}">${esc(q.label)}</label><input type="text" id="f-${q.key}" value="${esc(q.default)}">${HINT[q.key]?`<div class="hint">${esc(HINT[q.key])}</div>`:''}`).join('');
   $('#mods').innerHTML=init.modules.map(m=>`<label class="mod" style="font-weight:400;margin:0"><input type="checkbox" value="${m.name}" ${m.default?'checked':''} ${m.required?'disabled':''}><span><b>${m.name}</b><small>${esc(m.desc)}</small></span></label>`).join('');
@@ -155,6 +158,7 @@ function form(){const values={};init.questions.forEach(q=>values[q.key]=$('#f-'+
   $('#m-MODE').addEventListener('change',()=>$('#m-smtp').classList.toggle('hide',$('#m-MODE').value!=='smtp'));
   const tg=(id,box)=>$(id).addEventListener('change',()=>$(box).classList.toggle('hide',!$(id).checked));const xo=(a,b)=>$(a).addEventListener('change',()=>{if($(a).checked)$(b).checked=false});xo('#c-linkonly','#c-paseo');xo('#c-paseo','#c-linkonly');tg('#c-link','#c-link-box');tg('#c-webhook','#c-webhook-box');
   $('#c-wfmt').addEventListener('change',()=>{const t=$('#c-wfmt').value==='telegram';$('#c-wtg').classList.toggle('hide',!t);$('#c-wurl').classList.toggle('hide',t)});
+  const poolBox=$('#mods input[value=kordoc-pool]');if(poolBox&&init.gpu){$('#gpu-name').textContent='감지된 GPU: '+init.gpu;poolBox.addEventListener('change',()=>$('#gpucard').classList.toggle('hide',!poolBox.checked))}
   const mailBox=$('#mods input[value=mail]');if(mailBox)mailBox.addEventListener('change',()=>$('#mailcard').classList.toggle('hide',!mailBox.checked));
   if(init.state==='running'){go(true)}})();
 $('#btn-plan').onclick=async()=>{$('#err').textContent='';const f=form();f.modules=[...new Set([...init.modules.filter(m=>m.required).map(m=>m.name),...f.modules])];

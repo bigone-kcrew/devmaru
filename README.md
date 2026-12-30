@@ -2,9 +2,9 @@
 
 # 데브마루 — 작은 조직을 위한 개발 서버 설치 도구
 
-> 남는 PC 한 대를 **우리 팀의 개발 서버**로 만들어 줍니다. 셀프호스팅(내 서버에 직접 설치) · MIT 라이선스 · 1.21.2 베타
+> 남는 PC 한 대를 **우리 팀의 개발 서버**로 만들어 줍니다. 셀프호스팅(내 서버에 직접 설치) · MIT 라이선스 · 1.22.0 베타
 >
-> 최신 릴리스: [v1.21.2](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.21.2)
+> 최신 릴리스: [v1.22.0](https://github.com/bigone-kcrew/devmaru/releases/tag/v1.22.0)
 
 ## 이게 무엇인가요
 
@@ -71,7 +71,7 @@ sudo <접두어>-member-add alice --email alice@example.org     # 3. 첫 회원 
 | [웹 관리 화면](docs/ADMIN-WEB.md) | 화면으로 하는 회원·서버 관리 · 메뉴 · 안전 장치 |
 | [업데이트 가이드](docs/UPDATING.md) · [Golden](docs/GOLDEN.md) · [서비스 업데이트](docs/SERVICE-UPDATE.md) | 킷 · 개발환경 이미지 · 서비스 갱신 |
 | [맥 미니에 세우기](docs/MAC.md) · [설치 화면](docs/INSTALL-SCREENS.md) · [라이브 서버 이관](docs/MIGRATE-LIVE.md) | 맥 미니 설치 · 화면 미리보기 · 서버 옮기기 |
-| [회원 안내 전달](docs/ONBOARDING.md) · [접근 정책](docs/ACCESS.md) · [메일](docs/MAIL.md) · [SMB](docs/SMB.md) · [n8n](docs/N8N.md) · [Obsidian](docs/OBSIDIAN.md) · [크롤링 방어](docs/CRAWLGUARD.md) · [Golden 자동 업데이트](docs/GOLDEN-AUTO.md) | 선택 기능 안내 |
+| [회원 안내 전달](docs/ONBOARDING.md) · [접근 정책](docs/ACCESS.md) · [메일](docs/MAIL.md) · [SMB](docs/SMB.md) · [n8n](docs/N8N.md) · [Obsidian](docs/OBSIDIAN.md) · [Kordoc 풀](docs/KORDOC-POOL.md) · [크롤링 방어](docs/CRAWLGUARD.md) · [Golden 자동 업데이트](docs/GOLDEN-AUTO.md) | 선택 기능 안내 |
 | [AI 관리자](docs/ADMIN-AGENT.md) · [`AGENTS.md`](AGENTS.md) | Claude Code · Codex 로 설치 · 운영 |
 
 | 고치거나 기여하려면 | |

@@ -72,6 +72,24 @@ except Exception: print("error")' 2>/dev/null)
        systemctl is-enabled --quiet nftables.service 2>/dev/null && wrn "nftables.service 가 켜져 있습니다 — 부�idx 때 규칙 전체를 지워 크롤링 방어 표가 사라질 수 있습니다(nftables.service 끄기 또는 유닛 순서 확인)";;
   esac
 fi
+# Kordoc 풀(선택 모듈 kordoc-pool): 모듈이 켜져 있을 때만 — 전부 «경고»(풀이 죽어도 단일 kordoc 이 남아 있어 서비스는 계속된다)
+if has kordoc-pool && [ -x "/usr/local/sbin/$PFX-kordoc-pool-setup" ]; then
+  systemctl is-active --quiet "$PFX-kordoc-pool.service" && pass "Kordoc 풀 컨트롤러 동작" || wrn "Kordoc 풀 컨트롤러($PFX-kordoc-pool.service)가 동작하지 않습니다(journalctl -u $PFX-kordoc-pool.service · sudo $PFX-kordoc-pool-setup status)"
+  ph=$(curl -s -m 5 http://127.0.0.1:3440/health 2>/dev/null | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); p = d["pools"]; print("ok=%s lb=%s g=%s h=%s" % (d.get("ok"), d.get("lb"), p["general"]["running"], p["heavy"]["running"]))
+except Exception: print("error")' 2>/dev/null)
+  case $ph in
+    "ok=True lb=True "*) pass "Kordoc 풀 LB 응답(${ph#ok=True lb=True })";;
+    *) wrn "Kordoc 풀 LB 가 정상 응답하지 않습니다(127.0.0.1:3440/health: ${ph:-없음}) — sudo $PFX-kordoc-pool-setup status";;
+  esac
+  pk=$(docker inspect -f '{{.Config.Image}}' kordoc 2>/dev/null); pp=$(docker inspect -f '{{.Config.Image}}' kordoc-g1 2>/dev/null)
+  if [ -n "$pk" ] && [ -n "$pp" ]; then [ "${pp%-cuda}" = "$pk" ] && pass "Kordoc 풀 판이 단일 kordoc 과 같음" || wrn "Kordoc 풀 판($pp)이 단일 kordoc($pk)과 다릅니다 — sudo $PFX-kordoc-pool-setup upgrade"; fi
+  if [ "${KORDOC_POOL_GPU:-0}" = 1 ]; then
+    case "$pp" in *-cuda) if docker inspect -f '{{.State.Running}}' kordoc-h1 2>/dev/null | grep -qx true; then docker exec kordoc-h1 sh -c 'nvidia-smi -L >/dev/null 2>&1' && pass "Kordoc 풀 컨테이너에서 GPU 보임" || wrn "Kordoc 풀을 GPU 로 만들었지만 컨테이너에서 GPU 가 보이지 않습니다(nvidia-container-toolkit·CDI 확인 — docs/KORDOC-POOL.md)"; fi;;
+      *) wrn "KORDOC_POOL_GPU=1 이지만 풀 이미지가 GPU(-cuda) 판이 아닙니다 — 설치 때 GPU 를 못 찾아 CPU 로 만들었을 수 있습니다(sudo $PFX-kordoc-pool-setup upgrade)";; esac
+  fi
+fi
 # Obsidian 동기화(선택 모듈 obsidian, 1.14.0): 모듈이 켜져 있을 때만. 서버 상태는 «실패», 데몬·동기화 상태(지연·충돌·용량)는 «경고».
 if has obsidian; then
   ctr vault-couchdb

@@ -1,0 +1,13 @@
+# kordoc 운영 이미지 위에 CUDA 13 런타임 + cuDNN 9 를 얹는다(GPU OCR). BASE 는 현재 운영 kordoc 이미지 태그.
+# 시험(12-29): 이 층은 ≈2.0GB. TF32 를 끄면(NVIDIA_TF32_OVERRIDE=0) CPU 와 결과가 28/28 동일.
+# 버전은 12-30 PyPI 최신으로 고정했다(시험 이미지는 12-29 빌드의 부동 버전) → 빌드 뒤 verify 로 A/B 동일성 확인 필수.
+ARG BASE
+FROM python:3.12-slim-bookworm AS libs
+RUN pip install --no-cache-dir --target /libs \
+      nvidia-cuda-runtime==13.5.76 nvidia-cublas==13.11.0.59 nvidia-curand==10.4.5.76 nvidia-cufft==12.5.0.65 \
+      nvidia-cudnn-cu13==9.29.0.40 nvidia-nvjitlink==13.5.79 nvidia-cuda-nvrtc==13.5.79
+FROM ${BASE}
+USER root
+COPY --from=libs /libs/nvidia /opt/cuda-libs/nvidia
+RUN find /opt/cuda-libs -name "*.so*" -printf "%h\n" | sort -u > /etc/ld.so.conf.d/cuda-libs.conf && ldconfig
+USER node

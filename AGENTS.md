@@ -54,6 +54,7 @@
 | `sudo <접두어>-users-lock plan` | 회원 폴더 최상위 root 소유화(5B) 계획 — 바꿀 회원 수·최상위에 남은 회원 파일 수·SFTPGo·Samba 변경(읽기 전용). `apply`·`enforce`·`rollback` 은 승인 필요 |
 | `sudo <접두어>-disk-clean status [--json]` · `plan <항목> [--json]` | 디스크 정리 항목별 용량·정리 가능량·보호 항목(읽기 전용). `run`·`set` 은 승인 필요 |
 | `sudo <접두어>-crawlguard status [--json]` | 크롤링 방어(선택 모듈 `crawlguard`) 모드·허용·차단·표 상태(모듈이 꺼져 있으면 «꺼짐») |
+| `sudo <접두어>-kordoc-pool-setup status` · `sudo <접두어>-kordoc-pool status` | Kordoc 풀(선택 모듈 `kordoc-pool`) 컨테이너·판 일치·컨트롤러·LB 상태(읽기 전용). `…-setup apply\|upgrade\|off` 는 승인 필요(풀 컨테이너 재생성) |
 | `sudo <접두어>-golden-auto status` · `run --plan` · `members --plan` | Golden 자동 업데이트(선택 모듈 `golden-auto`) 상태·계획(읽기 전용 — 회원 이름 없음, `--plan` 은 알림·상태·Dockerfile 을 바꾸지 않음) |
 | `sudo <접두어>-member-busy check dev-<ID>` | 그 회원이 «작업 중» 인지(종료 10 = 작업 중 아님). 표본 파일만 갱신 |
 | `sudo <접두어>-vault-admin status [<ID>]` | Obsidian 동기화(선택 모듈 `obsidian`) 회원별 상태(충돌 수·용량·마지막 동기화 — 노트 내용·비밀은 나오지 않음) |

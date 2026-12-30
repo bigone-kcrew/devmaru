@@ -1,0 +1,105 @@
+# kordoc 풀(선택 모듈 kordoc-pool) — 일반 풀 g1~g3(문서·텍스트) · 무거운 풀 h1~h3(OCR·큰 스캔) · LB(haproxy) · health 응답기.
+# 켜기·끄기는 @@PFX@@-kordoc-pool 컨트롤러가 한다(대기열이 쌓이면 켜고, 한가하면 끈다). 처음에는 g1·h1 만 켜진다.
+# 값은 같은 폴더의 .env 에서 온다(@@PFX@@-kordoc-pool-setup 이 만든다): POOL_IMAGE · ORT_PROVIDERS · G_CPUS · H_CPUS · POOL_MEM · LB_IP · LB_HOST_PORT · COMPOSE_FILE(GPU 면 compose.gpu.yml 이 더해진다)
+x-kordoc: &kordoc
+  restart: unless-stopped
+  env_file:
+    - /opt/@@PFX@@/config/env/kordoc.env
+  mem_limit: ${POOL_MEM:-6g}
+  cpu_shares: 512
+  networks:
+    - @@PFX@@-service-net
+  volumes:
+    - kordoc-pool-models:/home/node/.cache/kordoc/models    # OCR 모델 공유(처음 쓸 때 내려받은 것을 모든 풀 컨테이너가 같이 쓴다)
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3400/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    interval: 30s
+    timeout: 10s
+    retries: 5
+    start_period: 30s
+x-env: &env
+  KORDOC_CHROMIUM_NO_SANDBOX: "1"
+  TZ: @@TZ@@
+  NODE_OPTIONS: "--max-old-space-size=4096"     # V8 힙 한계(kordoc 모듈과 같음 — 없으면 2.2GB 에서 죽는다)
+  KORDOC_ORT_PROVIDERS: "${ORT_PROVIDERS:-cpu}" # GPU 를 고르면 cuda,cpu(못 쓰면 CPU 로 후퇴 — 결과 동일)
+  KORDOC_ORT_THREADS: "2"
+  NVIDIA_TF32_OVERRIDE: "0"                     # 필수: 켜 두면 GPU 결과가 CPU 와 달라진다(2/28)
+  KORDOC_TIMEOUT_MS: "3600000"
+  KORDOC_MAX_UNZIP_MB: "300"
+  KORDOC_MAX_FILE_MB: "300"
+
+services:
+  kordoc-g1:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-g1
+    cpus: "${G_CPUS:-1.5}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "3"}
+  kordoc-g2:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-g2
+    cpus: "${G_CPUS:-1.5}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "3"}
+  kordoc-g3:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-g3
+    cpus: "${G_CPUS:-1.5}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "3"}
+  kordoc-h1:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-h1
+    cpus: "${H_CPUS:-2}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "1"}
+  kordoc-h2:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-h2
+    cpus: "${H_CPUS:-2}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "1"}
+  kordoc-h3:
+    <<: *kordoc
+    image: ${POOL_IMAGE}
+    container_name: kordoc-h3
+    cpus: "${H_CPUS:-2}"
+    environment: {<<: *env, KORDOC_CONCURRENCY: "1"}
+  kordoc-health:
+    image: nginx:1.31.6-alpine
+    container_name: kordoc-health
+    restart: unless-stopped
+    mem_limit: 64m
+    networks:
+      - @@PFX@@-service-net
+    volumes:
+      - /run/@@PFX@@-kordoc-pool:/health:ro
+      - /opt/@@PFX@@/compose/kordoc-pool/health.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+  kordoc-lb:
+    image: haproxy:3.0.35-alpine
+    container_name: kordoc-lb
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:${LB_HOST_PORT:-3440}:3400"
+    networks:
+      @@PFX@@-service-net: {}
+      @@PFX@@-dev-net:
+        ipv4_address: ${LB_IP:-172.18.255.6}   # 고정 IP — @@PFX@@-netiso 허용 목록(/etc/@@PFX@@/netiso.list)과 같아야 한다
+    volumes:
+      - /opt/@@PFX@@/compose/kordoc-pool/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8404/stats"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  kordoc-pool-models:
+    name: kordoc-pool-models
+
+networks:
+  @@PFX@@-service-net:
+    external: true
+  @@PFX@@-dev-net:
+    external: true

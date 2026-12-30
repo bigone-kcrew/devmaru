@@ -1,0 +1,16 @@
+# GPU 를 고른 설치에서만 더해진다(.env 의 COMPOSE_FILE). CDI 장치(nvidia-container-toolkit)가 있어야 한다.
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: cdi
+            device_ids: ["nvidia.com/gpu=all"]
+            capabilities: [gpu]
+services:
+  kordoc-g1: *gpu
+  kordoc-g2: *gpu
+  kordoc-g3: *gpu
+  kordoc-h1: *gpu
+  kordoc-h2: *gpu
+  kordoc-h3: *gpu

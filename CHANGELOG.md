@@ -8,6 +8,13 @@
 
 ---
 
+## 1.22.0 — 2026-12-30 — Kordoc 풀(선택 모듈 `kordoc-pool`)
+
+- **새 선택 모듈 `kordoc-pool`(기본 꺼짐)** — Kordoc 앞에 LB(HAProxy)를 두고 **일반 풀(문서·텍스트)·무거운 풀(OCR·큰 스캔)** 로 나눠 컨테이너를 **자동으로 켜고 끕니다**(컨트롤러 `<접두어>-kordoc-pool`, 대기열 6초 이상이면 켬·10분 한가하면 끔). 회원 요청이 대기열에서 앞서고, OCR 이 일반 문서를 막지 않습니다. 선택: **GPU OCR** — NVIDIA GPU 가 감지되면 설치기가 «GPU 를 쓸까요?» 를 묻습니다(`site.env` `KORDOC_POOL_GPU`; 묻지 못하는 설치는 0). 설명·한계: [docs/KORDOC-POOL.md](docs/KORDOC-POOL.md).
+- 설치 단계 `66-kordoc-pool.sh`·도구 `<접두어>-kordoc-pool-setup`(apply·upgrade·off·status)·`<접두어>-kordoc-pool`(컨트롤러)·compose `compose/kordoc-pool/`·doctor 점검(경고만)·설치기 모듈·웹 설치 화면 GPU 카드·시험 `kordoc_pool_test.sh`.
+- **관리형 MCP `kordoc`(0.6.5, 번호 그대로)** — OCR 요청에 `X-Kordoc-Ocr`·`X-Kordoc-Source: member` 헤더, 한 프로세스의 동시 OCR 1건 제한, 기본 타임아웃 600→3600초. 풀 없는 단일 Kordoc 에서는 헤더가 무시된다(동작 그대로). 풀을 켜면 setup 이 기본 호출처를 `kordoc-lb` 로 바꾼다.
+- **이번 릴리스의 시험 범위**: 컨트롤러 판단(단위 19)·렌더·설치기의 GPU 확인 질문(8)·`docker compose config`(CPU·GPU 변형)·실제 `haproxy.cfg` 의 LB 라우팅 13건·전체 빠른 시험·check-release. **못 한 것**: LXD VM 회귀, 풀 컨테이너를 실제 호스트에서 `<접두어>-kordoc-pool-setup apply` 로 띄우는 일, GPU 이미지 빌드·다른 GPU 에서의 결과 동일성, `upgrade`(판 교체)·netiso 적용. 개발 서버에서 운영 중인 같은 구성(LB·풀·컨트롤러·GPU OCR)의 일반화이므로 **켜는 서버에서 첫 설치 때 예상 밖 문제가 있을 수 있습니다** — 기본 꺼짐이고, 끄면(`MODULES` 에서 제거 후 설치기 재실행) 단일 Kordoc 으로 돌아갑니다. 설계 근거와 한계는 [docs/KORDOC-POOL.md](docs/KORDOC-POOL.md) 4절.
+
 ## 1.21.2 — 2026-12-28 — Kordoc 4.26.25 · thin MCP 0.6.5 · Golden 1.4.6(pnpm 12.31.0 · Claude Code 2.1.358)
 
 > **업데이트 순서**: `sudo <접두어>-update` 뒤 **`sudo <접두어>-member-update-all`** 까지 이어 하세요(Golden 1.4.5 → 1.4.6, 회원 컨테이너 재생성 필요). `update` 는 Kordoc 컨테이너를 새 이미지로 다시 만들므로 그 사이 **몇십 초** 변환 요청이 실패할 수 있습니다.

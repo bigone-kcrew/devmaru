@@ -1,0 +1,15 @@
+[Unit]
+Description=@@BRAND@@ kordoc pool controller (scale up/down, aggregated /health)
+After=docker.service
+Wants=docker.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/@@PFX@@-kordoc-pool run
+Restart=always
+RestartSec=5
+Nice=5
+# RuntimeDirectory 를 쓰지 않는다: 정지할 때 폴더가 지워져 kordoc-health(nginx) 의 바인드 마운트가 끊긴다(12-30)
+ExecStartPre=/usr/bin/mkdir -p /run/@@PFX@@-kordoc-pool
+StateDirectory=@@PFX@@/kordoc-pool
+[Install]
+WantedBy=multi-user.target
