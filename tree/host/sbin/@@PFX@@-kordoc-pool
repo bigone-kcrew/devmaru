@@ -21,7 +21,7 @@ DEFAULT = {
     "mem_min_mb": 5500, "load_max": 8.0, "psi_io_max": 70.0,
     "quiet_minutes": [],          # 켜기·끄기를 쉬는 «분»(예: 정각 ±5분 = [55,56,57,58,59,0,1,2,3,4,5]). 기본은 없음 — /etc/@@PFX@@/kordoc-pool.json 으로 정한다
     "embed_windows": [], "embed_calls_per_min": 60, "embed_container": "@@PFX@@-ollama",   # embed_windows: [["HH:MM", 분]] — 임베딩이 몰리는 시각 뒤 N분 동안 무거운 풀 상한을 낮춘다(기본 없음 — 호출률만 본다)
-    "heavy_cap_when_embedding": 1,
+    "heavy_cap_when_embedding": 1, "embed_release_sec": 420,
     "freeze_paths": ["/run/@@PFX@@-kordoc-pool.freeze"], "update_work_glob": "", "update_work_hours": 0.5, "maint_lock": "/run/@@PFX@@-maintenance.lock",
     "health_file": "/run/@@PFX@@-kordoc-pool/health.json", "state_dir": "/var/lib/@@PFX@@/kordoc-pool", "alert": "",
 }
@@ -83,7 +83,7 @@ class Env:
         if self.now() - self._emb_t > 30:
             rc, o = self.sh(["docker", "logs", "--since", "3m", c["embed_container"]], 20)
             n = len(re.findall(r'POST\s+"/api/embed"', o + ""))
-            self._emb = (n / 3.0) >= c["embed_calls_per_min"]; self._emb_t = self.now()
+            self._rate = n / 3.0; self._emb = self._rate >= c["embed_calls_per_min"]; self._emb_t = self.now()
         return "embed-rate" if self._emb else None
     def freeze(self):
         c = self.cfg
@@ -117,7 +117,7 @@ class Env:
 class Controller:
     def __init__(self, env, cfg):
         self.e, self.c = env, cfg; self.qs = {}; self.last_act = -1e9; self.win = {p: [] for p in cfg["pools"]}
-        self.draining = {}; self.busy_at = {}; self.rotating = {}; self.block_note = {}; self.hcache = (0, None)
+        self.draining = {}; self.busy_at = {}; self.rotating = {}; self.block_note = {}; self.hcache = (0, None); self.emb_on = False; self.emb_low = None
     # --- 보조
     def members(self, p): return self.c["pools"][p]["members"]
     def running_in(self, p, run): return [m[0] for m in self.members(p) if m[0] in run and m[0] not in self.draining]
@@ -140,11 +140,21 @@ class Controller:
         if self.block_note.get(key) != reason:
             self.block_note[key] = reason
             if reason: self.e.log("켜기 보류(%s): %s" % (key, reason))
+    def embed_state(self, raw, now):
+        """임베딩 상한 판정(히스테리시스): 켜는 조건(delta-window·embed-rate)이 한 번이라도 참이면 상한을 건다. 꺼지는 쪽은 조건이 embed_release_sec(기본 7분) 동안 계속 거짓일 때만 푼다 — 호출률이 잠깐 내려갔다 다시 몰리는 것을 흔들림 없이 받는다."""
+        c = self.c; e = self.e
+        if raw:
+            if not self.emb_on: e.log("임베딩 상한 켬: %s%s" % (raw, "" if getattr(e, "_rate", None) is None else " · 분당 %.0f건" % e._rate))
+            self.emb_on, self.emb_low = True, None; return raw
+        if not self.emb_on: return None
+        if self.emb_low is None: self.emb_low = now
+        if now - self.emb_low < c.get("embed_release_sec", 420): return "embed-rate(해제 대기)"
+        self.emb_on, self.emb_low = False, None; e.log("임베딩 상한 해제: 호출률이 %d초 동안 기준 밑" % c.get("embed_release_sec", 420)); return None
     # --- 한 주기
     def tick(self):
         e, c = self.e, self.c; now = e.now(); st = e.lb_stats()
         if st is None: e.log("LB stats 를 읽지 못함 — 이번 주기 건너뜀"); return {"error": "lb"}
-        run = e.running(); embed = e.embed_busy(); total_running = sum(1 for p in c["pools"] for cn, _ in self.members(p) if cn in run)
+        run = e.running(); embed = self.embed_state(e.embed_busy(), now); total_running = sum(1 for p in c["pools"] for cn, _ in self.members(p) if cn in run)
         quiet = e.minute() in c["quiet_minutes"]; acted = False
         # 1) LB 서버 상태를 컨테이너 상태에 맞춘다
         for p, pc in c["pools"].items():
@@ -216,7 +226,7 @@ class Controller:
                 if self.hcache[1]: break
         base = self.hcache[1] or {}
         live = {p: len(self.running_in(p, run)) for p in c["pools"]}
-        d = {"ok": True, "status": "ok", "service": "kordoc", "kordoc": base.get("kordoc", "unknown"), "api": base.get("api", "unknown"), "lb": True,
+        d = {"ok": True, "status": "ok", "service": "kordoc", "kordoc": base.get("kordoc", "unknown"), "api": base.get("api", "unknown"), "lb": True, "ts": int(now),   # ts = 이 파일을 쓴 시각(epoch) — LB 가 오래된 파일이면 503 을 낸다
              "activeJobs": sum(b["scur"] for b in st["be"].values() if b is not None), "queuedJobs": sum(b["qcur"] for b in st["be"].values()),
              "concurrency": sum(live[p] * c["pools"][p]["conc"] for p in c["pools"]),
              "pools": {p: {"running": live[p], "max": c["pools"][p]["max"], "embeddingCap": embed if p == "heavy" else None} for p in c["pools"]},

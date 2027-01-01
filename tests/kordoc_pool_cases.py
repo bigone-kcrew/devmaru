@@ -40,7 +40,7 @@ class FakeEnv:
     def stopped(self): return [c[1] for c in self.calls if c[0] == "stop"]
 
 def mk(**over):
-    cfg = pool.load_cfg("/nonexistent"); cfg.update(dict(up_sec=6, down_sec=20, cooldown=3, recycle_sec=60, recycle_rss_mb=1024, quiet_minutes=[55, 56, 57, 58, 59, 0, 1, 2, 3, 4, 5], embed_windows=[["00:45", 120], ["04:35", 120], ["14:05", 120], ["17:20", 120]])); cfg.update(over)   # 킷 기본값은 비어 있다 — 이 시험은 규칙을 켜 두고 판단을 본다(기본값은 아래 test_defaults_have_no_time_rules)
+    cfg = pool.load_cfg("/nonexistent"); cfg.update(dict(up_sec=6, down_sec=20, cooldown=3, recycle_sec=60, recycle_rss_mb=1024, embed_release_sec=0, quiet_minutes=[55, 56, 57, 58, 59, 0, 1, 2, 3, 4, 5], embed_windows=[["00:45", 120], ["04:35", 120], ["14:05", 120], ["17:20", 120]])); cfg.update(over)   # 킷 기본값은 비어 있다 — 이 시험은 규칙을 켜 두고 판단을 본다(기본값은 아래 test_defaults_have_no_time_rules)
     e = FakeEnv(cfg); c = pool.Controller(e, cfg); return e, c
 
 def run_ticks(e, c, n):
@@ -95,7 +95,7 @@ class T(unittest.TestCase):
         e, c = mk(); e.run["kordoc-h2"] = IMG; e.sv["h2"]["status"] = "UP"; e.up_at["kordoc-h2"] = e.t - 99; run_ticks(e, c, 30); n = len(e.stopped()); self.assertEqual(n, 1)
         e2, c2 = mk(); e2.min = 58; e2.run["kordoc-h2"] = IMG; e2.sv["h2"]["status"] = "UP"; e2.up_at["kordoc-h2"] = e2.t - 99; run_ticks(e2, c2, 30); self.assertEqual(e2.stopped(), [])
     def test_health_json_aggregates(self):
-        e, c = mk(); e.sv["g1"]["scur"] = 2; e.sv["h1"]["scur"] = 1; e.q["be_heavy"] = 1; run_ticks(e, c, 2); h = e.health
+        e, c = mk(); e.sv["g1"]["scur"] = 2; e.sv["h1"]["scur"] = 1; e.q["be_heavy"] = 1; run_ticks(e, c, 2); h = e.health; self.assertEqual(h["ts"], int(e.t))      # 파일을 쓴 시각(LB 의 오래됨 판정용)
         self.assertEqual((h["activeJobs"], h["queuedJobs"], h["concurrency"], h["kordoc"], h["api"]), (3, 1, 4, "4.26.29", "1.15.0")); self.assertTrue(h["ok"] and h["status"] == "ok")
 
 class TMin(unittest.TestCase):
@@ -105,6 +105,20 @@ class TMin(unittest.TestCase):
         run_ticks(e, c, 60); self.assertEqual(e.stopped(), [])                                           # 최소 아래로는 끄지 않는다
     def test_min_blocked_by_low_memory(self):
         e, c = mk(); c.c["pools"]["heavy"]["min"] = 2; e.hostv["mem_avail_mb"] = 3000; run_ticks(e, c, 12); self.assertEqual(e.started(), [])
+    def test_embed_rate_releases_only_after_quiet_period(self):
+        e, c = mk(embed_release_sec=420); c.c["pools"]["heavy"]["min"] = 1; e.run["kordoc-h2"] = IMG; e.sv["h2"]["status"] = "UP"; e.up_at["kordoc-h2"] = e.t - 99
+        e.embed = "embed-rate"; run_ticks(e, c, 6); self.assertEqual(len(e.stopped()), 1)          # 켜지면 상한 1: 2대째를 내린다(어느 쪽이든 한 대)
+        e.embed = None; run_ticks(e, c, 60); self.assertEqual(e.started(), [])                           # 호출률이 내려가도 7분 전에는 풀지 않는다(켜기 금지 유지)
+        e.q["be_heavy"] = 3; run_ticks(e, c, 60); self.assertEqual(e.started(), [])
+        run_ticks(e, c, 400); self.assertTrue(e.started())                                                # 7분 지나면 풀려 부하에 맞춰 켠다
+        self.assertTrue(any("임베딩 상한 해제" in l for l in e.logs)); self.assertTrue(any("임베딩 상한 켬" in l for l in e.logs))
+    def test_embed_rate_return_resets_release_timer(self):
+        e, c = mk(embed_release_sec=420); e.embed = "embed-rate"; run_ticks(e, c, 3); e.embed = None; run_ticks(e, c, 300)
+        e.embed = "embed-rate"; run_ticks(e, c, 3); e.embed = None; run_ticks(e, c, 300); e.q["be_heavy"] = 3; run_ticks(e, c, 60)
+        self.assertEqual(e.started(), [])                                                                 # 중간에 다시 몰렸으니 타이머가 처음부터 — 아직 풀리지 않았다
+        run_ticks(e, c, 200); e.q["be_heavy"] = 3; run_ticks(e, c, 60); self.assertTrue(e.started())
+    def test_no_embed_state_when_never_busy(self):
+        e, c = mk(embed_release_sec=420); e.q["be_heavy"] = 3; run_ticks(e, c, 20); self.assertTrue(e.started()); self.assertFalse(any("임베딩 상한" in l for l in e.logs))
     def test_min_kept_above_embedding_cap(self):
         e, c = mk(); c.c["pools"]["heavy"]["min"] = 2; e.embed = "delta-window"; run_ticks(e, c, 20); self.assertEqual(e.started(), ["kordoc-h2"]); run_ticks(e, c, 20); self.assertEqual(e.stopped(), [])
 

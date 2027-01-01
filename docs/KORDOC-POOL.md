@@ -13,7 +13,7 @@
 kordoc-lb (HAProxy, 회원 망 고정 IP 172.18.255.6:3400 · 호스트 127.0.0.1:3440)
    ├─ 일반 풀  kordoc-g1~g3 (문서·텍스트, CPU, 컨테이너당 동시 3)   ← 보통 1~2대 가동
    └─ 무거운 풀 kordoc-h1~h3 (OCR·큰 스캔, 컨테이너당 동시 1)         ← 보통 1~3대 가동(GPU 선택)
-kordoc-health  — 합산 /health (LB 가 `/health` 요청에 이 응답을 돌려줌)
+   (합산 /health 는 LB 가 직접 답한다 — health.lua 가 컨트롤러의 health.json 을 읽는다)
 <접두어>-kordoc-pool (호스트 systemd) — 컨트롤러: 대기열이 쌓이면 켜고, 한가하면 끄고, 합산 /health 를 만든다
 ```
 
@@ -43,6 +43,21 @@ kordoc-health  — 합산 /health (LB 가 `/health` 요청에 이 응답을 돌�
 - **설정**: `/etc/<접두어>/kordoc-pool.json`(설치 때 서버 코어·메모리로 만든 값. 직접 고친 뒤 `systemctl restart <접두어>-kordoc-pool`). 주요 값: `load_max`(호스트 load 가 넘으면 켜지 않음) · `mem_min_mb`(가용 메모리 최소) · `total_max` · 풀별 `min`/`max` · `quiet_minutes`(켜기·끄기를 쉬는 «분», 기본 없음) · `embed_windows`(임베딩이 몰리는 시각, 기본 없음) · `heavy_cap_when_embedding`.
 - **임베딩 보호**: Ollama 모듈이 있으면 최근 3분의 `/api/embed` 호출률이 `embed_calls_per_min`(기본 60)을 넘거나 `embed_windows` 안이면 무거운 풀을 1대로 제한합니다. 이 장치는 **실부하로 검증하지 않았습니다**(값은 임의).
 - **얼리기**: `touch /run/<접두어>-kordoc-pool.freeze` 하면 새로 켜지 않습니다. 정비 락(`<접두어>-maintenance`)이 잡혀 있어도 멈춥니다.
+
+## 3-1. 1.23.0 — PDF 의 OCR 필요한 쪽을 자동으로 처리(래퍼 API 1.18.1)
+
+- **OCR 을 안 준 PDF**는 먼저 OCR 없이 변환하고(빠름), 결과에 `NEEDS_OCR`·`SKIPPED_IMAGE` 경고가 있거나 **그림 블록(`image`)이 남아 있으면** 무거운 풀로 `ocr=true` 재요청해 그 결과를 돌려줍니다(응답에 `"ocrAuto": true`). 엔진이 OCR 을 끈 변환에서는 쪽 넓이 5% 미만 그림을 **경고 없이** 건너뛰기 때문에 경고만 보면 작은 표·산식 그림이 빠집니다. 글자만 있는 PDF 는 재요청이 없고, HWP·DOCX·XLSX 등 다른 형식은 그대로입니다.
+- 이전에는 래퍼가 `ocr` 를 안 받으면 «끔» 으로 넘겨 일부 쪽이 조용히 빠졌습니다. 이제 `ocr=false` 를 **명시한** 요청만 OCR 없이 돌고, 쪽이 빠졌으면 응답에 `notice`(한국어·영어)가 붙습니다. `?ocr=` 도 읽고, 폼 값과 다르면 400 입니다.
+- 재요청이 실패(시간 초과 150초 `KORDOC_RETRY_TIMEOUT_MS`·동시 상한 4 `KORDOC_RETRY_MAX`·`OCR_FAILED`)하면 첫 결과에 `notice` 를 붙여 돌려줍니다(오류로 끝나지 않음). `OCR_FAILED` 는 한 번 더 시도합니다. 무거운 풀 컨테이너(`KORDOC_POOL=heavy`)는 재요청 없이 그 자리에서 다시 변환합니다.
+- 컨테이너 로그에 한 줄 JSON(`"ev":"ocr_auto"` — `outcome`·`reason`·`firstMs`·`retryMs`)이 남습니다. 파일 이름·내용은 남지 않습니다. 재요청 비율·시간을 보고 한도를 조정하세요.
+- **풀이 없는 단일 `kordoc`** 도 같은 동작입니다(재요청 주소 기본값 `http://kordoc:3400` 이 자기 자신).
+- 회원 CLI `kordoc-api` 는 `--ocr` 를 안 주면 값을 보내지 않도록 바뀌어야 이 동작이 보입니다(이전 Golden 의 CLI 는 `ocr=false` 를 명시해 보냅니다 — Golden 갱신 뒤 적용).
+
+## 3-2. LB 변경(1.23.0)
+
+- **`/health` 는 LB 가 직접 답합니다(`health.lua`)**: 컨트롤러가 1초마다 쓰는 `health.json` 을 읽고, 파일이 없거나 `ts`(쓴 시각)가 없거나 30초 넘게 오래됐거나 `ok:true` 가 아니면 503 입니다 — 컨트롤러가 멈추면 `/health` 도 503. 옛 `kordoc-health`(nginx) 컨테이너는 없어지고 `setup apply` 가 남은 것을 걷어냅니다.
+- **우선순위는 등급**: 회원 표식(`X-Kordoc-Source: member`)은 «등급 0», 그 밖의 요청은 «등급 1» 이라 대기열에서 회원이 항상 먼저입니다(옛 +30초 방식은 오래 기다린 일괄 요청이 새 회원 요청을 앞지를 수 있었습니다).
+- 로그에 `{Host|출처}` 가 찍혀 호출 주소별 요청 수를 셀 수 있고(`docker logs kordoc-lb | grep -o '{[^}]*}' | sort | uniq -c`), `/health`·stats 호출은 로그에서 빠집니다.
 
 ## 4. 한계 — 솔직히
 

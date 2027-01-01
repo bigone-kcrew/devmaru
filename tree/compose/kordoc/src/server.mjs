@@ -18,12 +18,15 @@ import {
   readdir,
   rm
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join, basename, extname } from "node:path";
 
 
 // API 표면 버전. 종전에는 네 곳에 문자열로 박혀 있어 갈리기 쉬웠다 (2026-09-27).
-const API_VERSION = "1.15.0";
+// API 1.17.0: /v1/mcp/call 보안 1223 보강(파일 16개·요청 합계·동시 4건·경로 인자 «@@ROOT@@/» 만) — thin MCP 0.6.6 이상과 짝.
+// API 1.16.0: 공식 ParseOptions 11개 REST 연결.
+const API_VERSION = "1.18.1";
 const PORT = Number(process.env.PORT || 3400);
 const API_KEY = process.env.KORDOC_API_KEY || "";
 // 인증 모드: proxy(기본) = 공개 프록시(Caddy)를 거친 요청만 키를 검사한다. 내부 직접 접속은 무인증이다(@@BRAND@@).
@@ -224,11 +227,11 @@ const boolStringProperty = (description, defaultValue = "false") => ({
 const ocrProperty = {
   type: "string",
   enum: ["false", "true", "force"],
-  default: "false",
   description:
-    "false=disable OCR; true=OCR pages that need recognition, plus small images and logos "
+    "false=disable OCR (a `notice` is added to the result when pages were skipped); true=OCR pages that need recognition, plus small images and logos "
     + "and, for HWP/HWPX, images embedded in the body (Kordoc 4.21.23+); force=OCR every page. "
-    + "When omitted this service sends false (OCR off) — unlike the Kordoc CLI, whose default OCRs scanned pages."
+    + "When omitted: PDFs are first converted without OCR and, if any page needs OCR (NEEDS_OCR) or a picture was skipped (SKIPPED_IMAGE), "
+    + "the file is converted again with ocr=true on the GPU pool and the result has ocrAuto=true (API 1.18.0+). Other formats are converted without OCR."
 };
 
 // 기본값이 «형식마다 다르거나 상류가 정한다» 인 옵션에는 거짓 default 를 달지 않는다.
@@ -326,6 +329,64 @@ const extraParseProperties = {
       + "true = the lines used to build blocks; all = also the low-confidence lines it dropped (dropped: true). "
       + "Default off (false or omitted): the response is unchanged. Takes effect only on requests where OCR runs (ocr=true or force). "
       + "ocrRecDict (a server-local model file) is not accepted."
+  },
+  // ---- API 1.16.0: 공식 ParseOptions 를 REST 로 연결(전부 안 주면 출력 불변) ----
+  ocrChars: {
+    type: "string",
+    enum: ["true", "false", "1", "2", "3", "4", "5"],
+    description:
+      "API 1.16.0+. Extension of ocrLines: per line, also return per-character confidence and boxes as chars[]. "
+      + "true = characters only; 1-5 = also up to that many alternative characters the recognition model saw next. "
+      + "Use together with ocrLines. Default off: output unchanged. Takes effect only where OCR runs (ocr=true or force)."
+  },
+  ocrLineCandidates: {
+    type: "integer",
+    minimum: 1,
+    maximum: 5,
+    description:
+      "API 1.16.0+. Extension of ocrLines: per line, return up to this many top alternative readings as candidates[] (1-5). "
+      + "Use together with ocrLines. Default off: output unchanged. Takes effect only where OCR runs (ocr=true or force)."
+  },
+  ocrWatermark: optionalBoolProperty(
+    "API 1.16.0+. Experimental scan preprocessing: weaken watermarks in the full-page OCR input (original images, table rules and ordinary page "
+    + "pictures are kept). Default false: output unchanged. Takes effect only where OCR runs (ocr=true or force)."
+  ),
+  pageImages: {
+    type: "string",
+    enum: ["true", "false", "png", "webp", "watermark-reduced"],
+    description:
+      "API 1.16.0+. PDF and image input: return each page raster as pageImages[] (pageNumber, filename, width, height, mimeType, data = base64) "
+      + "in the response of routes that return the full parse result (e.g. POST /v1/parse), even when ocr=false. true/png = PNG; webp = lossless WebP "
+      + "(falls back to PNG with a warning if unavailable); watermark-reduced = PNG with watermarks weakened. "
+      + "Default off: response unchanged. Size is capped by Kordoc (128 MB cumulative) and by this service (KORDOC_PAGE_IMAGES_MAX_MB, default 64): pages over the cap are dropped from the response with a PAGE_IMAGES_TRUNCATED warning."
+  },
+  chartImages: optionalBoolProperty(
+    "API 1.16.0+. HWP5/HWPX: export charts as pictures at the end of the page (needs the server's @rhwp/core and sharp; off when images=false). "
+    + "The pictures come back in images[] only when includeImages=true. Default false: output unchanged."
+  ),
+  joinSpacedLabels: optionalBoolProperty(
+    "API 1.16.0+. Join labels typed with a space between every character in the Markdown (\"성 명\" -> \"성명\"). For search, summaries and table extraction. "
+    + "Default false: output unchanged."
+  ),
+  rowPages: optionalBoolProperty(
+    "API 1.16.0+. Add the source page range of every table row as IRTable.rowPages in blocks[] (PDF and layout/reflow paged HWP/HWPX). "
+    + "Default false: output unchanged; Markdown and pages[] are not affected."
+  ),
+  reflowPages: optionalBoolProperty(
+    "API 1.16.0+. HWP/HWPX sections without layout cache: re-flow them with the Kordoc renderer to count pages. Upstream default is on; "
+    + "false turns it off, true additionally emits PAGE_BOUNDARY_APPROXIMATE warnings. Omit for the upstream default."
+  ),
+  xlsxPercent: optionalBoolProperty(
+    "API 1.16.0+. XLSX/XLS: write percent-formatted cells as shown in Excel (\"25%\", \"12.34%\"). Default false: raw value (0.25)."
+  ),
+  xlsxImages: optionalBoolProperty(
+    "API 1.16.0+. XLSX/XLS: emit sheet pictures as image blocks after the sheet table (bytes in images[] only when includeImages=true). Default false: output unchanged."
+  ),
+  pptxOrder: {
+    type: "string",
+    enum: ["xml", "position"],
+    description:
+      "API 1.16.0+. PPTX/PPT: reading order of shapes inside a slide. xml (default) = stored order; position = top-to-bottom, left-to-right on the slide, title placeholder first."
   },
   memos: optionalBoolProperty(
     "API 1.11.0+. HWPX/HWP5 (per upstream 4.25.32 also DOCX/XLSX; passed through to Kordoc): also append the document's memos (Hancom \"insert memo\") to the end of the Markdown as a \"메모\" section. "
@@ -1110,6 +1171,124 @@ async function withTimeout(fn) {
   }
 }
 
+
+// ---- API 1.18.0 : PDF 에서 ocr 를 안 받으면 «끄고 한 번 → 필요한 쪽이 있으면 OCR 로 다시»
+const IS_HEAVY = process.env.KORDOC_POOL === "heavy";
+const RETRY_BASE = String(process.env.KORDOC_RETRY_BASE || "http://kordoc:3400").replace(/\/+$/, "");
+const RETRY_MAX = Math.max(1, Number(process.env.KORDOC_RETRY_MAX || 4));
+const RETRY_TIMEOUT_MS = Math.min(TIMEOUT_MS, Number(process.env.KORDOC_RETRY_TIMEOUT_MS || 150000));   // 재요청 한도(기본 150초 — 부르는 쪽(예: 180초 제한이 있는 도구) 안에 «첫 결과 + notice» 가 돌아가게)
+let retryActive = 0;
+
+class NeedsOcr extends Error {
+  constructor(reason, firstMs) { super("needs ocr"); this.statusCode = 500; this.reason = reason; this.firstMs = firstMs; }
+}
+
+// 수치 로그 한 줄(파일 이름·내용은 남기지 않는다). outcome: heavy-local | forwarded | limit | timeout | fail | http<상태> | explicit-false | noretry
+function ocrLog(rec) {
+  try { console.log(JSON.stringify({ ts: new Date().toISOString(), ev: "ocr_auto", ...rec })); } catch {}
+}
+function ocrReason(codes, img = 0) {
+  const n = codes.includes("NEEDS_OCR"), k = codes.includes("SKIPPED_IMAGE");
+  const parts = [n && "NEEDS_OCR", k && "SKIPPED_IMAGE", img > 0 && "IMAGE_BLOCK"].filter(Boolean);
+  return parts.join("+") || "NONE";
+}
+
+function isPdfBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.subarray(0, 1024).includes("%PDF-");
+}
+
+// 1.18.1: OCR 모델 파일이 없는 컨테이너는 /health 를 503 으로 답해 LB 점검에서 빠진다(모델 없이 투입되면 OCR 이 조용히 실패한다).
+const REQUIRE_OCR_MODELS = process.env.KORDOC_REQUIRE_OCR_MODELS === "1";
+function ocrModelsOk() {
+  const d = join(homedir(), ".cache/kordoc/models/ppocr");
+  return existsSync(join(d, "det.onnx")) && existsSync(join(d, "rec_korean.onnx"));
+}
+function hasOcrFailed(result) {
+  return warningCodes(result).includes("OCR_FAILED");
+}
+function ocrFailedNotice(result) {
+  const n = warningCodes(result).filter((c) => c === "OCR_FAILED").length;
+  return `OCR 이 실패해 일부 내용이 빠졌습니다(OCR_FAILED ${n}건). 잠시 뒤 다시 요청하세요. `
+    + `OCR failed for some pages (OCR_FAILED ${n}); please retry later.`;
+}
+
+function warningCodes(result) {
+  const list = Array.isArray(result?.warnings) ? result.warnings : [];
+  return list.map((w) => (typeof w === "string" ? w : String(w?.code || ""))).filter(Boolean);
+}
+
+// 1.18.1: OCR 끔 변환은 쪽 넓이 5% 미만 그림에는 경고를 내지 않고 건너뛴다 — 그림 블록(type "image")이 남아 있는지로도 판단한다(PDF).
+function imageBlockCount(result) {
+  return Array.isArray(result?.blocks) ? result.blocks.filter((b) => b && b.type === "image").length : 0;
+}
+
+function ocrNoticeText(result, pdf = false) {
+  const codes = warningCodes(result);
+  const need = codes.filter((c) => c === "NEEDS_OCR").length;
+  const skip = codes.filter((c) => c === "SKIPPED_IMAGE").length;
+  const img = pdf ? imageBlockCount(result) : 0;
+  if (!need && !skip && !img) return "";
+  return `OCR 없이 변환해서 일부 내용이 빠졌을 수 있습니다(NEEDS_OCR ${need}건, SKIPPED_IMAGE ${skip}건, 그림 ${img}개). ocr=true 로 다시 요청하세요. `
+    + `Converted without OCR; some content may be missing (NEEDS_OCR ${need}, SKIPPED_IMAGE ${skip}, pictures ${img}). Retry with ocr=true.`;
+}
+
+// 보낸 요청을 그대로 LB 주소로 ocr=true 로 다시 보낸다(LB 가 헤더 X-Kordoc-Ocr 로 GPU 풀에 보낸다). 성공하면 JSON 본문, 아니면 null.
+async function forwardWithOcr(request, parts) {
+  if (retryActive >= RETRY_MAX) return { fail: "limit" };
+  retryActive += 1;
+  try {
+    const form = new FormData();
+    for (const [name, file] of Object.entries(parts.files)) {
+      form.append(name, new Blob([file.buffer], { type: file.mimetype || "application/octet-stream" }), file.filename || "upload");
+    }
+    for (const [name, value] of Object.entries(parts.fields)) {
+      if (name.startsWith("__") || name === "ocr") continue;
+      form.append(name, String(value));
+    }
+    form.append("ocr", "true");
+    const url = new URL(request.url, RETRY_BASE);
+    url.searchParams.delete("ocr");
+    const headers = { "X-Kordoc-Ocr": "true", "X-Kordoc-Retry": "1" };
+    const src = request.headers["x-kordoc-source"];
+    if (src) headers["X-Kordoc-Source"] = String(src);
+    const res = await fetch(RETRY_BASE + url.pathname + url.search, {
+      method: "POST", body: form, headers, signal: AbortSignal.timeout(RETRY_TIMEOUT_MS)
+    });
+    if (!res.ok || !String(res.headers.get("content-type") || "").includes("json")) return { fail: `http${res.status}` };
+    const body = await res.json();
+    if (hasOcrFailed(body)) return { fail: "ocr_failed" };
+    if (body && typeof body === "object" && !Array.isArray(body)) body.ocrAuto = true;
+    return { body };
+  } catch (err) {
+    return { fail: err?.name === "TimeoutError" ? "timeout" : "fail" };
+  } finally {
+    retryActive -= 1;
+  }
+}
+
+// parse 계열 핸들러를 감싼다: NeedsOcr 가 나면 OCR 로 다시 보내고, 실패하면 «다시 보내지 않는 모드» 로 처음 결과 + notice 를 돌려준다.
+function ocrRetry(handler) {
+  return async (request, reply) => {
+    try {
+      return await handler(request, reply);
+    } catch (e) {
+      if (!(e instanceof NeedsOcr)) throw e;
+      const t0 = Date.now();
+      let out = await forwardWithOcr(request, request.__parts);
+      if (!out.body && ["ocr_failed", "http502", "http503", "fail"].includes(out.fail)) out = await forwardWithOcr(request, request.__parts);
+      const retryMs = Date.now() - t0;
+      if (out.body) {
+        ocrLog({ outcome: "forwarded", reason: e.reason, firstMs: e.firstMs, retryMs, route: request.routeOptions?.url });
+        return out.body;
+      }
+      request.__noRetry = true;
+      request.__retryFail = out.fail;
+      request.__retryMs = retryMs;
+      return handler(request, reply);
+    }
+  };
+}
+
 async function withSlot(fn) {
   await acquireSlot();
 
@@ -1234,6 +1413,27 @@ function toNodeBuffer(value) {
 
 // includeImages 기본 false -- 안 주면 종전대로 이미지 바이트를 뺀다.
 // images=false 로 «추출» 자체를 껐다면 여기서 실을 것이 없다. 두 옵션은 짝이다.
+const PAGE_IMAGES_MAX_BYTES = Math.max(1, Number(process.env.KORDOC_PAGE_IMAGES_MAX_MB || 64)) * 1024 * 1024;
+
+// API 1.16.0: pageImages[].data(Uint8Array)를 base64 로 바꾼다. 서비스 상한을 넘는 쪽부터는 응답에서 빼고 경고를 붙인다.
+function encodePageImages(response) {
+  if (!Array.isArray(response.pageImages)) return;
+  let total = 0;
+  const out = [];
+  let dropped = 0;
+  for (const p of response.pageImages) {
+    const n = p && p.data ? p.data.length : 0;
+    if (total + n > PAGE_IMAGES_MAX_BYTES) { dropped += 1; continue; }
+    total += n;
+    out.push({ ...p, data: Buffer.from(p.data).toString("base64") });
+  }
+  response.pageImages = out;
+  if (dropped > 0) {
+    const w = { code: "PAGE_IMAGES_TRUNCATED", message: `pageImages: ${dropped} page(s) dropped from the response (service cap ${Math.round(PAGE_IMAGES_MAX_BYTES / 1048576)}MB)` };
+    response.warnings = Array.isArray(response.warnings) ? [...response.warnings, w] : [w];
+  }
+}
+
 function cleanResult(result, includeBlocks = true, includeImages = false) {
   if (
     result &&
@@ -1241,6 +1441,7 @@ function cleanResult(result, includeBlocks = true, includeImages = false) {
     !Array.isArray(result)
   ) {
     const response = { ...result };
+    encodePageImages(response);
 
     if (!includeImages) {
       delete response.images;
@@ -1257,22 +1458,34 @@ function cleanResult(result, includeBlocks = true, includeImages = false) {
 }
 
 async function readParts(request) {
-  const files = {};
-  const fields = {};
+  if (!request.__parts) {
+    const files = {};
+    const fields = {};
 
-  for await (const part of request.parts()) {
-    if (part.type === "file") {
-      files[part.fieldname] = {
-        filename: part.filename,
-        mimetype: part.mimetype,
-        buffer: await part.toBuffer()
-      };
-    } else {
-      fields[part.fieldname] = part.value;
+    for await (const part of request.parts()) {
+      if (part.type === "file") {
+        files[part.fieldname] = {
+          filename: part.filename,
+          mimetype: part.mimetype,
+          buffer: await part.toBuffer()
+        };
+      } else {
+        fields[part.fieldname] = part.value;
+      }
     }
+
+    request.__parts = { files, fields };
+    request.__sink = {};
   }
 
-  return { files, fields };
+  // 1.18.0: 주소의 ?ocr= 과 «다시 보내지 않기» 표식·결과 안내 칸을 fields 에 싣는다(__ 로 시작하는 것은 사용자 값이 아니다)
+  const { fields } = request.__parts;
+  fields.__queryOcr = request.query?.ocr;
+  fields.__noRetry = request.__noRetry === true || request.headers["x-kordoc-retry"] !== undefined;
+  fields.__sink = request.__sink;
+  fields.__retryFail = request.__retryFail;
+  fields.__retryMs = request.__retryMs;
+  return request.__parts;
 }
 
 async function readAdvancedGenerateParts(request) {
@@ -1439,10 +1652,29 @@ const PASS_THROUGH_BOOLEANS = [
   "dropBlankImages",
   "htmlCellLinks",
   "charts",
-  "imageAlt"
+  "imageAlt",
+  // API 1.16.0
+  "joinSpacedLabels",
+  "rowPages",
+  "reflowPages",
+  "xlsxPercent",
+  "xlsxImages",
+  "chartImages",
+  "ocrWatermark"
 ];
 
 async function parseInput(file, fields = {}) {
+  // 1.18.0: 주소의 ?ocr= 을 읽는다. 폼 값과 다르면 거절(조용히 무시하지 않는다).
+  const q = fields.__queryOcr;
+  if (q !== undefined && q !== null && q !== "") {
+    if (fields.ocr !== undefined && fields.ocr !== "" && String(q).toLowerCase() !== String(fields.ocr).toLowerCase()) {
+      const e = new Error(`ocr in the URL ("${q}") differs from the ocr form field ("${fields.ocr}")`);
+      e.statusCode = 400;
+      throw e;
+    }
+    fields = { ...fields, ocr: String(q) };
+  }
+  const ocrGiven = fields.ocr !== undefined && fields.ocr !== "";
   const ocr = ocrValue(fields.ocr);
 
   // kordoc ParseOptions.removeHeaderFooter 통과 (공식 옵션, 기본 true).
@@ -1583,12 +1815,93 @@ async function parseInput(file, fields = {}) {
       opts.ocrLines = v === "all" ? "all" : true;
     }
   }
+  // API 1.16.0: 값 검사가 필요한 공식 옵션 4개. 안 주면 엔진에 아무것도 넘기지 않아 종전과 산출이 같다.
+  if (fields.ocrChars !== undefined && fields.ocrChars !== "") {
+    const v = String(fields.ocrChars).toLowerCase();
+    if (v === "true") opts.ocrChars = true;
+    else if (/^[1-5]$/.test(v)) opts.ocrChars = Number(v);
+    else if (v !== "false") {
+      const e = new Error("ocrChars must be one of: true, false, 1-5 (or omitted)");
+      e.statusCode = 400;
+      throw e;
+    }
+  }
+  if (fields.ocrLineCandidates !== undefined && fields.ocrLineCandidates !== "") {
+    const raw = String(fields.ocrLineCandidates);
+    if (!/^[1-5]$/.test(raw)) {
+      const e = new Error("ocrLineCandidates must be an integer between 1 and 5 (or omitted)");
+      e.statusCode = 400;
+      throw e;
+    }
+    opts.ocrLineCandidates = Number(raw);
+  }
+  if (fields.pageImages !== undefined && fields.pageImages !== "") {
+    const v = String(fields.pageImages).toLowerCase();
+    if (v === "true") opts.pageImages = true;
+    else if (["png", "webp", "watermark-reduced"].includes(v)) opts.pageImages = v;
+    else if (v !== "false") {
+      const e = new Error("pageImages must be one of: true, false, png, webp, watermark-reduced (or omitted)");
+      e.statusCode = 400;
+      throw e;
+    }
+  }
+  if (fields.pptxOrder !== undefined && fields.pptxOrder !== "") {
+    const v = String(fields.pptxOrder).toLowerCase();
+    if (v !== "xml" && v !== "position") {
+      const e = new Error('pptxOrder must be "xml" or "position" (or omitted)');
+      e.statusCode = 400;
+      throw e;
+    }
+    opts.pptxOrder = v;
+  }
   // password: 암호가 걸린 HWPX·HWP3 용. 🔴 값은 로그·응답·오류 메시지에 남기지 않는다 — opts 를 통째로 기록하지 말 것.
   if (fields.password !== undefined && fields.password !== "") {
     opts.password = String(fields.password);
   }
 
-  return withTimeout(() => kordoc.parse(file.buffer, opts));
+  const tFirst = Date.now();
+  const first = await withTimeout(() => kordoc.parse(file.buffer, opts));
+  const firstMs = Date.now() - tFirst;
+
+  // 1.18.0: ocr 를 안 받은 PDF — OCR 이 필요한 쪽이 있으면 OCR 로 다시 변환한다.
+  const codes = warningCodes(first);
+  const pdf = isPdfBuffer(file.buffer);
+  const imgs = pdf ? imageBlockCount(first) : 0;
+  const wantsOcr = codes.includes("NEEDS_OCR") || codes.includes("SKIPPED_IMAGE") || imgs > 0;
+  if (ocr === false && wantsOcr) {
+    if (!ocrGiven && pdf && !fields.__noRetry) {
+      if (IS_HEAVY) {
+        const tSecond = Date.now();
+        let capTimer;
+        const second = await Promise.race([
+          withTimeout(() => kordoc.parse(file.buffer, { ...opts, ocr: true })),
+          new Promise((resolve) => { capTimer = setTimeout(() => resolve(null), RETRY_TIMEOUT_MS); })
+        ]);
+        clearTimeout(capTimer);
+        if (second === null) {
+          if (fields.__sink) fields.__sink.notice = ocrNoticeText(first, pdf) + " (OCR 이 제한 시간 안에 끝나지 않음 / OCR did not finish in time)";
+          ocrLog({ outcome: "heavy-local-timeout", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
+          return first;
+        }
+        if (hasOcrFailed(second)) {
+          if (fields.__sink) fields.__sink.notice = ocrFailedNotice(second);
+          ocrLog({ outcome: "heavy-local-ocr-failed", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
+          return second;
+        }
+        if (second && typeof second === "object") second.ocrAuto = true;
+        ocrLog({ outcome: "heavy-local", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
+        return second;
+      }
+      throw new NeedsOcr(ocrReason(codes, imgs), firstMs);
+    }
+    if (fields.__sink) fields.__sink.notice = ocrNoticeText(first, pdf);
+    ocrLog({ outcome: ocrGiven ? "explicit-false" : (fields.__retryFail || "noretry"), reason: ocrReason(codes, imgs), firstMs, retryMs: fields.__retryMs, pdf: isPdfBuffer(file.buffer) });
+  }
+  if (ocr !== false && hasOcrFailed(first)) {
+    if (fields.__sink) fields.__sink.notice = ocrFailedNotice(first);
+    ocrLog({ outcome: "ocr-failed", reason: "OCR_FAILED", firstMs });
+  }
+  return first;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1614,7 +1927,10 @@ const CAPABILITIES = [
   "parse.odt", "parse.imageAlt", "parse.maxImages",
   "document.writingGuide", "document.lint.writing", "document.patch.images", "document.generate.summaryFill",
   // API 1.15.0: 공식 kordoc-mcp 도구를 그대로 돌리는 /v1/mcp/call (thin MCP 0.6.0)
-  "mcp.call"
+  "mcp.call",
+  // API 1.16.0: 공식 ParseOptions 연결
+  "parse.ocrChars", "parse.ocrLineCandidates", "parse.ocrWatermark", "parse.pageImages", "parse.chartImages",
+  "parse.joinSpacedLabels", "parse.rowPages", "parse.reflowPages", "parse.xlsxPercent", "parse.xlsxImages", "parse.pptxOrder"
 ];
 
 const healthPayload = async () => ({
@@ -1632,8 +1948,25 @@ const healthPayload = async () => ({
   capabilities: CAPABILITIES,
   redactModelAllowed: ALLOW_MODEL_DOWNLOAD
 });
-app.get("/health", healthPayload);
-app.get("/v1/health", healthPayload);
+app.addHook("preSerialization", async (request, reply, payload) => {
+  const notice = request.__sink?.notice;
+  if (notice && payload && typeof payload === "object" && !Array.isArray(payload) && !Buffer.isBuffer(payload) && payload.notice === undefined) {
+    return { ...payload, notice };
+  }
+  return payload;
+});
+
+const healthHandler = async (request, reply) => {
+  const body = await healthPayload();
+  if (REQUIRE_OCR_MODELS && !ocrModelsOk()) {
+    reply.code(503);
+    return { ...body, ok: false, status: "ocr-models-missing" };
+  }
+  return body;
+};
+
+app.get("/health", healthHandler);
+app.get("/v1/health", healthHandler);
 
 // 2026-09-27: /v1/ 별칭을 더한다. parse URL 에서 base 를 유도하는 프로브가
 // /v1/version 를 찔러 404 를 받던 것을 막는다. 루트 경로는 그대로 둔다.
@@ -1691,7 +2024,7 @@ app.post(
       "Parse a Kordoc-supported document. OCR supports false, true and force."
     )
   },
-  async (request) => {
+  ocrRetry(async (request) => {
     const { files, fields } = await readParts(request);
     const file = requireFile(files);
 
@@ -1708,7 +2041,7 @@ app.post(
     const result = await parseInput(file, fields);
 
     return cleanResult(result, includeBlocks, includeImages);
-  }
+  })
 );
 
 app.post(
@@ -1721,7 +2054,7 @@ app.post(
       "Parse a document and return metadata and quality information without blocks."
     )
   },
-  async (request) => {
+  ocrRetry(async (request) => {
     const { files, fields } = await readParts(request);
     const file = requireFile(files);
     const r = await parseInput(file, fields);
@@ -1739,7 +2072,7 @@ app.post(
       error: r.error,
       code: r.code
     };
-  }
+  })
 );
 
 app.post(
@@ -1752,7 +2085,7 @@ app.post(
       "Return page-level Markdown representation."
     )
   },
-  async (request) => {
+  ocrRetry(async (request) => {
     const { files, fields } = await readParts(request);
     const file = requireFile(files);
     const r = await parseInput(file, fields);
@@ -1769,7 +2102,7 @@ app.post(
       pageCount: r.pageCount ?? pages?.length,
       pages: pages ?? []
     };
-  }
+  })
 );
 
 app.post(
@@ -1782,7 +2115,7 @@ app.post(
       "Convert parsed Kordoc blocks into section or block granularity chunks."
     )
   },
-  async (request) => {
+  ocrRetry(async (request) => {
     const { files, fields } = await readParts(request);
     const file = requireFile(files);
     const r = await parseInput(file, fields);
@@ -1809,7 +2142,7 @@ app.post(
       chunkCount: chunks.length,
       chunks
     };
-  }
+  })
 );
 
 app.post(
@@ -1822,7 +2155,7 @@ app.post(
       "Parse the document and return table blocks."
     )
   },
-  async (request) => {
+  ocrRetry(async (request) => {
     const { files, fields } = await readParts(request);
     const file = requireFile(files);
     const r = await parseInput(file, fields);
@@ -1853,7 +2186,7 @@ app.post(
       tableCount: tables.length,
       tables
     };
-  }
+  })
 );
 
 app.post(
@@ -3472,8 +3805,11 @@ app.post(
     const fields = {};
     const maxTotal = MCP_CALL_MAX_TOTAL_MB * 1024 * 1024;
     let total = 0;
+    let nFiles = 0;
+    try {
     for await (const part of request.parts({ limits: { files: MCP_CALL_MAX_FILES } })) {
       if (part.type !== "file") { fields[part.fieldname] = part.value; continue; }
+      nFiles += 1;
       const chunks = [];
       for await (const c of part.file) {
         total += c.length;
@@ -3490,6 +3826,14 @@ app.post(
         throw e;
       }
       files.push({ name: part.fieldname, buffer: Buffer.concat(chunks) });
+    }
+    } catch (err) {
+      if (nFiles >= MCP_CALL_MAX_FILES && (err.code === "ERR_STREAM_PREMATURE_CLOSE" || /files? limit/i.test(String(err.message)))) {
+        const e = new Error(`too many files: at most ${MCP_CALL_MAX_FILES} file parts per request`);
+        e.statusCode = 413;
+        throw e;
+      }
+      throw err;
     }
     const tool = String(fields.tool || "");
     if (!OFFICIAL_MCP_TOOLS.has(tool)) throw badRequest(`unknown tool: ${tool}`);

@@ -3,16 +3,16 @@
 #   HCFG=<렌더된 haproxy.cfg> bash kit/tests/kordoc_pool_lb.sh   → 경로별로 어느 풀이 받았는지 표시하고 전부 맞으면 종료 코드 0
 set -u
 N=kpooltest-$$; fail=0; W=$(mktemp -d /dev/shm/lbt.XXXX)
-cleanup(){ docker rm -f $N-g1 $N-h1 $N-health $N-lb >/dev/null 2>&1; docker network rm $N >/dev/null 2>&1; rm -rf "$W"; }; trap cleanup EXIT
+cleanup(){ docker rm -f $N-g1 $N-h1 $N-lb >/dev/null 2>&1; docker network rm $N >/dev/null 2>&1; rm -rf "$W"; }; trap cleanup EXIT
 docker network create $N >/dev/null || exit 1; chmod 755 "$W"
 cat > $W/stub.conf <<'EOS'
 server { listen 3400; location / { add_header X-Backend $hostname always; return 200 "ok\n"; } }
-server { listen 8080; location / { add_header X-Backend health always; default_type application/json; return 200 '{"ok":true,"lb":true}'; } }
 EOS
-# 실제 설정의 서버 이름(kordoc-g1·kordoc-h1·kordoc-health)을 쓰기 위해 별칭을 준다(이 시험 네트워크 안에서만)
+# 실제 설정의 서버 이름(kordoc-g1·kordoc-h1)을 쓰기 위해 별칭을 준다(이 시험 네트워크 안에서만)
 mkstub(){ docker run -d --name $N-$1 --hostname $2 --network $N --network-alias $3 -v $W/stub.conf:/etc/nginx/conf.d/default.conf:ro nginx:1.31.6-alpine >/dev/null; }
-mkstub g1 g1 kordoc-g1; mkstub h1 h1 kordoc-h1; mkstub health health kordoc-health
-docker run -d --name $N-lb --network $N -v $HCFG:/usr/local/etc/haproxy/haproxy.cfg:ro haproxy:3.0.35-alpine >/dev/null
+mkstub g1 g1 kordoc-g1; mkstub h1 h1 kordoc-h1
+mkdir -p $W/h; printf '{"ok":true,"status":"ok","service":"kordoc","ts":%s,"lb":true}' "$(date +%s)" > $W/h/health.json; chmod -R a+rX $W
+docker run -d --name $N-lb --network $N -v $HCFG:/usr/local/etc/haproxy/haproxy.cfg:ro -v $HLUA:/usr/local/etc/haproxy/health.lua:ro -v $W/h:/health:ro haproxy:3.0.35-alpine >/dev/null
 for i in $(seq 1 30); do docker exec $N-lb wget -qO- http://127.0.0.1:8404/stats\;csv 2>/dev/null | grep -E "^be_(general|heavy),(g1|h1)," | grep -c "UP" | grep -q 2 && break; sleep 1; done
 head -c 6291456 /dev/urandom > $W/big.bin; head -c 1000 /dev/urandom > $W/small.bin
 call(){ # 설명 기대백엔드 -- curl 인자…
@@ -35,5 +35,8 @@ call "헤더가 쿼리보다 우선(false+쿼리 true)" g1 -- -X POST -H "X-Kord
 call "알 수 없는 헤더 값·큰 파일(크기 규칙)" h1 -- -X POST -H "X-Kordoc-Ocr: auto" --data-binary @/w/big.bin $U
 call "알 수 없는 헤더 값·작은 파일"          g1 -- -X POST -H "X-Kordoc-Ocr: auto" --data-binary @/w/small.bin $U
 call "회원 표식+헤더 true"                    h1 -- -X POST -H "X-Kordoc-Source: member" -H "X-Kordoc-Ocr: true" --data-binary @/w/small.bin $U
-call "/health 는 합산 응답기"                 health -- http://$N-lb:3400/health
+hc(){ docker run --rm --network $N curlimages/curl:8.10.1 -s -m 10 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+code=$(hc http://$N-lb:3400/health); if [ "$code" = 200 ]; then echo "ok   /health 신선한 health.json                    → 200"; else echo "FAIL /health 신선한 health.json                    → $code (기대 200)"; fail=1; fi
+printf '{"ok":true,"status":"ok","ts":%s}' "$(( $(date +%s) - 120 ))" > $W/h/health.json; code=$(hc http://$N-lb:3400/v1/health); if [ "$code" = 503 ]; then echo "ok   /v1/health 오래된 health.json(컨트롤러 정지) → 503"; else echo "FAIL /v1/health 오래된 health.json → $code (기대 503)"; fail=1; fi
+rm -f $W/h/health.json; code=$(hc http://$N-lb:3400/health); if [ "$code" = 503 ]; then echo "ok   /health 파일 없음                              → 503"; else echo "FAIL /health 파일 없음 → $code (기대 503)"; fail=1; fi
 [ $fail = 0 ] && echo "== LB 라우팅 전부 통과" || echo "== 실패 있음"; exit $fail

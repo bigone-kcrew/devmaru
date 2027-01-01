@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* @@PFX@@-kordoc thin MCP 0.6.5 — 공식 kordoc-mcp(4.26.25)와 같은 도구·같은 응답.
+/* @@PFX@@-kordoc thin MCP 0.6.8 — 공식 kordoc-mcp(4.26.33)와 같은 도구·같은 응답. 중앙 래퍼 API 1.17.0 의 /v1/mcp/call 상한(파일 16개)·동시 4건(503 busy)에 맞춘다.
    공식 도구 23개는 중앙 래퍼 /v1/mcp/call(API 1.15.0+)이 공식 kordoc-mcp 를 그대로 돌려 낸 응답(content)을 그대로 돌려준다.
    이 파일이 하는 일은 «파일 나르기»뿐이다: 인자 속 입력 경로의 파일을 올리고, 출력 경로를 격리 폴더 자리로 바꾸고,
    결과 파일을 회원 경로에 쓰고, 응답 글 속 격리 폴더 경로를 회원 경로로 되돌린다.
@@ -17,16 +17,16 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 const HELPER = process.env.KORDOC_API_HELPER || "/usr/local/bin/kordoc-api";
 const API_BASE = (process.env.KORDOC_API_BASE || "http://kordoc:3400").replace(/\/+$/, "");
 const API_TIMEOUT_MS = (Number(process.env.KORDOC_API_TIMEOUT) || 3600) * 1000;
-// kordoc-pool 모듈(버전 번호는 그대로 0.6.5): LB 가 OCR 요청을 무거운 풀로 보내도록 헤더 X-Kordoc-Ocr 를 붙이고(본문 args.ocr 는 LB 가 못 본다),
+const HUB_CHILD = process.env.AI_MCP_HUB_CHILD === "1";
+// 0.6.7 (kordoc 풀): LB 가 OCR 요청을 무거운 풀(GPU)로 보내도록 헤더 X-Kordoc-Ocr 를 붙이고(본문 args.ocr 는 LB 가 못 본다),
 // 회원 출처 표식 X-Kordoc-Source 를 붙인다. 이 MCP 프로세스(= 회원 컨테이너 하나)의 동시 OCR 호출은 KORDOC_OCR_CONCURRENCY(기본 1)로 제한한다.
-// 풀 없는 단일 kordoc 에서는 두 헤더가 무시된다(동작 그대로).
 const OCR_CONCURRENCY = Math.max(1, Number(process.env.KORDOC_OCR_CONCURRENCY) || 1);
 let ocrActive = 0; const ocrWaiters = [];
 async function ocrSlot() { if (ocrActive < OCR_CONCURRENCY) { ocrActive++; return; } await new Promise(res => ocrWaiters.push(res)); }
 function ocrRelease() { const n = ocrWaiters.shift(); if (n) n(); else ocrActive--; }
 function ocrMode(a) { const v = a && a.ocr; return v === "force" ? "force" : (v === true || v === "true") ? "true" : "false"; }
-const HUB_CHILD = process.env.AI_MCP_HUB_CHILD === "1";
-const MAX_DIR_FILES = 60; // image_dir 한 번에 올리는 파일 수(래퍼 한 요청 64개)
+const MAX_UPLOAD_FILES = 16; // 래퍼 /v1/mcp/call 의 파일 파트 상한(API 1.17.0 보안 1223 M11) — 입력 파일·image_dir 의 그림을 합친 수
+const MAX_DIR_FILES = MAX_UPLOAD_FILES - 1; // image_dir 한 번에 올리는 파일 수(입력 파일 1개 몫을 남긴다)
 
 const okText = v => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
 const errorText = m => ({ isError: true, content: [{ type: "text", text: String(m) }] });
@@ -47,7 +47,7 @@ const OFFICIAL_TOOLS = [
      "description": "파싱할 문서 파일의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX, ODT, PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)"
     },
     "ocr": {
-     "description": "스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 ~18MB 자동 다운로드). true=텍스트층이 없거나 깨진 페이지와 스캔에 숨은 OCR 글자층을 얹은 페이지만 인식하고 정상 페이지는 그대로 둡니다. \"force\"=텍스트층이 있어도 무시하고 전 페이지 강제 재인식. parse 결과에 NEEDS_OCR 경고가 있으면 이 옵션으로 재시도하세요",
+     "description": "스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 ~18MB 자동 다운로드). true=텍스트층이 없거나 깨진 페이지와 스캔에 숨은 OCR 글자층을 얹은 페이지만 인식하고, 정상 페이지는 유니코드를 모르는 글자만 채웁니다. \"force\"=텍스트층이 있어도 무시하고 전 페이지 강제 재인식. parse 결과에 NEEDS_OCR 경고가 있으면 이 옵션으로 재시도하세요",
      "anyOf": [
       {
        "type": "boolean"
@@ -1858,6 +1858,7 @@ async function mapArgs(args) {
     const names = (await readdir(abs, { withFileTypes: true }).catch(() => [])).filter(e => e.isFile()).map(e => e.name).sort();
     if (names.length > MAX_DIR_FILES) throw new Error(`${label}: 파일이 ${names.length}개입니다 — 한 번에 ${MAX_DIR_FILES}개까지(필요한 그림만 둔 폴더를 주세요)`);
     for (const f of names) uploads.push([`in/${k}/${f}`, join(abs, f)]);
+    if (uploads.length > MAX_UPLOAD_FILES) throw new Error(`${label}: 올릴 파일이 합쳐 ${uploads.length}개입니다 — 한 번에 ${MAX_UPLOAD_FILES}개까지(그림 폴더의 파일 수를 줄여 주세요)`);
     return `@@ROOT@@/in/${k}`;
   };
   const outFile = (p, label) => {
@@ -1903,19 +1904,26 @@ async function callOfficial(tool, args) {
     throw new Error("inline fields are not accepted (values would stay in the conversation log): write the JSON object to a file and pass fields_file");
   }
   const { mapped, uploads, back, outDirs } = await mapArgs(args);
+  if (uploads.length > MAX_UPLOAD_FILES) throw new Error(`올릴 파일이 ${uploads.length}개입니다 — 한 번에 ${MAX_UPLOAD_FILES}개까지(입력 파일·그림 수를 줄여 주세요)`);
   const form = new FormData();
   form.append("tool", tool);
   form.append("args", JSON.stringify(mapped));
   for (const [rel, abs] of uploads) form.append(rel, new Blob([await readFile(abs)]), basename(abs));
   const headers = process.env.KORDOC_API_TOKEN ? { Authorization: `Bearer ${process.env.KORDOC_API_TOKEN}` } : {};
   const mode = ocrMode(args); headers["X-Kordoc-Ocr"] = mode; headers["X-Kordoc-Source"] = "member";
+  // 중앙 래퍼는 동시에 받는 /v1/mcp/call 을 4건으로 제한한다(API 1.17.0) — 가득 차면 503 busy + retry-after. 몇 번만 기다렸다 다시 보낸다.
   let r, body;
   if (mode !== "false") await ocrSlot();
   try {
+  for (let tries = 0; ; tries++) {
     r = await fetch(API_BASE + "/v1/mcp/call", { method: "POST", headers, body: form, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
     body = await r.text();
+    if (r.status !== 503 || tries >= 3) break;
+    const wait = Math.min(15, Math.max(1, Number(r.headers.get("retry-after")) || 10));
+    await new Promise(res => setTimeout(res, wait * 1000));
+  }
   } finally { if (mode !== "false") ocrRelease(); }
-  if (!r.ok) throw new Error(`HTTP ${r.status}: POST /v1/mcp/call${r.status === 404 ? " (central Kordoc API older than 1.15.0?)" : ""}: ${body.slice(0, 500)}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}: POST /v1/mcp/call${r.status === 404 ? " (central Kordoc API older than 1.15.0?)" : r.status === 413 ? " (request too large: file or total size over the server limit)" : r.status === 503 ? " (central Kordoc is busy — try again shortly)" : ""}: ${body.slice(0, 500)}`);
   const res = JSON.parse(body);
   for (const f of res.files || []) {
     const m = /^(out\/\d{1,3})\/(.+)$/.exec(String(f.path));
@@ -1948,7 +1956,7 @@ async function runHelper(args) {
 }
 
 const server = new Server(
-  { name: "@@PFX@@-kordoc", version: "0.6.5" },
+  { name: "@@PFX@@-kordoc", version: "0.6.8" },
   { capabilities: { tools: { listChanged: true } }, instructions: OFFICIAL_INSTRUCTIONS }
 );
 

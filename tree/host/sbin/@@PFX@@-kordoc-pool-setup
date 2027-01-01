@@ -80,7 +80,8 @@ case "${1:-}" in
   seed_models
   cur=$(pool_image)
   if [ -n "$cur" ] && [ "$cur" != "$T" ]; then say "풀 판 교체: $cur → $T"; systemctl stop "$UNIT" >/dev/null 2>&1; F="--force-recreate"; else F=""; fi
-  ( cd "$DIR" && docker compose up -d $F kordoc-health kordoc-lb kordoc-g1 kordoc-h1 && docker compose create $F kordoc-g2 kordoc-g3 kordoc-h2 kordoc-h3 ) || die "compose 기동 실패(cd $DIR && docker compose logs)"
+  ( cd "$DIR" && docker compose up -d $F kordoc-lb kordoc-g1 kordoc-h1 && docker compose create $F kordoc-g2 kordoc-g3 kordoc-h2 kordoc-h3 ) || die "compose 기동 실패(cd $DIR && docker compose logs)"
+  docker rm -f kordoc-health >/dev/null 2>&1   # 1.23.0: /health 를 LB 가 직접 답한다 — 옛 버전이 만든 nginx 응답기 컨테이너는 걷어낸다
   netiso_set on; mcp_base pool
   systemctl daemon-reload; systemctl enable "$UNIT" >/dev/null 2>&1; systemctl restart "$UNIT" || die "컨트롤러를 켜지 못했습니다(journalctl -u $UNIT)"
   sleep 4; say "성공: kordoc 풀 가동 — LB $LB_IP:3400(회원 망) · 127.0.0.1:$LB_PORT(호스트) · 상태 sudo $PFX-kordoc-pool-setup status" ;;
@@ -91,7 +92,7 @@ case "${1:-}" in
   netiso_set off; mcp_base single; rm -rf "$RUN"
   say "성공: kordoc 풀 걷어냄(이미지·모델 볼륨·$CFG 는 남김 — 다시 켜면 이어서 씁니다). 회원 MCP 는 단일 kordoc 으로 돌아갑니다" ;;
  status)
-  say "== 컨테이너"; docker ps -a --format '{{.Names}}  {{.Status}}  {{.Image}}' | grep -E '^kordoc-(g|h)[0-9]|^kordoc-lb|^kordoc-health' | sort
+  say "== 컨테이너"; docker ps -a --format '{{.Names}}  {{.Status}}  {{.Image}}' | grep -E '^kordoc-(g|h)[0-9]|^kordoc-lb' | sort
   K=$(kordoc_image); P=$(pool_image); say "== 판: 단일 kordoc=${K:-없음} · 풀=${P:-없음}$([ -n "$P" ] && [ "${P%-cuda}" != "$K" ] && echo '  ⚠ 판이 다릅니다 — sudo '$PFX'-kordoc-pool-setup upgrade')"
   say "== 컨트롤러 $(systemctl is-active "$UNIT" 2>/dev/null)"; [ -r "$RUN/health.json" ] && cut -c1-300 "$RUN/health.json" && echo
   say "== LB 서버"; docker exec kordoc-lb wget -qO- "http://127.0.0.1:8404/stats;csv" 2>/dev/null | awk -F, 'NR>1 && $2!="FRONTEND" && $2!="BACKEND"{printf "  %s/%s %s\n",$1,$2,$18}' ;;
