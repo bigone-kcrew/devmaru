@@ -26,7 +26,7 @@ import { join, basename, extname } from "node:path";
 // API 표면 버전. 종전에는 네 곳에 문자열로 박혀 있어 갈리기 쉬웠다 (2026-09-27).
 // API 1.17.0: /v1/mcp/call 보안 1223 보강(파일 16개·요청 합계·동시 4건·경로 인자 «@@ROOT@@/» 만) — thin MCP 0.6.6 이상과 짝.
 // API 1.16.0: 공식 ParseOptions 11개 REST 연결.
-const API_VERSION = "1.18.1";
+const API_VERSION = "1.18.2";
 const PORT = Number(process.env.PORT || 3400);
 const API_KEY = process.env.KORDOC_API_KEY || "";
 // 인증 모드: proxy(기본) = 공개 프록시(Caddy)를 거친 요청만 키를 검사한다. 내부 직접 접속은 무인증이다(@@BRAND@@).
@@ -231,7 +231,8 @@ const ocrProperty = {
     "false=disable OCR (a `notice` is added to the result when pages were skipped); true=OCR pages that need recognition, plus small images and logos "
     + "and, for HWP/HWPX, images embedded in the body (Kordoc 4.21.23+); force=OCR every page. "
     + "When omitted: PDFs are first converted without OCR and, if any page needs OCR (NEEDS_OCR) or a picture was skipped (SKIPPED_IMAGE), "
-    + "the file is converted again with ocr=true on the GPU pool and the result has ocrAuto=true (API 1.18.0+). Other formats are converted without OCR."
+    + "the file is converted again with ocr=true on the GPU pool and the result has ocrAuto=true (API 1.18.0+). "
+    + "If the only reason is a high share of control/private-use characters (API 1.18.2+) and the OCR text confirms the text layer, the original result is kept (ocrCheck=textlayer-kept). Other formats are converted without OCR."
 };
 
 // 기본값이 «형식마다 다르거나 상류가 정한다» 인 옵션에는 거짓 default 를 달지 않는다.
@@ -1180,7 +1181,7 @@ const RETRY_TIMEOUT_MS = Math.min(TIMEOUT_MS, Number(process.env.KORDOC_RETRY_TI
 let retryActive = 0;
 
 class NeedsOcr extends Error {
-  constructor(reason, firstMs) { super("needs ocr"); this.statusCode = 500; this.reason = reason; this.firstMs = firstMs; }
+  constructor(reason, firstMs, sig = {}, snap = null) { super("needs ocr"); this.statusCode = 500; this.reason = reason; this.firstMs = firstMs; this.sig = sig; this.snap = snap; }
 }
 
 // 수치 로그 한 줄(파일 이름·내용은 남기지 않는다). outcome: heavy-local | forwarded | limit | timeout | fail | http<상태> | explicit-false | noretry
@@ -1211,6 +1212,91 @@ function ocrFailedNotice(result) {
   return `OCR 이 실패해 일부 내용이 빠졌습니다(OCR_FAILED ${n}건). 잠시 뒤 다시 요청하세요. `
     + `OCR failed for some pages (OCR_FAILED ${n}); please retry later.`;
 }
+
+// 1.18.2: 글자층이 멀쩡한데 «특수문자(제어문자·사설영역) 비율 높음» 만으로 NEEDS_OCR 가 된 PDF 는 OCR 이 오히려 글자를 망칠 수 있다(목록 기호 등).
+// 그런 문서만 «OCR 로 다시 받아 첫 결과와 한글 낱말을 견줘» 첫 글의 낱말이 OCR 글에도 KEEP 비율 이상 있으면 글자층을 믿고 첫 결과를 돌려준다.
+const TEXTLAYER_KEEP = Number(process.env.KORDOC_TEXTLAYER_KEEP || 0.8);        // 쪽별 «양방향 낱말 일치율(둘 중 작은 값)» 이 이 값 이상이면 글자층을 믿는다(실측: 멀쩡 ≥0.942 · 깨진 글꼴 ≤0.557)
+const TEXTLAYER_MINWORDS = Number(process.env.KORDOC_TEXTLAYER_MINWORDS || 10);  // 한글 낱말이 이보다 적은 쪽은 판정에서 뺀다
+function ocrSignals(result, imgs, codes) {
+  const pq = Array.isArray(result?.pageQuality) ? result.pageQuality.filter((p) => p && p.needsOcr) : [];
+  const reasons = new Set(pq.map((p) => p.ocrReason || "unknown"));
+  const special = [...reasons].filter((r) => r === "high_control" || r === "high_pua");
+  const other = [...reasons].filter((r) => r !== "high_control" && r !== "high_pua");
+  const pic = imgs > 0 || codes.includes("SKIPPED_IMAGE");
+  return {
+    // 특수문자 까닭만 있고 다른 신호(그림·글자 거의 없음 등)가 없다
+    specialOnly: special.length > 0 && other.length === 0 && !pic,
+    // 특수문자 + 다른 신호가 섞였다(OCR 결과를 돌려주되 일부 글자가 다를 수 있다고 알린다)
+    mixed: special.length > 0 && (other.length > 0 || pic)
+  };
+}
+function hangulWords(text) {
+  return new Set(String(text || "").match(/[가-힣]{2,}/g) || []);
+}
+function collectText(v, out = []) {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) v.forEach((x) => collectText(x, out));
+  else if (v && typeof v === "object") Object.values(v).forEach((x) => collectText(x, out));
+  return out;
+}
+// 공백·기호를 무시하고 견준다(서식의 «구 분»/«구분» 같은 차이 — 실측: 쪽별 최솟값 0.500 → 0.917). 한글만 남겨 붙인 글 안에 낱말이 들어 있는지 본다(쪽 사이는 "|" 로 끊음).
+function hangulOnly(text) { return String(text || "").replace(/[^가-힣]/g, ""); }
+function inStr(words, hay) { let n = 0; for (const w of words) if (hay.includes(w)) n += 1; return n; }
+function pairRatio(F, O, Fs, Os) {
+  if (!F.size) return 0;
+  return Math.min(inStr(F, Os) / F.size, O.size ? inStr(O, Fs) / O.size : 0);
+}
+// snap = {pages: [markdown...]|null, text} (첫 결과), other = OCR 결과(pages[{markdown}] 또는 markdown·임의 JSON) → {mode: keep|broken|unknown, ratio, judged, ocrShort}
+// 한 쪽(또는 문서)의 판정 — 첫 글 F·OCR 글 O 의 한글 낱말 집합:
+//   둘 다 MINWORDS 미만 → 판정에서 뺌(null) · F 미만·O 이상 → 0(글자층이 기호뿐 = 깨진 글꼴) · F 이상·O 미만 → OCR 이 못 읽은 쪽일 수 있어 근거로 쓰지 않음("short") · 그 밖 → 양방향 일치율(작은 값)
+function judgeText(F, O, Fs, Os) {
+  if (F.size < TEXTLAYER_MINWORDS && O.size < TEXTLAYER_MINWORDS) return null;
+  if (F.size < TEXTLAYER_MINWORDS) return 0;
+  if (O.size < TEXTLAYER_MINWORDS) return "short";
+  return pairRatio(F, O, Fs, Os);
+}
+// 판정(실측 반영): ① 문서 전체 양방향 일치율(작은 값) < KEEP → broken (멀쩡 ≥0.942 · 깨진 글꼴 ≤0.557) ② 쪽별 «기호뿐» 증거 — 첫 글 낱말 <MIN·OCR 글 ≥MIN 인 쪽이 하나라도 있으면 broken
+// ③ 낱말이 충분한 쪽(≥PAGEMIN)은 «OCR 글 앞뒤 1쪽 창» 안에 첫 글 낱말이 PAGEKEEP 이상 있어야 한다(쪽 경계 문단 때문에 쪽별 0.8 은 멀쩡한 문서도 걸린다 — 표본 8 에서 36쪽 중 6쪽이 0.717~0.789).
+// 첫 글 ≥MIN·OCR 글 <MIN 인 쪽은 OCR 이 못 읽은 쪽일 수 있어 근거로 쓰지 않고 센다(ocrShort).
+const TEXTLAYER_PAGEMIN = Number(process.env.KORDOC_TEXTLAYER_PAGEMIN || 30);
+const TEXTLAYER_PAGEKEEP = Number(process.env.KORDOC_TEXTLAYER_PAGEKEEP || 0.5);
+function textlayerVerdict(snap, other) {
+  const op = Array.isArray(other?.pages) ? other.pages.map((p) => (p && typeof p === "object" ? p.markdown : "") || "") : null;
+  const docFtext = snap.text || (snap.pages || []).join("\n");
+  const docF = hangulWords(docFtext);
+  const docOtext = typeof other?.markdown === "string" ? other.markdown : (op ? op.join("\n") : collectText(other).join("\n"));
+  const docM = judgeText(docF, hangulWords(docOtext), hangulOnly(docFtext), hangulOnly(docOtext));
+  let pageBroken = 0, ocrShort = 0, judged = 0, worstWin = null, boundary = 0;
+  if (snap.pages && op && snap.pages.length === op.length) {
+    for (let i = 0; i < op.length; i += 1) {
+      const F = hangulWords(snap.pages[i]), O = hangulWords(op[i]);
+      const m = judgeText(F, O, hangulOnly(snap.pages[i]), hangulOnly(op[i]));
+      if (m === null) continue;
+      if (m === "short") { ocrShort += 1; continue; }
+      judged += 1;
+      if (m === 0) {   // 첫 글이 (거의) 없는 쪽 — OCR 글 낱말이 첫 글의 앞뒤 1쪽 창에 PAGEKEEP 이상 있으면 쪽 경계로 밀린 것(멀쩡), 창에도 없으면 기호뿐(깨짐)
+        const fwin = snap.pages.slice(Math.max(0, i - 1), i + 2).map(hangulOnly).join("|");
+        if (inStr(O, fwin) / O.size >= TEXTLAYER_PAGEKEEP) { boundary += 1; continue; }
+        pageBroken += 1; continue;
+      }
+      if (F.size >= TEXTLAYER_PAGEMIN) {
+        const win = op.slice(Math.max(0, i - 1), i + 2).map(hangulOnly).join("|");
+        const r = inStr(F, win) / F.size;
+        worstWin = worstWin === null ? r : Math.min(worstWin, r);
+        if (r < TEXTLAYER_PAGEKEEP) pageBroken += 1;
+      }
+    }
+  }
+  if (typeof docM === "number") {
+    const broken = docM < TEXTLAYER_KEEP || pageBroken > 0;
+    return { mode: broken ? "broken" : "keep", ratio: docM, judged, ocrShort, pageBroken, worstWin, boundary };
+  }
+  if (pageBroken > 0) return { mode: "broken", ratio: null, judged, ocrShort, pageBroken, worstWin, boundary };
+  if (docM === "short" || ocrShort > 0) return { mode: "keep", ratio: null, judged, ocrShort: ocrShort + (docM === "short" ? 1 : 0), pageBroken, worstWin, boundary };
+  return { mode: "unknown", ratio: null, judged, ocrShort, pageBroken, worstWin, boundary };
+}
+const BROKEN_NOTICE = "글꼴이 깨진 PDF 로 보입니다. OCR 결과로 돌려드렸지만 일부 글자만 복구될 수 있습니다. 더 정확히 읽으려면 ocr=force 로 다시 요청하세요(쪽수만큼 오래 걸립니다). / This PDF seems to have broken fonts; the OCR result is returned but may be partial. Retry with ocr=force for a full re-read (slow).";
+const MIXED_NOTICE = "특수문자가 많은 문서라 OCR 결과로 돌려드렸습니다. 일부 글자가 원문과 다를 수 있습니다. / OCR result returned for a document with many special characters; some characters may differ from the original.";
 
 function warningCodes(result) {
   const list = Array.isArray(result?.warnings) ? result.warnings : [];
@@ -1278,7 +1364,24 @@ function ocrRetry(handler) {
       if (!out.body && ["ocr_failed", "http502", "http503", "fail"].includes(out.fail)) out = await forwardWithOcr(request, request.__parts);
       const retryMs = Date.now() - t0;
       if (out.body) {
-        ocrLog({ outcome: "forwarded", reason: e.reason, firstMs: e.firstMs, retryMs, route: request.routeOptions?.url });
+        let verdictMode = null;
+        if (e.sig?.specialOnly && e.snap) {
+          const v = textlayerVerdict(e.snap, out.body);
+          verdictMode = v.mode;
+          const lr = { ratio: v.ratio === null ? null : Number(v.ratio.toFixed(3)), judged: v.judged, ocrShort: v.ocrShort, boundary: v.boundary, pageBroken: v.pageBroken, worstWin: v.worstWin === null ? null : Number(v.worstWin.toFixed(3)) };
+          if (v.mode === "keep") {
+            request.__noRetry = true; request.__keepFirst = true;
+            ocrLog({ outcome: "forwarded-kept", reason: e.reason, firstMs: e.firstMs, retryMs, route: request.routeOptions?.url, ...lr });
+            return handler(request, reply);
+          }
+          ocrLog({ outcome: "forwarded", verdict: v.mode, reason: e.reason, firstMs: e.firstMs, retryMs, route: request.routeOptions?.url, ...lr });
+        } else {
+          ocrLog({ outcome: "forwarded", reason: e.reason, firstMs: e.firstMs, retryMs, route: request.routeOptions?.url });
+        }
+        if (out.body && typeof out.body === "object" && out.body.notice === undefined) {
+          if (verdictMode === "broken") out.body.notice = BROKEN_NOTICE;
+          else if (e.sig?.mixed || verdictMode === "unknown") out.body.notice = MIXED_NOTICE;
+        }
         return out.body;
       }
       request.__noRetry = true;
@@ -1289,6 +1392,84 @@ function ocrRetry(handler) {
   };
 }
 
+
+// ---- 1.18.2: /v1/mcp/call 도 같은 판정 — PDF 를 다루는 파싱 도구에 ocr 를 안 줬으면(명시한 false·true·force 는 그대로) 첫 변환 신호로 자동 OCR 을 정한다.
+const MCP_AUTO_TOOLS = new Set(["parse_document", "parse_pages"]);   // 공식 도구 중 ocr 인자가 있는 것만(parse_chunks·parse_table·parse_form 은 ocr 인자가 없어 넣으면 «Invalid arguments»)
+function mcpNoticeItem(text) { return { type: "text", text: "[안내 / Notice] " + text }; }
+
+async function forwardMcpWithOcr(request, fields, files) {
+  if (retryActive >= RETRY_MAX) return { fail: "limit" };
+  retryActive += 1;
+  try {
+    const form = new FormData();
+    form.append("tool", String(fields.tool));
+    form.append("args", String(fields.args));
+    for (const f of files) form.append(f.name, new Blob([f.buffer], { type: "application/octet-stream" }), f.name.split("/").pop());
+    const headers = { "X-Kordoc-Ocr": "true", "X-Kordoc-Retry": "1" };
+    const src = request.headers["x-kordoc-source"];
+    if (src) headers["X-Kordoc-Source"] = String(src);
+    const res = await fetch(RETRY_BASE + "/v1/mcp/call", { method: "POST", body: form, headers, signal: AbortSignal.timeout(RETRY_TIMEOUT_MS) });
+    if (!res.ok || !String(res.headers.get("content-type") || "").includes("json")) return { fail: `http${res.status}` };
+    const body = await res.json();
+    if (!body || typeof body !== "object" || !Array.isArray(body.content)) return { fail: "shape" };
+    if (body.isError) return { fail: "tool_error" };
+    return { body };
+  } catch (err) {
+    return { fail: err?.name === "TimeoutError" ? "timeout" : "fail" };
+  } finally {
+    retryActive -= 1;
+  }
+}
+
+// 반환: { response } 로 끝내거나, { ocr: true|false, notice } — 도구를 ocr=true 로 돌릴지·응답 content 앞에 붙일 안내
+async function mcpAutoOcr(request, tool, args, files, fields) {
+  const none = { ocr: false, notice: "" };
+  if (!MCP_AUTO_TOOLS.has(tool) || typeof args.file_path !== "string" || !args.file_path.startsWith(ROOT_TOKEN)) return none;
+  const given = Object.prototype.hasOwnProperty.call(args, "ocr") && args.ocr !== undefined && args.ocr !== null && args.ocr !== "";
+  const ocrVal = given ? String(args.ocr).toLowerCase() : "";
+  if (given && ocrVal !== "false") return none;                      // true·force 명시는 그대로
+  const f = files.find((x) => x.name === args.file_path.slice(ROOT_TOKEN.length));
+  if (!f || !isPdfBuffer(f.buffer)) return none;
+  const tFirst = Date.now();
+  let first;
+  try { first = await withTimeout(() => kordoc.parse(f.buffer, { ocr: false })); } catch { return none; }   // 첫 변환이 실패하면 도구가 알아서 오류를 낸다
+  const firstMs = Date.now() - tFirst;
+  const codes = warningCodes(first), imgs = imageBlockCount(first);
+  const wants = codes.includes("NEEDS_OCR") || codes.includes("SKIPPED_IMAGE") || imgs > 0;
+  if (!wants) return none;
+  const sig = ocrSignals(first, imgs, codes), reason = ocrReason(codes, imgs);
+  if (given) {                                                        // 명시한 ocr=false — 다시 하지 않고 안내만
+    ocrLog({ outcome: "mcp-explicit-false", reason, firstMs, tool });
+    return { ocr: false, notice: ocrNoticeText(first, true) };
+  }
+  const retried = request.headers["x-kordoc-retry"] !== undefined;
+  if (!IS_HEAVY && !retried) {                                        // general: 무거운 풀로 요청을 통째로 넘긴다(판정·OCR 은 거기서)
+    const out = await forwardMcpWithOcr(request, fields, files);
+    if (out.body) { ocrLog({ outcome: "mcp-forwarded", reason, firstMs, tool }); return { response: out.body }; }
+    ocrLog({ outcome: "mcp-" + out.fail, reason, firstMs, tool });
+    return { ocr: false, notice: ocrNoticeText(first, true) };
+  }
+  // heavy(또는 재요청을 받은 컨테이너): 여기서 판정한다
+  const snap = { pages: Array.isArray(first?.pages) ? first.pages.map((p) => (p && p.markdown) || "") : null, text: first?.markdown || "" };
+  if (sig.specialOnly) {
+    let second = null, capTimer;
+    const tSecond = Date.now();
+    try {
+      second = await Promise.race([
+        withTimeout(() => kordoc.parse(f.buffer, { ocr: true })),
+        new Promise((resolve) => { capTimer = setTimeout(() => resolve(null), RETRY_TIMEOUT_MS); })
+      ]);
+    } catch { second = null; }
+    clearTimeout(capTimer);
+    if (!second || hasOcrFailed(second)) { ocrLog({ outcome: "mcp-verdict-failed", reason, firstMs, tool }); return { ocr: false, notice: ocrNoticeText(first, true) }; }
+    const v = textlayerVerdict(snap, second);
+    ocrLog({ outcome: v.mode === "keep" ? "mcp-kept" : "mcp-ocr", verdict: v.mode, reason, firstMs, retryMs: Date.now() - tSecond, tool, ratio: v.ratio === null ? null : Number(v.ratio.toFixed(3)), pageBroken: v.pageBroken, boundary: v.boundary, ocrShort: v.ocrShort });
+    if (v.mode === "keep") return { ocr: false, notice: "" };
+    return { ocr: true, notice: v.mode === "broken" ? BROKEN_NOTICE : MIXED_NOTICE };
+  }
+  ocrLog({ outcome: "mcp-ocr", reason, firstMs, tool });
+  return { ocr: true, notice: sig.mixed ? MIXED_NOTICE : "" };
+}
 async function withSlot(fn) {
   await acquireSlot();
 
@@ -1484,6 +1665,7 @@ async function readParts(request) {
   fields.__noRetry = request.__noRetry === true || request.headers["x-kordoc-retry"] !== undefined;
   fields.__sink = request.__sink;
   fields.__retryFail = request.__retryFail;
+  fields.__keepFirst = request.__keepFirst === true;
   fields.__retryMs = request.__retryMs;
   return request.__parts;
 }
@@ -1868,6 +2050,7 @@ async function parseInput(file, fields = {}) {
   const pdf = isPdfBuffer(file.buffer);
   const imgs = pdf ? imageBlockCount(first) : 0;
   const wantsOcr = codes.includes("NEEDS_OCR") || codes.includes("SKIPPED_IMAGE") || imgs > 0;
+  const sig = ocrSignals(first, imgs, codes);
   if (ocr === false && wantsOcr) {
     if (!ocrGiven && pdf && !fields.__noRetry) {
       if (IS_HEAVY) {
@@ -1888,12 +2071,30 @@ async function parseInput(file, fields = {}) {
           ocrLog({ outcome: "heavy-local-ocr-failed", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
           return second;
         }
+        let verdictMode = null;
+        if (sig.specialOnly) {
+          const v = textlayerVerdict({ pages: Array.isArray(first?.pages) ? first.pages.map((p) => (p && p.markdown) || "") : null, text: first?.markdown || "" }, second);
+          verdictMode = v.mode;
+          const lr = { ratio: v.ratio === null ? null : Number(v.ratio.toFixed(3)), judged: v.judged, ocrShort: v.ocrShort, boundary: v.boundary, pageBroken: v.pageBroken, worstWin: v.worstWin === null ? null : Number(v.worstWin.toFixed(3)) };
+          if (v.mode === "keep") {
+            if (fields.__sink) fields.__sink.ocrCheck = "textlayer-kept";
+            ocrLog({ outcome: "heavy-local-kept", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond, ...lr });
+            return first;
+          }
+          ocrLog({ outcome: "heavy-local", verdict: v.mode, reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond, ...lr });
+        } else {
+          ocrLog({ outcome: "heavy-local", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
+        }
         if (second && typeof second === "object") second.ocrAuto = true;
-        ocrLog({ outcome: "heavy-local", reason: ocrReason(codes, imgs), firstMs, retryMs: Date.now() - tSecond });
+        if (fields.__sink) {
+          if (verdictMode === "broken") fields.__sink.notice = BROKEN_NOTICE;
+          else if (sig.mixed || verdictMode === "unknown") fields.__sink.notice = MIXED_NOTICE;
+        }
         return second;
       }
-      throw new NeedsOcr(ocrReason(codes, imgs), firstMs);
+      throw new NeedsOcr(ocrReason(codes, imgs), firstMs, sig, sig.specialOnly ? { pages: Array.isArray(first?.pages) ? first.pages.map((p) => (p && p.markdown) || "") : null, text: first?.markdown || "" } : null);
     }
+    if (fields.__keepFirst) { if (fields.__sink) fields.__sink.ocrCheck = "textlayer-kept"; return first; }
     if (fields.__sink) fields.__sink.notice = ocrNoticeText(first, pdf);
     ocrLog({ outcome: ocrGiven ? "explicit-false" : (fields.__retryFail || "noretry"), reason: ocrReason(codes, imgs), firstMs, retryMs: fields.__retryMs, pdf: isPdfBuffer(file.buffer) });
   }
@@ -1950,6 +2151,10 @@ const healthPayload = async () => ({
 });
 app.addHook("preSerialization", async (request, reply, payload) => {
   const notice = request.__sink?.notice;
+  const check = request.__sink?.ocrCheck;
+  if (check && payload && typeof payload === "object" && !Array.isArray(payload) && !Buffer.isBuffer(payload) && payload.ocrCheck === undefined) {
+    payload = { ...payload, ocrCheck: check };
+  }
   if (notice && payload && typeof payload === "object" && !Array.isArray(payload) && !Buffer.isBuffer(payload) && payload.notice === undefined) {
     return { ...payload, notice };
   }
@@ -3840,6 +4045,8 @@ app.post(
     const args = jsonValue(fields.args, null);
     if (!args || typeof args !== "object" || Array.isArray(args)) throw badRequest("args must be a JSON object");
     checkPathArgs(args);
+    const auto = await mcpAutoOcr(request, tool, args, files, fields);
+    if (auto.response) return auto.response;
     return await withSlot(() =>
       withTempWorkspace(async (root) => {
         await mkdir(join(root, "in"));
@@ -3856,7 +4063,7 @@ app.post(
         for (const v of JSON.stringify(args).match(/@@ROOT@@\/out\/\d{1,3}/g) ?? []) {
           await mkdir(join(root, v.slice(ROOT_TOKEN.length)), { recursive: true });
         }
-        const result = await runKordocMcpTool(root, tool, resolved);
+        const result = await runKordocMcpTool(root, tool, auto.ocr ? { ...resolved, ocr: true } : resolved);
         const out = [];
         let total = 0;
         for (const rel of await listFiles(join(root, "out"))) {
@@ -3869,7 +4076,7 @@ app.post(
           }
           out.push({ path: `out/${rel}`, data: data.toString("base64") });
         }
-        return { isError: !!result?.isError, content: result?.content ?? [], files: out, root };
+        return { isError: !!result?.isError, content: auto.notice ? [mcpNoticeItem(auto.notice), ...(result?.content ?? [])] : (result?.content ?? []), files: out, root };
       })
     );
     } finally {
